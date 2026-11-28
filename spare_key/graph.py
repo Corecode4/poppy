@@ -29,6 +29,10 @@ SCHEMA = [
 
 
 class Graph:
+    # Brain-written nodes (Case, Event, Fact, Decision, brain Message and Job) carry `gv`, the graph version they
+    # were learned in. Reads of learned memory only see the active version; data-pack nodes have no `gv`.
+    gv: str = "v1"
+
     def __init__(self, driver: Driver | None) -> None:
         self.driver = driver
 
@@ -420,6 +424,12 @@ class Graph:
                 team=p.get("team"),
                 case=ev.case_id,
             )
+        learned = [ev.id, f"msg:{ev.id}", f"fact:{ev.id}", f"dec:{ev.id}", ev.case_id, p.get("job_id")]
+        self.run(
+            "MATCH (n:Entity) WHERE n.id IN $ids AND n.gv IS NULL SET n.gv = $gv",
+            ids=[i for i in learned if i],
+            gv=self.gv,
+        )
 
     def case_subgraph(self, case_id: str) -> dict:
         rows = self.run(
@@ -483,17 +493,29 @@ class Graph:
     def past_cases(self, unit_id: str) -> list[dict]:
         return self.run(
             "MATCH (c:Case)-[:AFFECTS]->(:Reservation)-[:STAYS_IN]->(:Unit {id: $u}) "
-            "WHERE NOT coalesce(c.pruned, false) "
+            "WHERE NOT coalesce(c.pruned, false) AND coalesce(c.gv, 'v1') = $gv "
             "OPTIONAL MATCH (c)-[:DECIDED]->(d:Decision {outcome: 'executed'}) "
             "RETURN c.id AS case, c.case_type AS type, c.status AS status, c.priority AS priority, "
             "collect(d.step) AS steps",
             u=unit_id,
+            gv=self.gv,
         )
 
-    def reset_cases(self) -> None:
+    def seal(self, old: str, new: str) -> None:
+        """Before switching versions: tag learned nodes without a version as `old`, then write `new` from here on."""
         self.run(
-            "MATCH (n) WHERE n:Case OR n:Event OR n:Fact OR n:Decision OR (n:Job AND n.id STARTS WITH 'job-sk-') "
-            "OR (n:Message AND n.source = 'brain') DETACH DELETE n"
+            "MATCH (n) WHERE (n:Case OR n:Event OR n:Fact OR n:Decision OR (n:Job AND n.id STARTS WITH 'job-sk-') "
+            "OR (n:Message AND n.source = 'brain')) AND n.gv IS NULL SET n.gv = $old",
+            old=old,
+        )
+        self.gv = new
+
+    def reset_cases(self) -> None:
+        """Delete what the brain learned in the active version; older versions are kept."""
+        self.run(
+            "MATCH (n) WHERE (n:Case OR n:Event OR n:Fact OR n:Decision OR (n:Job AND n.id STARTS WITH 'job-sk-') "
+            "OR (n:Message AND n.source = 'brain')) AND coalesce(n.gv, 'v1') = $gv DETACH DELETE n",
+            gv=self.gv,
         )
         self.run(
             "MATCH (n) WHERE n.pruned IS NOT NULL OR n.tags IS NOT NULL "
@@ -507,6 +529,7 @@ class Graph:
         """Earlier brain cases of the same type, closest first (same unit > same building > anywhere)."""
         return self.run(
             "MATCH (c:Case {case_type: $ct}) WHERE c.id <> $ex AND NOT coalesce(c.pruned, false) "
+            "AND coalesce(c.gv, 'v1') = $gv "
             "WITH c, CASE WHEN c.unit_id = $unit THEN 3 WHEN c.building_id = $bld THEN 2 ELSE 1 END AS score "
             "OPTIONAL MATCH (c)-[:DECIDED]->(d:Decision) "
             "WITH c, score, collect(DISTINCT CASE WHEN d.outcome = 'executed' THEN d.step END) AS steps, "
@@ -519,6 +542,7 @@ class Graph:
             unit=unit_id,
             bld=building_id,
             limit=limit,
+            gv=self.gv,
         )
 
     def decisions_for(self, case_id: str) -> list[dict]:
@@ -619,11 +643,13 @@ class Graph:
             "  MATCH (n:Fact) WHERE NOT coalesce(n.pruned, false) AND NOT (n)-[:ABOUT]->() "
             "  RETURN n, 'fact about nothing' AS reason, 'orphan' AS rule "
             "} "
+            "WITH n, reason, rule WHERE coalesce(n.gv, $gv) = $gv "
             "RETURN DISTINCT n.id AS id, [l IN labels(n) WHERE l <> 'Entity'][0] AS label, n.name AS name, "
             "reason, rule LIMIT 200",
             tags=tags,
             low=low_confidence,
             cutoff=cutoff,
+            gv=self.gv,
         )
 
     def janitor_candidates(self, open_idle_days: int) -> list[dict]:
@@ -648,21 +674,34 @@ class Graph:
             "  WITH n, max(e.at) AS last WHERE last < $cutoff "
             "  RETURN n, 'open but quiet since ' + left(last, 10) AS reason, 'idle_open_case' AS rule "
             "} "
+            "WITH n, reason, rule WHERE coalesce(n.gv, $gv) = $gv "
             "RETURN DISTINCT n.id AS id, [l IN labels(n) WHERE l <> 'Entity'][0] AS label, n.name AS name, "
             "reason, rule LIMIT 200",
             cutoff=cutoff,
+            gv=self.gv,
         )
 
     def stats(self) -> dict:
+        """Node counts for the active version (data-pack nodes included), learned nodes per version."""
         rows = self.run(
-            "MATCH (n:Entity) UNWIND labels(n) AS l WITH l, n WHERE l <> 'Entity' "
-            "RETURN l AS label, count(n) AS n, sum(CASE WHEN n.pruned THEN 1 ELSE 0 END) AS pruned ORDER BY l"
+            "MATCH (n:Entity) WHERE coalesce(n.gv, $gv) = $gv UNWIND labels(n) AS l WITH l, n WHERE l <> 'Entity' "
+            "RETURN l AS label, count(n) AS n, sum(CASE WHEN n.pruned THEN 1 ELSE 0 END) AS pruned ORDER BY l",
+            gv=self.gv,
         )
         rels = self.run(
-            "MATCH ()-[r]->() WHERE type(r) IN ['BASED_ON','FOLLOWS_PRECEDENT','SIMILAR_TO','DECIDED','IN_THREAD'] "
-            "RETURN type(r) AS type, count(r) AS n ORDER BY type"
+            "MATCH (a)-[r]->() WHERE type(r) IN ['BASED_ON','FOLLOWS_PRECEDENT','SIMILAR_TO','DECIDED','IN_THREAD'] "
+            "AND coalesce(a.gv, $gv) = $gv RETURN type(r) AS type, count(r) AS n ORDER BY type",
+            gv=self.gv,
         )
-        return {"nodes": rows, "learning_edges": rels}
+        per = self.run(
+            "MATCH (n:Entity) WHERE n.gv IS NOT NULL OR n:Case OR n:Decision OR n:Fact "
+            "WITH coalesce(n.gv, 'v1') AS gv, [l IN labels(n) WHERE l <> 'Entity'][0] AS label "
+            "RETURN gv, label, count(*) AS n ORDER BY gv, label"
+        )
+        by_version: dict[str, dict[str, int]] = {}
+        for r in per:
+            by_version.setdefault(r["gv"], {})[r["label"]] = r["n"]
+        return {"version": self.gv, "nodes": rows, "learning_edges": rels, "by_version": by_version}
 
 
 _GRAPH: Graph | None = None

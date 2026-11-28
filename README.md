@@ -61,6 +61,9 @@ as fixed steps, the playbook's default order and reply templates. The demo then 
 
 0. On the main page, pick a golden scenario card (G01 to G12) and press "Run scenario". The panel shows the reply,
    the golden checks (✔/✖) and the best answer; the decision branches show every reference behind each decision.
+   Tick "run on a fresh graph version" to test without earlier cases or memory, then send one of the scenario's
+   follow-up questions; the panel checks it stays on the case and is grounded. `make eval` with a fresh version:
+   `curl -X POST localhost:8000/api/eval/run -H 'Content-Type: application/json' -d '{"fresh": true}'`.
 1. Guest message as Sarah (`[S04] Sarah · Lindenhof Balcony 21`): "The shower is cold, no hot water since this
    morning." This opens a case and creates one job for property management. The detectors find the forwarded
    front-building heating email.

@@ -224,6 +224,66 @@
       .gscore.no {
         color: var(--no);
       }
+      /* graph player */
+      .player {
+        display: grid;
+        grid-template-columns: auto auto auto 1fr auto auto;
+        gap: 6px;
+        align-items: center;
+        margin: 4px 0 6px;
+      }
+      .player #pNow {
+        grid-column: 1 / -1;
+        min-height: 2.6em;
+      }
+      .player #pNow b {
+        font-family: ui-monospace, monospace;
+      }
+      .player button,
+      .player select {
+        padding: 4px 8px;
+      }
+      .player input[type="range"] {
+        width: 100%;
+      }
+      /* follow-ups and versions */
+      .fup {
+        display: block;
+        width: 100%;
+        text-align: left;
+        margin: 4px 0;
+        background: #fafaf7;
+      }
+      .fup .good {
+        display: block;
+        font-size: 11px;
+        color: var(--mut);
+      }
+      .fup.sel {
+        border-color: #9fb94d;
+        background: #f3fadf;
+      }
+      #versions table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 11.5px;
+      }
+      #versions td,
+      #versions th {
+        border-bottom: 1px solid var(--line);
+        padding: 3px 5px;
+        text-align: left;
+      }
+      #versions tr.act {
+        background: #f3fadf;
+      }
+      #gvLabel {
+        flex: 1;
+        font: inherit;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 6px 8px;
+      }
       /* run panel */
       .turn {
         display: grid;
@@ -441,29 +501,32 @@
           <div class="row">
             <button class="primary" id="runBtn" disabled>Run scenario</button>
             <label class="small"
-              ><input type="checkbox" id="clean" /> start from an empty board (deletes current
-              cases)</label
+              ><input type="checkbox" id="fresh" /> run on a fresh graph version (earlier cases and
+              memory stay in the old version)</label
             >
           </div>
           <div id="busy" class="small"></div>
           <div id="replies"></div>
           <div id="check"></div>
           <div id="meter" style="margin-top: 8px"></div>
-          <details style="margin-top: 10px">
-            <summary class="small">Custom message (outside the golden set)</summary>
+          <section class="follow">
+            <h2 style="margin-top: 12px">Follow-up questions (outside the golden set)</h2>
             <div class="seg" style="margin: 6px 0">
               <button id="rGuest" class="sel">Guest</button><button id="rOp">Operator</button>
             </div>
-            <select id="rsv"></select>
-            <textarea
-              id="text"
-              placeholder="Type a guest message or an operator question…"
-            ></textarea>
-            <div class="row">
-              <button id="send">Send</button
-              ><button id="reset" title="Delete all cases and events">Reset board</button>
+            <div id="fwho" class="small">
+              Run a golden scenario first; follow-ups go to the same guest and case.
             </div>
-          </details>
+            <div id="fups"></div>
+            <textarea id="text" placeholder="Pick a follow-up above or write your own…"></textarea>
+            <div class="row">
+              <button id="send" disabled>Send follow-up</button
+              ><button id="reset" title="Delete the cases and events of the active graph version">
+                Reset this version
+              </button>
+            </div>
+            <div id="fcheck"></div>
+          </section>
         </section>
 
         <section class="card" style="display: flex; flex-direction: column">
@@ -490,6 +553,27 @@
             </div>
           </div>
           <div class="legend" id="legend"></div>
+          <div class="player" id="player" aria-label="Graph player">
+            <button id="pFirst" title="Back to the start" aria-label="Back to the start">⏮</button>
+            <button id="pPlay" class="primary" title="Play the case through time">▶ Play</button>
+            <button id="pNext" title="Next event" aria-label="Next event">⏭</button>
+            <input
+              type="range"
+              id="pScrub"
+              min="0"
+              max="0"
+              value="0"
+              aria-label="Event in the case"
+            />
+            <select id="pSpeed" aria-label="Playback speed">
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+            </select>
+            <button id="pExit" title="Show the whole graph again">Show all</button>
+            <div id="pNow" class="small">Run a scenario or pick a case, then press Play.</div>
+          </div>
           <div id="cy"></div>
           <div id="g3dbox" style="display: none"></div>
           <div class="small" id="gsel">
@@ -513,6 +597,17 @@
           <section class="card" style="flex: 1" id="evo">
             <h2>Decision evolution</h2>
             <div class="small">Run a scenario to open a case.</div>
+          </section>
+          <section class="card">
+            <div class="head">
+              <h2>Graph versions</h2>
+              <span class="small" id="gvActive"></span>
+            </div>
+            <div id="versions" class="small"></div>
+            <div class="row">
+              <input id="gvLabel" maxlength="60" placeholder="label, e.g. after prompt change" />
+              <button id="gvNew">Start new version</button>
+            </div>
           </section>
           <section class="card">
             <h2>Graph growth and hygiene</h2>
@@ -552,7 +647,9 @@
         cy = null,
         golden = [],
         selected = null,
-        scenarioRuns = [];
+        scenarioRuns = [],
+        scenarioCase = null,
+        viewGv = null;
       const post = (path, body) =>
         api(path, {
           method: "POST",
@@ -569,6 +666,7 @@
           ["classifier: " + s.classifier, true],
           ["Tavily", s.tavily],
           ["Phoenix", s.phoenix],
+          ["graph version " + (s.graph_version || "?"), true],
         ]
           .map(([t, on]) => `<span class="pill ${on ? "on" : "off"}">${esc(t)}</span>`)
           .join(" ");
@@ -603,6 +701,8 @@
         renderGolden();
         renderScenario();
         $("runBtn").disabled = false;
+        scenarioCase = null;
+        renderFollowups();
         $("replies").innerHTML = "";
         $("check").innerHTML = "";
       });
@@ -632,9 +732,12 @@
         scenarioRuns = [];
         const state = selected.turns.map(() => "");
         try {
-          if ($("clean").checked) {
-            await post("/api/reset", {});
+          if ($("fresh").checked) {
+            await post("/api/versions", { label: `fresh ${selected.id}`, note: selected.title });
             caseId = null;
+            viewGv = null;
+            renderVersions();
+            renderCases();
           }
           for (let i = 0; i < selected.turns.length; i++) {
             const t = selected.turns[i];
@@ -679,7 +782,9 @@
             run_ids: scenarioRuns,
           });
           lastScores[selected.id] = chk.score;
+          scenarioCase = caseId;
           renderGolden();
+          renderFollowups();
           $("check").innerHTML =
             `<h2 style="margin-top:8px">Check against the golden scenario: <span class="${chk.score >= 1 ? "ok" : "no"}">${Math.round(chk.score * 100)}%</span></h2>
             <ul class="checks">${Object.entries(chk.checks)
@@ -698,54 +803,109 @@
         $("runBtn").disabled = false;
       };
 
-      // ---------------- custom message ----------------
-      async function loadRes() {
-        const d = await api("/api/reservations");
-        $("rsv").innerHTML = d.reservations
+      // ---------------- follow-up questions ----------------
+      const lastRsv = () =>
+        [...(selected?.turns || [])].reverse().find((x) => x.ask)?.ask.reservation_id;
+      function renderFollowups() {
+        $("fcheck").innerHTML = "";
+        if (role === "operator") {
+          $("fwho").textContent = "Operator question: no guest, no case.";
+          $("fups").innerHTML = "";
+          $("send").disabled = false;
+          return;
+        }
+        if (!selected || !scenarioCase) {
+          $("fwho").textContent = selected
+            ? `Run ${selected.id} first; its follow-ups go to the same guest and case.`
+            : "Pick and run a golden scenario first; follow-ups go to the same guest and case.";
+          $("fups").innerHTML = "";
+          $("send").disabled = true;
+          return;
+        }
+        $("fwho").innerHTML =
+          `To <span class="tag">${esc(lastRsv())}</span> on <span class="tag">${esc(scenarioCase)}</span> (${esc(selected.id)})`;
+        $("fups").innerHTML = (selected.followups || [])
           .map(
-            (r) =>
-              `<option value="${r.id}">${esc(r.guestFirstName)} · ${esc(r.unitName)} · ${esc(r.state)} · ${r.arrival.slice(0, 10)}</option>`,
+            (f, i) =>
+              `<button type="button" class="fup" data-f="${i}">${esc(f.text)}<span class="good">good reply: ${esc(f.good)}</span></button>`,
           )
           .join("");
+        $("send").disabled = false;
       }
+      $("fups").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-f]");
+        if (!b) return;
+        document.querySelectorAll(".fup.sel").forEach((x) => x.classList.remove("sel"));
+        b.classList.add("sel");
+        $("text").value = selected.followups[+b.dataset.f].text;
+        $("text").dataset.good = selected.followups[+b.dataset.f].good;
+      });
+      $("text").addEventListener("input", () => delete $("text").dataset.good);
       $("rGuest").onclick = () => {
         role = "guest";
         $("rGuest").classList.add("sel");
         $("rOp").classList.remove("sel");
-        $("rsv").style.display = "";
+        renderFollowups();
       };
       $("rOp").onclick = () => {
         role = "operator";
         $("rOp").classList.add("sel");
         $("rGuest").classList.remove("sel");
-        $("rsv").style.display = "none";
+        renderFollowups();
       };
       $("send").onclick = async () => {
         const text = $("text").value.trim();
         if (!text) return;
         $("busy").textContent = "working…";
         $("send").disabled = true;
+        $("fcheck").innerHTML = "";
         runEvents = [];
         runId = "pending";
         try {
           const res = await post("/api/ask", {
             text,
             role,
-            reservation_id: role === "guest" ? $("rsv").value : null,
+            reservation_id: role === "guest" ? lastRsv() : null,
           });
-          $("replies").innerHTML = `<div class="reply">${esc(res.answer)}</div>`;
-          $("check").innerHTML = "";
+          $("replies").innerHTML +=
+            `<div class="small">follow-up: “${esc(text)}”</div><div class="reply">${esc(res.answer)}</div>`;
           await showRun(res);
+          if (role === "guest") {
+            const fc = await post("/api/eval/followup", {
+              golden_id: selected.id,
+              case_id: scenarioCase,
+              run_id: res.run_id,
+            });
+            const good = $("text").dataset.good;
+            $("fcheck").innerHTML = `<ul class="checks">${Object.entries(fc.checks)
+              .map(
+                ([k, v]) =>
+                  `<li class="${v ? "ok" : "no"}">${v ? "✔" : "✖"} ${esc(k.replaceAll("_", " "))}</li>`,
+              )
+              .join(
+                "",
+              )}</ul>${fc.unsupported.length ? `<div class="small no">unsupported: ${fc.unsupported.map((u) => esc(u.text || JSON.stringify(u))).join(", ")}</div>` : ""}${good ? `<div class="best">A good reply: ${esc(good)}</div>` : ""}`;
+          }
         } catch (err) {
-          $("replies").innerHTML = `<div class="no">Error: ${esc(err.message)}</div>`;
+          $("fcheck").innerHTML = `<div class="no">Error: ${esc(err.message)}</div>`;
         }
         $("busy").textContent = "";
         $("send").disabled = false;
       };
       $("reset").onclick = async () => {
+        if ($("reset").dataset.armed !== "1") {
+          $("reset").dataset.armed = "1";
+          $("reset").textContent = "Click again to delete this version's cases";
+          return;
+        }
+        delete $("reset").dataset.armed;
+        $("reset").textContent = "Reset this version";
         await post("/api/reset", {});
         runEvents = [];
         caseId = null;
+        scenarioCase = null;
+        renderFollowups();
+        renderVersions();
         renderEvents();
         renderCases();
         renderBranches();
@@ -763,6 +923,7 @@
         renderEvents();
         await Promise.all([renderBranches(), renderGraph(), renderEvolution(), renderCases()]);
         renderStats();
+        renderVersions();
       }
 
       // live stream: events of the running request appear as they happen
@@ -1076,13 +1237,15 @@
       };
 
       async function renderGraph() {
-        if (!scopeAll && !caseId && !runId) return;
+        if (!scopeAll && !caseId && !runId && !viewGv) return;
         const g = await api(
-          scopeAll
-            ? "/api/graph?scope=all"
-            : caseId
-              ? `/api/graph?case_id=${encodeURIComponent(caseId)}`
-              : `/api/graph?run_id=${encodeURIComponent(runId)}`,
+          viewGv
+            ? `/api/graph?scope=all&gv=${encodeURIComponent(viewGv)}`
+            : scopeAll
+              ? "/api/graph?scope=all"
+              : caseId
+                ? `/api/graph?case_id=${encodeURIComponent(caseId)}`
+                : `/api/graph?run_id=${encodeURIComponent(runId)}`,
         );
         if (g.disabled) {
           $("gsel").textContent = "The knowledge graph is not available.";
@@ -1099,6 +1262,7 @@
           '<span><i style="background:#ff3b30"></i>risk (outdated, low battery, unread)</span>';
         if (view === "3d") {
           render3D(g);
+          player.ready();
           return;
         }
         const keep = new Set(g.nodes.filter((n) => n.label !== "Event").map((n) => n.id));
@@ -1124,6 +1288,7 @@
         if (cy) cy.destroy();
         cy = cytoscape({
           container: $("cy"),
+          maxZoom: 1.8, // the player zooms to small branches; keep labels readable
           elements: els,
           layout: { name: "cose", animate: false, nodeRepulsion: 9000, idealEdgeLength: 80 },
           style: [
@@ -1168,6 +1333,29 @@
               style: { "border-width": 4, "border-color": "#ddf299", width: 26, height: 26 },
             },
             { selector: ".dim", style: { opacity: 0.2 } },
+            { selector: ".p-ctx", style: { opacity: 0.08 } },
+            { selector: "node.p-seen", style: { opacity: 1 } },
+            { selector: "edge.p-seen", style: { opacity: 0.85 } },
+            {
+              selector: "node.p-now",
+              style: {
+                "border-width": 5,
+                "border-color": "#ddf299",
+                width: 30,
+                height: 30,
+                opacity: 1,
+                "z-index": 9,
+              },
+            },
+            {
+              selector: "edge.p-now",
+              style: {
+                "line-color": "#9fb94d",
+                "target-arrow-color": "#9fb94d",
+                width: 3,
+                opacity: 1,
+              },
+            },
             {
               selector: "node[?pruned]",
               style: {
@@ -1206,6 +1394,7 @@
             }`;
           $("gsel").dataset.node = d.id;
         });
+        player.ready();
       }
       $("gsel").addEventListener("click", async (e) => {
         const b = e.target.closest("button[data-act]");
@@ -1241,7 +1430,8 @@
       function highlight(ids, ev) {
         if (view === "3d") return highlight3D(ids, ev);
         if (!cy) return;
-        cy.elements().removeClass("hl dim");
+        player.stop();
+        cy.elements().removeClass("hl dim p-ctx p-seen p-now");
         if (!ids.length) return;
         const hit = cy.nodes().filter((n) => ids.includes(n.id()));
         cy.elements().addClass("dim");
@@ -1250,6 +1440,214 @@
         $("gsel").innerHTML =
           `<b>${esc(ev.type)}</b> by ${esc(ev.actor)}: ${hit.length} of ${ids.length} node(s) on screen`;
       }
+
+      // ---------------- graph player: replay the case on the graph, zooming to each branch ----------------
+      // 2D uses cytoscape's own animation (cy.animate with an animated fit), 3D flies the 3d-force-graph camera.
+      const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      function touched(ev) {
+        const p = ev.payload || {};
+        const ids = [...(ev.refs || []), ev.case_id];
+        if (ev.type === "decision.recorded") ids.push(`dec:${ev.id}`);
+        if (ev.type === "fact.recorded") ids.push(`fact:${ev.id}`);
+        if (ev.type === "message.received") ids.push(`msg:${ev.id}`);
+        if (ev.type === "job.created") ids.push(p.job_id);
+        return [...new Set(ids.filter(Boolean))];
+      }
+      const player = {
+        steps: [],
+        i: -1,
+        timer: null,
+        key: "",
+        async ready() {
+          this.stop();
+          this.steps = [];
+          this.i = -1;
+          if (viewGv || scopeAll || (!caseId && !runId)) {
+            $("pNow").textContent = "The player replays one case: pick a case or run a scenario.";
+            this.sync();
+            return;
+          }
+          const evs = caseId
+            ? await api(`/api/events?case_id=${encodeURIComponent(caseId)}`).catch(() => [])
+            : runEvents;
+          const onScreen = (id) =>
+            view === "3d"
+              ? (fg?.graphData().nodes || []).some((n) => n.id === id)
+              : !!cy?.getElementById(id).length;
+          this.steps = evs
+            .map((ev) => ({ ev, ids: touched(ev).filter(onScreen) }))
+            .filter((s) => s.ids.length);
+          $("pNow").textContent = this.steps.length
+            ? `${this.steps.length} events touch the graph. Press Play to watch the case grow.`
+            : "No event of this case touches the nodes on screen.";
+          this.sync();
+        },
+        sync() {
+          $("pScrub").max = Math.max(0, this.steps.length - 1);
+          $("pScrub").value = Math.max(0, this.i);
+          $("pPlay").textContent = this.timer ? "⏸ Pause" : "▶ Play";
+          for (const b of ["pFirst", "pPlay", "pNext", "pScrub", "pExit"])
+            $(b).disabled = !this.steps.length;
+        },
+        show(i) {
+          if (!this.steps.length) return;
+          this.i = Math.max(0, Math.min(i, this.steps.length - 1));
+          const step = this.steps[this.i];
+          const seen = new Set(this.steps.slice(0, this.i + 1).flatMap((s) => s.ids));
+          const r = readable(step.ev);
+          $("pNow").innerHTML =
+            `<b>${this.i + 1}/${this.steps.length}</b> · #${step.ev.seq} <span class="chip" style="background:${actorColor(step.ev.actor)}">${esc(step.ev.actor)}</span> ${esc(step.ev.type)} · ${r.line}`;
+          if (view === "3d") this.fly3d(step.ids, seen);
+          else this.zoom2d(step.ids, seen);
+          this.sync();
+        },
+        zoom2d(now, seen) {
+          if (!cy) return;
+          cy.batch(() => {
+            cy.elements().removeClass("hl dim p-now p-seen").addClass("p-ctx");
+            cy.nodes()
+              .filter((n) => seen.has(n.id()))
+              .addClass("p-seen");
+            cy.edges()
+              .filter((e) => seen.has(e.source().id()) && seen.has(e.target().id()))
+              .addClass("p-seen");
+            const hit = cy.nodes().filter((n) => now.includes(n.id()));
+            hit.addClass("p-now");
+            hit.edgesWith(cy.nodes(".p-seen")).addClass("p-now");
+          });
+          const focus = cy.nodes(".p-now").union(cy.nodes(".p-now").neighborhood("node.p-seen"));
+          cy.stop();
+          cy.animate(
+            { fit: { eles: focus.length ? focus : cy.nodes(".p-seen"), padding: 70 } },
+            { duration: REDUCED ? 0 : 650 / this.speed(), easing: "ease-in-out-cubic" },
+          );
+        },
+        fly3d(now, seen) {
+          if (!fg) return;
+          hl3 = new Set(seen);
+          fg.nodeColor((n) => (now.includes(n.id) ? "#9fb94d" : nodeColor(n))).nodeVal(
+            fg.nodeVal(),
+          );
+          const pts = fg
+            .graphData()
+            .nodes.filter((n) => now.includes(n.id) && Number.isFinite(n.x));
+          if (!pts.length) return;
+          const c = ["x", "y", "z"].map((k) => pts.reduce((s, n) => s + n[k], 0) / pts.length);
+          const spread = Math.max(
+            40,
+            ...pts.map((n) => Math.hypot(n.x - c[0], n.y - c[1], n.z - c[2])),
+          );
+          const len = Math.hypot(...c) || 1;
+          const d = spread * 2.6;
+          fg.cameraPosition(
+            {
+              x: c[0] + (c[0] / len) * d,
+              y: c[1] + (c[1] / len) * d,
+              z: c[2] + (c[2] / len) * d + d * 0.3,
+            },
+            { x: c[0], y: c[1], z: c[2] },
+            REDUCED ? 0 : 900 / this.speed(),
+          );
+        },
+        speed() {
+          return Number($("pSpeed").value) || 1;
+        },
+        play() {
+          if (!this.steps.length) return;
+          if (this.i >= this.steps.length - 1) this.i = -1;
+          const tick = () => {
+            if (this.i >= this.steps.length - 1) return this.stop();
+            this.show(this.i + 1);
+            this.timer = setTimeout(tick, 1500 / this.speed());
+            this.sync();
+          };
+          this.timer = setTimeout(tick, 0);
+          this.sync();
+        },
+        stop() {
+          clearTimeout(this.timer);
+          this.timer = null;
+          this.sync();
+        },
+        exit() {
+          this.stop();
+          this.i = -1;
+          this.sync();
+          if (view === "3d" && fg) {
+            hl3 = new Set();
+            fg.nodeColor(nodeColor).nodeVal(fg.nodeVal());
+            fg.zoomToFit(REDUCED ? 0 : 700, 20);
+          } else if (cy) {
+            cy.elements().removeClass("p-ctx p-seen p-now");
+            cy.animate(
+              { fit: { eles: cy.elements(), padding: 30 } },
+              { duration: REDUCED ? 0 : 500 },
+            );
+          }
+          $("pNow").textContent =
+            `${this.steps.length} events touch the graph. Press Play to watch the case grow.`;
+        },
+      };
+      $("pPlay").onclick = () => (player.timer ? player.stop() : player.play());
+      $("pNext").onclick = () => {
+        player.stop();
+        player.show(player.i + 1);
+      };
+      $("pFirst").onclick = () => {
+        player.stop();
+        player.show(0);
+      };
+      $("pScrub").oninput = () => {
+        const to = +$("pScrub").value; // read before stop() re-syncs the slider
+        player.stop();
+        player.show(to);
+      };
+      $("pExit").onclick = () => player.exit();
+
+      // ---------------- graph versions ----------------
+      async function renderVersions() {
+        const d = await api("/api/versions").catch(() => null);
+        if (!d) return;
+        $("gvActive").innerHTML =
+          `active <b>${esc(d.active)}</b>${viewGv ? ` · viewing <b>${esc(viewGv)}</b> (read only)` : ""}`;
+        $("versions").innerHTML =
+          `<table><tr><th>version</th><th>label</th><th>cases</th><th>decisions</th><th>last eval</th><th></th></tr>${d.versions
+            .slice()
+            .reverse()
+            .map((v) => {
+              const ev = v.evals[v.evals.length - 1];
+              return `<tr class="${v.active ? "act" : ""}"><td><b>${esc(v.id)}</b><div class="mut">${esc(v.created_at.slice(5, 16).replace("T", " "))}</div></td><td>${esc(v.label)}</td><td>${v.cases}</td><td>${v.decisions}</td><td>${ev ? `${Math.round(ev.score * 100)}% (${ev.passed}/${ev.cases})` : "—"}</td><td><button data-gv="${esc(v.id)}">${viewGv === v.id ? "Back" : "View graph"}</button></td></tr>`;
+            })
+            .join("")}</table>`;
+      }
+      $("versions").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-gv]");
+        if (!b) return;
+        viewGv = viewGv === b.dataset.gv ? null : b.dataset.gv;
+        renderVersions();
+        renderGraph();
+      });
+      $("gvNew").onclick = async () => {
+        const label = $("gvLabel").value.trim() || "new version";
+        try {
+          await post("/api/versions", { label, note: "started from the dashboard" });
+        } catch (err) {
+          $("gvActive").textContent = "Refused: " + err.message;
+          return;
+        }
+        $("gvLabel").value = "";
+        caseId = null;
+        viewGv = null;
+        scenarioCase = null;
+        runEvents = [];
+        renderEvents();
+        renderFollowups();
+        renderVersions();
+        renderCases();
+        renderStats();
+        renderBranches();
+        status();
+      };
 
       // ---------------- graph growth and hygiene ----------------
       async function renderStats() {
@@ -1348,7 +1746,8 @@
       else if (scopeAll) renderGraph();
       status();
       loadGolden();
-      loadRes();
+      renderFollowups();
+      renderVersions();
       renderCases();
       renderStats();
       setInterval(status, 15000);

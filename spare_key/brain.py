@@ -683,6 +683,8 @@ class Brain:
 
         # 2. triage agent (LLM) refines and extracts facts
         triage: Triage | None = None
+        mine = [c for c in self.open_cases() if c.get("reservation_id") == rid]
+        open_doc = "; ".join(f"{c['case_id']} ({c.get('case_type')}, {c.get('priority')})" for c in mine) or "none"
         if self._may_call("triage_agent", budget, emit):
             emit("agent.started", "triage_agent", "Triage agent checks the category and extracts facts", {})
             with tracing.stage("triage"):
@@ -690,7 +692,8 @@ class Brain:
                     "triage_agent",
                     f"Conversation so far (oldest first):\n{mem.transcript(8)}\n\nLatest guest message: {text}\n"
                     f"Fast classifier suggestion: {cat.case_type} ({cat.confidence})\n"
-                    f"Guest language on booking: {res['language']}, children: {res['children']}",
+                    f"Guest language on booking: {res['language']}, children: {res['children']}\n"
+                    f"Open cases for this guest: {open_doc}",
                     self._agent_cb(emit),
                     budget,
                 )
@@ -718,10 +721,10 @@ class Brain:
 
         # 3. case manager: one case per guest; same building + type within the window -> building incident
         now = datetime.now(UTC)
-        mine = [c for c in self.open_cases() if c.get("reservation_id") == rid]
-        existing = next((c for c in reversed(mine) if c.get("case_type") == case_type), None)
-        follow_reason = "same case type" if existing else ""
-        if not existing and mine and (memory.is_follow_up(text) or case_type == "question"):
+        picked = next((c for c in mine if triage and c["case_id"] == triage.continues_case_id), None)
+        existing = picked or next((c for c in reversed(mine) if c.get("case_type") == case_type), None)
+        follow_reason = "triage: same problem" if picked else ("same case type" if existing else "")
+        if not existing and mine and (memory.is_follow_up(text) or "question" in (case_type, cat.case_type)):
             existing, follow_reason = mine[-1], "follow-up wording" if memory.is_follow_up(text) else "no new topic"
         if existing:
             case_ref[0] = existing["case_id"]
@@ -783,8 +786,12 @@ class Brain:
                 for c in detectors.same_building_cases(
                     self.open_cases(), building_id, case_type, now, playbook()["building_window_minutes"]
                 )
-                if c["case_id"] != case_ref[0] and c.get("reservation_id") != rid
+                if c["case_id"] != case_ref[0]
+                and c.get("reservation_id") != rid
+                and detectors.on_site(pack().reservations.get(c.get("reservation_id") or ""), detectors.today())
             ]
+            if not detectors.on_site(pack().reservations.get(rid), detectors.today()):
+                peers = []  # a past or future stay is not part of today's building incident
             already = current(case_ref[0], self.store.list(case_id=case_ref[0])).scope == "building"
             if peers:
                 incident_cases = sorted({c["case_id"] for c in peers} | {case_ref[0]})
