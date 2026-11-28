@@ -1,0 +1,221 @@
+import { Router } from "express";
+import { randomUUID } from "node:crypto";
+
+const ROLES = ["Heating & HVAC", "Plumbing", "Electrical", "Field operations"];
+const CODE = /^[A-Z]{2,5}-\d{2,6}$/;
+const HANDLE = /^[a-z0-9_]{3,24}$/;
+
+export function suggestPoppyRole(input) {
+  const text = String(input || "").toLowerCase();
+  if (/heat|radiator|boiler|air.?con|hvac|heizung/.test(text)) return ROLES[0];
+  if (/leak|water|tap|sink|toilet|pipe|drain|plumb/.test(text)) return ROLES[1];
+  if (/light|power|socket|electric|wiring|lamp/.test(text)) return ROLES[2];
+  if (/key|lock|door|clean|handover|access/.test(text)) return ROLES[3];
+  return null;
+}
+
+export async function createPoppyOps(db, auth, env = {}) {
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS poppy_worker_routes (
+      owner_id TEXT NOT NULL, role TEXT NOT NULL, handle TEXT NOT NULL,
+      PRIMARY KEY (owner_id, role)
+    );
+    CREATE TABLE IF NOT EXISTS poppy_issues (
+      id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, property_code TEXT NOT NULL,
+      guest_name TEXT NOT NULL, guest_handle TEXT, problem TEXT NOT NULL,
+      role TEXT, worker_handle TEXT, urgency TEXT NOT NULL, state TEXT NOT NULL,
+      next_followup_at INTEGER, reminded_at INTEGER,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS poppy_issues_owner ON poppy_issues(owner_id, updated_at);
+    CREATE INDEX IF NOT EXISTS poppy_issues_worker ON poppy_issues(worker_handle, updated_at);
+    CREATE INDEX IF NOT EXISTS poppy_issues_guest ON poppy_issues(guest_handle, updated_at);
+    CREATE TABLE IF NOT EXISTS poppy_updates (
+      id TEXT PRIMARY KEY, issue_id TEXT NOT NULL, audience TEXT NOT NULL,
+      kind TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS poppy_updates_issue ON poppy_updates(issue_id, created_at);
+    CREATE TABLE IF NOT EXISTS poppy_issue_images (
+      issue_id TEXT PRIMARY KEY, mime_type TEXT NOT NULL, image_base64 TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS poppy_task_schedule (
+      issue_id TEXT PRIMARY KEY, scheduled_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+    );
+  `);
+
+  const one = (sql, ...args) => db.prepare(sql).get(...args);
+  const all = (sql, ...args) => db.prepare(sql).all(...args);
+  const run = (sql, ...args) => db.prepare(sql).run(...args);
+  async function addUpdate(issueId, audience, kind, body, now = Date.now()) {
+    await run("INSERT INTO poppy_updates VALUES (?,?,?,?,?,?)", randomUUID(), issueId, audience, kind, body, now);
+  }
+  async function processFollowups(ownerId) {
+    const now = Date.now();
+    const due = await all(`SELECT id,property_code,worker_handle FROM poppy_issues
+      WHERE owner_id=? AND state!='done' AND next_followup_at<=?
+      AND (reminded_at IS NULL OR reminded_at<next_followup_at) LIMIT 50`, ownerId, now);
+    for (const issue of due) {
+      await db.transaction(async () => {
+        const changed = await run(`UPDATE poppy_issues SET reminded_at=?,updated_at=?
+          WHERE id=? AND owner_id=? AND state!='done'
+          AND next_followup_at<=? AND (reminded_at IS NULL OR reminded_at<next_followup_at)`, now, now, issue.id, ownerId, now);
+        if (!changed.changes) return;
+        await addUpdate(issue.id, "office", "followup_due", `Follow up due for ${issue.property_code}. Confirm the worker's response before updating the guest.`, now);
+        if (issue.worker_handle) await addUpdate(issue.id, "worker", "followup_due", `Please update the status for ${issue.property_code}.`, now);
+      });
+    }
+  }
+  const followupTimer = setInterval(async () => {
+    try {
+      const dueOwners = await all(`SELECT DISTINCT owner_id FROM poppy_issues
+        WHERE state!='done' AND next_followup_at<=?
+        AND (reminded_at IS NULL OR reminded_at<next_followup_at)`, Date.now());
+      for (const owner of dueOwners) await processFollowups(owner.owner_id);
+    } catch (error) { console.error("Poppy follow-up check failed:", error); }
+  }, 60000);
+  followupTimer.unref?.();
+  function view(issue) {
+    return {
+      id: issue.id, propertyCode: issue.property_code, guestName: issue.guest_name,
+      guestHandle: issue.guest_handle, problem: issue.problem, role: issue.role,
+      workerHandle: issue.worker_handle, urgency: issue.urgency, state: issue.state,
+      nextFollowupAt: issue.next_followup_at, followupDue: Boolean(issue.next_followup_at && issue.next_followup_at <= Date.now() && issue.state !== "done"),
+      taskScheduledAt: issue.task_scheduled_at || null,
+      createdAt: issue.created_at, updatedAt: issue.updated_at,
+      hasImage: Boolean(issue.has_image),
+    };
+  }
+  const router = Router();
+  router.use(auth.requireUser);
+  router.get("/snapshot", async (req, res, next) => {
+    try {
+      if (env.POPPY_OFFICE_EMAIL && req.user.email?.toLowerCase() === env.POPPY_OFFICE_EMAIL.trim().toLowerCase()) {
+        await run("UPDATE poppy_issues SET owner_id=? WHERE owner_id='poppy_public_pending'", req.user.id);
+        const pendingRoutes = await all("SELECT id,role FROM poppy_issues WHERE owner_id=? AND worker_handle IS NULL AND role IS NOT NULL", req.user.id);
+        for (const issue of pendingRoutes) {
+          const route = await one("SELECT handle FROM poppy_worker_routes WHERE owner_id=? AND role=?", req.user.id, issue.role);
+          if (route) await run("UPDATE poppy_issues SET worker_handle=? WHERE id=?", route.handle, issue.id);
+        }
+      }
+      await processFollowups(req.user.id);
+      const issues = await all(`SELECT i.*, EXISTS(SELECT 1 FROM poppy_issue_images p WHERE p.issue_id=i.id) AS has_image,
+        (SELECT scheduled_at FROM poppy_task_schedule s WHERE s.issue_id=i.id) AS task_scheduled_at
+        FROM poppy_issues i WHERE owner_id=? OR worker_handle=? OR guest_handle=? ORDER BY updated_at DESC`, req.user.id, req.user.handle, req.user.handle);
+      const routes = await all("SELECT role,handle FROM poppy_worker_routes WHERE owner_id=? ORDER BY role", req.user.id);
+      const ids = issues.map((issue) => issue.id);
+      const updates = ids.length ? await all(`SELECT * FROM poppy_updates WHERE issue_id IN (${ids.map(() => "?").join(",")}) ORDER BY created_at DESC LIMIT 100`, ...ids) : [];
+      const visible = updates.filter((update) => {
+        const issue = issues.find((item) => item.id === update.issue_id);
+        return issue && (issue.owner_id === req.user.id || (update.audience === "worker" && issue.worker_handle === req.user.handle) || (update.audience === "guest" && issue.guest_handle === req.user.handle));
+      });
+      res.json({ user: { handle: req.user.handle }, issues: issues.map((issue) => ({ ...view(issue), canUpdateGuest: issue.owner_id === req.user.id })), routes, updates: visible.map((u) => ({ id: u.id, issueId: u.issue_id, audience: u.audience, kind: u.kind, body: u.body, createdAt: u.created_at })) });
+    } catch (error) { next(error); }
+  });
+  router.post("/routes", async (req, res, next) => {
+    try {
+      const role = String(req.body?.role || "");
+      const handle = String(req.body?.handle || "").trim().toLowerCase().replace(/^@/, "");
+      if (!ROLES.includes(role) || !HANDLE.test(handle)) return res.status(400).json({ error: "Choose a role and a valid worker username." });
+      const user = await one("SELECT id FROM users WHERE handle=?", handle);
+      if (!user) return res.status(404).json({ error: "That worker username has not joined Poppy." });
+      await run("INSERT INTO poppy_worker_routes VALUES (?,?,?) ON CONFLICT(owner_id,role) DO UPDATE SET handle=excluded.handle", req.user.id, role, handle);
+      res.json({ role, handle });
+    } catch (error) { next(error); }
+  });
+  router.post("/issues", async (req, res, next) => {
+    try {
+      const propertyCode = String(req.body?.propertyCode || "").trim().toUpperCase();
+      const guestName = String(req.body?.guestName || "").trim();
+      const problem = String(req.body?.problem || "").trim();
+      const guestHandle = String(req.body?.guestHandle || "").trim().toLowerCase().replace(/^@/, "") || null;
+      const imageData = req.body?.imageData;
+      const imageMatch = imageData ? String(imageData).match(/^data:(image\/jpeg|image\/png|image\/webp);base64,([A-Za-z0-9+/]+={0,2})$/) : null;
+      if (imageData && (!imageMatch || imageMatch[2].length > 2800000)) return res.status(400).json({ error: "Attach a JPEG, PNG or WebP image under 2 MB." });
+      const urgency = req.body?.urgency === "urgent" ? "urgent" : "normal";
+      if (!CODE.test(propertyCode) || !guestName || guestName.length > 100 || !problem || problem.length > 1200) return res.status(400).json({ error: "Enter a property code, guest name and problem description." });
+      if (guestHandle && !HANDLE.test(guestHandle)) return res.status(400).json({ error: "Enter a valid guest username." });
+      if (guestHandle && !(await one("SELECT id FROM users WHERE handle=?", guestHandle))) return res.status(404).json({ error: "That guest username has not joined Poppy." });
+      const role = ROLES.includes(req.body?.role) ? req.body.role : suggestPoppyRole(problem);
+      const route = role ? await one("SELECT handle FROM poppy_worker_routes WHERE owner_id=? AND role=?", req.user.id, role) : null;
+      const now = Date.now(), id = randomUUID();
+      const nextFollowupAt = now + (urgency === "urgent" ? 30 : 240) * 60000;
+      await db.transaction(async () => {
+        await run("INSERT INTO poppy_issues VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, req.user.id, propertyCode, guestName, guestHandle, problem, role, route?.handle || null, urgency, "waiting", nextFollowupAt, null, now, now);
+        if (imageMatch) await run("INSERT INTO poppy_issue_images VALUES (?,?,?)", id, imageMatch[1], imageMatch[2]);
+        await addUpdate(id, "office", "created", `Guest issue recorded for ${propertyCode}. ${role ? `Suggested role: ${role}.` : "Role needs review."}`, now);
+        if (route?.handle) await addUpdate(id, "worker", "assigned", `New ${role} task at ${propertyCode}: ${problem}`, now);
+        if (guestHandle) await addUpdate(id, "guest", "received", `We received your report for ${propertyCode} and are arranging the right worker.`, now);
+      });
+      res.status(201).json({ issue: { ...view(await one("SELECT * FROM poppy_issues WHERE id=?", id)), hasImage: Boolean(imageMatch) } });
+    } catch (error) { next(error); }
+  });
+  router.post("/issues/:id/status", async (req, res, next) => {
+    try {
+      const issue = await one("SELECT * FROM poppy_issues WHERE id=?", req.params.id);
+      if (!issue) return res.status(404).json({ error: "Issue not found." });
+      const owner = issue.owner_id === req.user.id, worker = issue.worker_handle === req.user.handle;
+      if (!owner && !worker) return res.status(403).json({ error: "You cannot update this issue." });
+      const state = String(req.body?.state || "");
+      if (!["waiting", "progress", "done"].includes(state)) return res.status(400).json({ error: "Choose a valid status." });
+      if (state === "done" && !worker) return res.status(403).json({ error: "The assigned worker must confirm completion." });
+      const now = Date.now();
+      await db.transaction(async () => {
+        await run("UPDATE poppy_issues SET state=?,updated_at=?,next_followup_at=? WHERE id=?", state, now, state === "done" ? null : now + 240 * 60000, issue.id);
+        await addUpdate(issue.id, "office", "status", `Status changed to ${state} by @${req.user.handle}.`, now);
+        if (issue.guest_handle || (await one("SELECT issue_id FROM poppy_public_cases WHERE issue_id=?", issue.id))) await addUpdate(issue.id, "guest", "status", state === "done" ? `The worker confirmed the ${issue.property_code} issue is complete.` : `Your ${issue.property_code} issue is now ${state === "progress" ? "in progress" : "awaiting action"}.`, now);
+      });
+      res.json({ issue: view(await one("SELECT * FROM poppy_issues WHERE id=?", issue.id)) });
+    } catch (error) { next(error); }
+  });
+  router.post("/issues/:id/update", async (req, res, next) => {
+    try {
+      const issue = await one("SELECT * FROM poppy_issues WHERE id=? AND owner_id=?", req.params.id, req.user.id);
+      if (!issue) return res.status(404).json({ error: "Issue not found." });
+      const body = String(req.body?.body || "").trim();
+      if (!body || body.length > 1000) return res.status(400).json({ error: "Enter an update up to 1,000 characters." });
+      const publicCase = await one("SELECT issue_id FROM poppy_public_cases WHERE issue_id=?", issue.id);
+      const guestVisible = Boolean(issue.guest_handle || publicCase);
+      await addUpdate(issue.id, guestVisible ? "guest" : "office", "customer_update", body);
+      res.json({ queuedInApp: guestVisible, deliveredExternally: false });
+    } catch (error) { next(error); }
+  });
+  router.post("/issues/:id/followup", async (req, res, next) => {
+    try {
+      const issue = await one("SELECT * FROM poppy_issues WHERE id=? AND owner_id=?", req.params.id, req.user.id);
+      if (!issue) return res.status(404).json({ error: "Issue not found." });
+      const nextAt = Date.parse(String(req.body?.when || ""));
+      if (!Number.isFinite(nextAt) || nextAt < Date.now() || nextAt > Date.now() + 90 * 86400000) return res.status(400).json({ error: "Choose a follow-up within the next 90 days." });
+      await run("UPDATE poppy_issues SET next_followup_at=?,reminded_at=NULL,updated_at=? WHERE id=?", nextAt, Date.now(), issue.id);
+      await addUpdate(issue.id, "office", "followup_scheduled", `Follow-up scheduled for ${new Date(nextAt).toISOString()}.`);
+      res.json({ scheduled: true, nextFollowupAt: nextAt });
+    } catch (error) { next(error); }
+  });
+  router.post("/issues/:id/schedule", async (req, res, next) => {
+    try {
+      const issue = await one("SELECT id,state,property_code FROM poppy_issues WHERE id=? AND owner_id=?", req.params.id, req.user.id);
+      if (!issue) return res.status(404).json({ error: "Issue not found." });
+      if (issue.state === "done") return res.status(409).json({ error: "Completed tasks cannot be rescheduled." });
+      const scheduledAt = Date.parse(String(req.body?.when || ""));
+      if (!Number.isFinite(scheduledAt) || scheduledAt < Date.now() - 60000 || scheduledAt > Date.now() + 365 * 86400000) return res.status(400).json({ error: "Choose a task time within the next year." });
+      const now = Date.now();
+      await db.transaction(async () => {
+        await run(`INSERT INTO poppy_task_schedule VALUES (?,?,?)
+          ON CONFLICT(issue_id) DO UPDATE SET scheduled_at=excluded.scheduled_at,updated_at=excluded.updated_at`, issue.id, scheduledAt, now);
+        await run("UPDATE poppy_issues SET updated_at=? WHERE id=?", now, issue.id);
+        await addUpdate(issue.id, "office", "task_scheduled", `Work at ${issue.property_code} scheduled for ${new Date(scheduledAt).toISOString()}.`, now);
+      });
+      res.json({ scheduled: true, taskScheduledAt: scheduledAt });
+    } catch (error) { next(error); }
+  });
+  router.get("/issues/:id/image", async (req, res, next) => {
+    try {
+      const issue = await one("SELECT owner_id,worker_handle,guest_handle FROM poppy_issues WHERE id=?", req.params.id);
+      if (!issue || (issue.owner_id !== req.user.id && issue.worker_handle !== req.user.handle && issue.guest_handle !== req.user.handle)) return res.status(404).end();
+      const image = await one("SELECT mime_type,image_base64 FROM poppy_issue_images WHERE issue_id=?", req.params.id);
+      if (!image) return res.status(404).end();
+      res.set("Cache-Control", "private, no-store");
+      res.type(image.mime_type).send(Buffer.from(image.image_base64, "base64"));
+    } catch (error) { next(error); }
+  });
+  return router;
+}

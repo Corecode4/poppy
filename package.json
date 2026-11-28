@@ -1,0 +1,9 @@
+{
+  "name": "poppy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "22.x" },
+  "scripts": { "start": "node --env-file-if-exists=.env server/index.js", "test": "node --test tests/*.test.js" },
+  "dependencies": { "@libsql/client": "^0.18.0", "express": "^5.1.0", "helmet": "^8.1.0" }
+}

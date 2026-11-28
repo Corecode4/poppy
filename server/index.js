@@ -1,0 +1,71 @@
+import express from 'express';
+import helmet from 'helmet';
+import { mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openDatabase } from './database.js';
+import { createAuth } from './auth.js';
+import { createCalls } from './calls.js';
+import { createPoppyOps } from './poppy-ops.js';
+import { createPoppyPublic } from './poppy-public.js';
+
+const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const env = process.env;
+if (env.NODE_ENV === 'production') throw new Error('Production sign-in and abuse controls must be configured before launch.');
+mkdirSync(resolve(root, 'data'), { recursive: true });
+const db = openDatabase(env);
+const app = express();
+app.disable('x-powered-by');
+app.use(helmet({ contentSecurityPolicy: false }));
+app.use(express.json({ limit: '6mb' }));
+
+const auth = await createAuth(db, env);
+const apiBase = String(env.GRADIUM_API_BASE || 'https://api.gradium.ai/api').replace(/\/+$/, '');
+const key = String(env.GRADIUM_API_KEY || '').trim();
+const gradium = {
+  enabled: Boolean(key),
+  async synthesizeWav({ text }) {
+    const response = await fetch(`${apiBase}/speech/tts`, {
+      method: 'POST', headers: { 'x-api-key': key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, voice_id: env.GRADIUM_VOICE_ID || 'Bla6SbVMczYnOhfK', model_name: 'default', output_format: 'wav', only_audio: true }),
+      signal: AbortSignal.timeout(20000)
+    });
+    if (!response.ok) throw Object.assign(new Error('Voice reply is unavailable.'), { status: 502 });
+    return { buffer: Buffer.from(await response.arrayBuffer()), contentType: 'audio/wav' };
+  },
+  async transcribeAudioBuffer({ audioBase64 }) {
+    const audio = Buffer.from(audioBase64, 'base64');
+    if (!audio.length || audio.length > 4 * 1024 * 1024) throw Object.assign(new Error('Recording is empty or too large.'), { status: 400 });
+    const url = new URL(`${apiBase}/speech/asr`);
+    url.searchParams.set('model', 'default'); url.searchParams.set('input_format', 'wav');
+    url.searchParams.set('json_config', JSON.stringify({ language: 'en' }));
+    const response = await fetch(url, { method: 'POST', headers: { 'x-api-key': key, 'Content-Type': 'audio/wav' }, body: audio, signal: AbortSignal.timeout(20000) });
+    if (!response.ok) throw Object.assign(new Error('Voice transcription is unavailable.'), { status: 502 });
+    const parts = [];
+    for (const line of (await response.text()).split(/\r?\n/)) {
+      try { const message = JSON.parse(line); if (message.type === 'text' && message.text) parts.push(message.text.trim()); }
+      catch { /* Ignore non-JSON streaming lines. */ }
+    }
+    return { text: parts.join(' ').trim() };
+  }
+};
+
+app.use('/api/auth', auth.router);
+app.use('/api', createCalls(auth));
+app.get('/api/status', (_req, res) => res.json({ gradium: { enabled: gradium.enabled } }));
+app.use('/api/poppy', await createPoppyOps(db, auth, env));
+app.use('/api/poppy-public', await createPoppyPublic(db, gradium, env));
+app.get('/', (_req, res) => res.sendFile(resolve(root, 'public/poppy-app.html')));
+app.get('/poppy-staff.html', (_req, res) => res.sendFile(resolve(root, 'public/poppy-staff.html')));
+app.get('/poppy.html', auth.requireUser, (req, res) => {
+  if (!env.POPPY_OFFICE_EMAIL || req.user.email !== env.POPPY_OFFICE_EMAIL.trim().toLowerCase()) return res.status(403).send('Office access is limited to the configured account.');
+  res.sendFile(resolve(root, 'public/poppy.html'));
+});
+app.use(express.static(resolve(root, 'public'), { index: false }));
+app.use((error, _req, res, _next) => {
+  console.error('Poppy request failed:', error.message);
+  res.status(error.status || 500).json({ error: error.status ? error.message : 'Poppy could not complete this request.' });
+});
+
+const port = Number(env.PORT || 3100);
+app.listen(port, env.HOST || '127.0.0.1', () => console.log(`Poppy listening at http://localhost:${port}`));
