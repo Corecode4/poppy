@@ -55,9 +55,11 @@ NEEDS_HUMAN = ("compensation", "refund", "move", "hold another flat", "replaceme
 
 
 def case_type_for(rule: str, text: str) -> str:
+    """Rule first; otherwise the topic, from the guest's words or the topic names a finding title lists."""
     if rule in RULE_TYPE:
         return RULE_TYPE[rule]
-    tps = lx.topics(text)
+    low = text.lower()
+    tps = set(lx.topics(text)) | {topic for topic, _ in TOPIC_TYPE if topic.replace("_", " ") in low}
     return next((ct for topic, ct in TOPIC_TYPE if topic in tps), "question")
 
 
@@ -94,7 +96,8 @@ def plan_from_data() -> tuple[list[PlannedCase], dict]:
     for c in board.cases:
         first = next(t for t in c.timeline if t.kind == "finding")
         rule = (first.source or {}).get("rule", "")
-        ctype = case_type_for(rule, first.text)
+        said = " ".join(e["text"] for e in c.evidence if e["source"] == "conversations.json")
+        ctype = case_type_for(rule, f"{first.text} {said}")
         unit = c.unit_id or (c.unit_ids[0] if c.unit_ids else None)
         building = pack().ancestor(unit, "building") if unit else None
         pc = PlannedCase(

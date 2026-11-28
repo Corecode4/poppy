@@ -12,7 +12,7 @@ help: ## list targets
 env: ## create .env from the example (fill GEMINI_API_KEY, TAVILY_API_KEY, NEO4J_PASSWORD)
 	@test -f .env || (cp .env.example .env && echo "created .env")
 	@for k in NEO4J_PASSWORD PHOENIX_SECRET PHOENIX_ADMIN_SECRET; do \
-	  grep -qE "^$$k=.+" .env || (grep -q "^$$k=" .env && sed -i "s/^$$k=.*/$$k=$$(openssl rand -hex 24)/" .env || echo "$$k=$$(openssl rand -hex 24)" >> .env); done
+	  grep -qE "^$$k=.+" .env || (grep -q "^$$k=" .env && sed -i.bak "s/^$$k=.*/$$k=$$(openssl rand -hex 24)/" .env && rm -f .env.bak || echo "$$k=$$(openssl rand -hex 24)" >> .env); done
 
 up: env ## build and start everything (neo4j, phoenix, seed, 2 MCP servers, brain + UI)
 	@test -d "$(ARBIO_DATA_HOST_DIR)" || (echo "data pack not found at $(ARBIO_DATA_HOST_DIR); pass DATA=/path/to/arbio-bbh-2026/data" && exit 1)

@@ -1,6 +1,7 @@
 """Morning check through the API, and the new MCP tools."""
 
 import json
+import re
 
 from spare_key import tools_impl as t
 
@@ -26,7 +27,8 @@ def test_morning_check_never_shows_codes(client):
     client.post("/api/morning-check")
     blob = json.dumps(client.get("/api/events").json())
     for code in ("1937", "2580", "4471", "8124"):  # keybox, building door and the new December code
-        assert code not in blob
+        # as a number on its own: random hex ids such as "e8d6382580a2" may contain the digits by chance
+        assert not re.search(rf"(?<![0-9A-Za-z]){code}(?![0-9A-Za-z])", blob), code
 
 
 def test_who_can_act_reads_the_shift_text():
