@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from . import detectors, dispatch, memory, phoenix_obs, precedents, reviewer, tracing
+from . import detectors, dispatch, memory, phoenix_obs, photos, precedents, reviewer, tracing, vision
 from .agents import (
     AgentRunner,
     Plan,
@@ -90,6 +90,7 @@ class RunResult:
     llm: bool
     notes: list[str] = field(default_factory=list)
     meter: dict = field(default_factory=dict)
+    photo: dict | None = None  # what the vision step saw in the guest's photo (id, finding, related, note)
 
 
 class Brain:
@@ -156,20 +157,29 @@ class Brain:
 
     # ---------------- entry point ----------------
     async def handle(
-        self, text: str, reservation_id: str | None, role: str, budget_eur: float | None = None
+        self,
+        text: str,
+        reservation_id: str | None,
+        role: str,
+        budget_eur: float | None = None,
+        photo: tuple[bytes, str] | None = None,
     ) -> RunResult:
+        """One message through the pipeline. `photo` is (bytes, mime) of an already validated guest photo."""
         run_id = uuid.uuid4().hex[:12]
         case_ref: list[str | None] = [None]
         emit = self._emitter(run_id, case_ref)
         t0 = time.perf_counter()
         budget = RunBudget(self.rails())
+        photo_out: dict = {}
         with tracing.stage("brain.run", run_id=run_id, role=role) as root:
             trace_id = tracing.current_trace_id()
             if role == "operator" or not reservation_id:
                 answer = await self._question(text, emit, budget)
                 mode = "question"
             else:
-                answer = await self._guest_case(text, reservation_id, emit, case_ref, budget, budget_eur)
+                answer = await self._guest_case(
+                    text, reservation_id, emit, case_ref, budget, budget_eur, photo=photo, photo_out=photo_out
+                )
                 mode = "case"
             meter = budget.meter()
             emit(
@@ -196,6 +206,7 @@ class Brain:
             mode,
             self.use_llm,
             meter=meter,
+            photo=photo_out or None,
         )
 
     # ---------------- disruption: a booked vendor drops out ----------------
@@ -637,6 +648,96 @@ class Brain:
 
         return cb
 
+    # ---------------- guest photo ----------------
+    async def _photo_read(
+        self, photo: tuple[bytes, str], text: str, rid: str, res: dict, chain_ids: list[str], emit, budget: RunBudget
+    ) -> dict:
+        """Store the photo, describe it with the vision model and match it with knowledge and earlier jobs."""
+        data, mime = photo
+        meta = photos.save(data, mime)
+        pid, unit_id = meta["photo_id"], res["unitId"]
+        emit(
+            "photo.received", "guest", f"{res['guestFirstName']} sent a photo ({meta['bytes'] // 1024} KB)", meta, [rid]
+        )
+        shot: dict = {"photo_id": pid, "meta": meta, "finding": None, "related": None, "note": ""}
+        if not (SETTINGS.gemini_api_key and self._may_call("vision_agent", budget, emit)):
+            emit(
+                "photo.unread",
+                "vision_agent",
+                "Photo stored; no model to describe it, a person has to look at it",
+                {"photo_id": pid},
+                [rid],
+            )
+            return shot
+        emit("agent.started", "vision_agent", "Vision agent reads the photo", {"photo_id": pid})
+        finding, usage = await vision.extract(data, mime, text, context=f"Flat: {res['unitName']}", budget=budget)
+        tokens = usage["input_tokens"] + usage["output_tokens"] + usage["thinking_tokens"]
+        emit(
+            "usage.recorded",
+            "meter",
+            f"vision_agent: {tokens} tokens · ${usage['cost_usd']:.5f}",
+            {"agent": "vision_agent", **usage, "run_tokens": budget.tokens, "run_cost_usd": round(budget.cost, 6)},
+        )
+        if finding is None:
+            emit(
+                "photo.unread",
+                "vision_agent",
+                f"The photo could not be read ({usage.get('error', 'no answer')}); a person has to look at it",
+                {"photo_id": pid, "error": usage.get("error")},
+                [rid],
+            )
+            return shot
+        rel = vision.related(finding, pack(), unit_id, chain_ids)
+        shot.update(finding=finding.model_dump(), related=rel, note=vision.note(finding, rel))
+        emit(
+            "photo.analysed",
+            "vision_agent",
+            f"{finding.description[:140]} · matches the message: {finding.matches_text}",
+            {"photo_id": pid, **finding.model_dump(), "related": rel},
+            [rid, unit_id],
+        )
+        return shot
+
+    def _photo_attach(self, shot: dict, rid: str, unit_id: str, emit) -> None:
+        """Once the case exists: link the photo, record its facts, flag a mismatch, link what it matches."""
+        pid, f = shot["photo_id"], shot.get("finding")
+        emit(
+            "photo.attached",
+            "vision_agent",
+            f"Photo {pid} added to the case",
+            {"photo_id": pid, "read": bool(f)},
+            [rid],
+        )
+        if not f:
+            return
+        for fact in f["facts"][:6]:
+            emit(
+                "fact.recorded",
+                "vision_agent",
+                f"{fact['predicate']} = {fact['value']} (photo)",
+                {**fact, "source": f"photo:{pid}"},
+                [unit_id],
+            )
+        if f["matches_text"] == "no":
+            emit(
+                "conflict.detected",
+                "vision_agent",
+                f"The photo does not show what the message says: {f['match_reason'][:160]}",
+                {"kind": "photo_vs_message", "photo_id": pid, "reason": f["match_reason"]},
+                [unit_id],
+            )
+        rel = shot.get("related") or {}
+        ids = [k["id"] for k in rel.get("knowledge", [])] + [j["id"] for j in rel.get("jobs", [])]
+        if ids:
+            emit(
+                "photo.matched",
+                "vision_agent",
+                f"Photo relates to {len(rel.get('knowledge', []))} knowledge entr(ies) and "
+                f"{len(rel.get('jobs', []))} earlier job(s) in this flat",
+                {"photo_id": pid, **rel},
+                ids,
+            )
+
     # ---------------- guest case ----------------
     async def _guest_case(
         self,
@@ -646,6 +747,9 @@ class Brain:
         case_ref: list[str | None],
         budget: RunBudget,
         budget_eur: float | None = None,
+        *,
+        photo: tuple[bytes, str] | None = None,
+        photo_out: dict | None = None,
     ) -> str:
         p = pack()
         res = p.reservation_view(rid)
@@ -681,6 +785,16 @@ class Brain:
             mem.to_payload(),
             [rid, *[c["case_id"] for c in mem.open_cases]],
         )
+
+        # 0. photo: read it before anything classifies the message, so every later step sees what it shows
+        shot: dict | None = None
+        if photo:
+            with tracing.stage("vision"):
+                shot = await self._photo_read(photo, text, rid, res, chain_ids, emit, budget)
+            if photo_out is not None:
+                photo_out.update(shot)
+            if shot.get("note"):
+                text = f"{text}\n[{shot['note']}]"
 
         # 1. fast classifier
         with tracing.stage("classify"):
@@ -846,6 +960,9 @@ class Brain:
                     },
                     [building_id, *[c.get("reservation_id") for c in peers]],
                 )
+
+        if shot:
+            self._photo_attach(shot, rid, res["unitId"], emit)
 
         # 4. deterministic detectors
         findings: list[str] = []

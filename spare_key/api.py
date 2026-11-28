@@ -16,7 +16,7 @@ from neo4j.exceptions import Neo4jError
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from . import evals, janitor, memory, stresslab, tracing
+from . import evals, janitor, memory, photos, stresslab, tracing, vision
 from .brain import DISRUPTION_WORDS, Brain
 from .config import SETTINGS
 from .data import pack
@@ -85,19 +85,85 @@ async def wide_event(request: Request, call_next):
     return response
 
 
+class PhotoIn(BaseModel):
+    """A photo as base64 (a data: URL prefix is accepted). The bytes are checked against the type in photos.decode."""
+
+    mime: Literal["image/jpeg", "image/png", "image/webp"]
+    data_b64: str = Field(min_length=16, max_length=7_200_000)  # 5 MB of bytes is about 6.7 MB of base64
+
+
+def _photo_bytes(photo: PhotoIn) -> bytes:
+    try:
+        return photos.decode(photo.mime, photo.data_b64)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 class Ask(BaseModel):
     text: str = Field(min_length=2, max_length=2000)
     role: Literal["guest", "operator"] = "guest"
     reservation_id: str | None = Field(default=None, pattern=ID_PATTERN)
     budget_eur: float | None = Field(default=None, ge=0, le=10_000)
+    photo: PhotoIn | None = None
 
 
 @app.post("/api/ask")
 async def ask(body: Ask, request: Request) -> dict:
     if body.role == "guest" and not body.reservation_id:
         raise HTTPException(422, "a guest message needs a reservation_id")
-    result = await request.app.state.brain.handle(body.text, body.reservation_id, body.role, body.budget_eur)
+    if body.photo and body.role != "guest":
+        raise HTTPException(422, "only a guest message can carry a photo")
+    photo = (_photo_bytes(body.photo), body.photo.mime) if body.photo else None
+    result = await request.app.state.brain.handle(
+        body.text, body.reservation_id, body.role, body.budget_eur, photo=photo
+    )
     return result.__dict__
+
+
+class PhotoExtract(BaseModel):
+    photo: PhotoIn
+    text: str = Field(default="", max_length=2000)
+    reservation_id: str | None = Field(default=None, pattern=ID_PATTERN)
+
+
+@app.post("/api/photos/extract")
+async def photo_extract(body: PhotoExtract) -> dict:
+    """Image extraction on its own: what the photo shows, whether it matches the text, and (with a reservation)
+    which knowledge entries and earlier jobs in that flat it relates to. Writes no events; stores the photo."""
+    data = _photo_bytes(body.photo)
+    meta = photos.save(data, body.photo.mime)
+    if not vision.available():
+        raise HTTPException(503, "no vision model: set GEMINI_API_KEY and USE_LLM=1")
+    unit_id, scope, context = None, [], ""
+    if body.reservation_id:
+        res = pack().reservation_view(body.reservation_id)
+        if not res:
+            raise HTTPException(404, "reservation not found")
+        unit_id = res["unitId"]
+        scope = [n["resourceId"] for n in pack().chain(unit_id)]
+        context = f"Flat: {res['unitName']}"
+    finding, usage = await vision.extract(data, body.photo.mime, body.text, context=context)
+    if finding is None:
+        raise HTTPException(502, f"the vision model gave no usable answer ({usage.get('error', 'unknown')})")
+    rel = vision.related(finding, pack(), unit_id, scope)
+    return {
+        "photo": meta,
+        "finding": finding.model_dump(),
+        "related": rel,
+        "note": vision.note(finding, rel),
+        "usage": usage,
+    }
+
+
+@app.get("/api/photos/{photo_id}")
+def photo_file(photo_id: str) -> FileResponse:
+    hit = photos.find(photo_id)
+    if not hit:
+        raise HTTPException(404, "photo not found")
+    path, mime = hit
+    return FileResponse(
+        path, media_type=mime, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private"}
+    )
 
 
 class Disruption(BaseModel):

@@ -366,6 +366,40 @@ class Graph:
                 eid=ev.id,
                 subjects=ev.refs,
             )
+            if str(p.get("source") or "").startswith("photo:"):
+                self.run(
+                    "MATCH (ph:Photo {id: $ph}) MATCH (f:Fact {id: $fid}) MERGE (ph)-[:FOUND]->(f)",
+                    ph=str(p["source"]),
+                    fid=f"fact:{ev.id}",
+                )
+        elif ev.type == "photo.analysed" and p.get("photo_id"):
+            self.run(
+                "MERGE (ph:Entity:Photo {id: $ph}) SET ph.name = left($desc, 60), ph.description = $desc, "
+                "ph.matches_text = $match, ph.safety_risk = $risk, ph.damage = $damage, ph.visible_text = $seen "
+                "WITH ph MATCH (e:Event {id: $eid}) MERGE (ph)-[:RECORDED_BY]->(e) "
+                "WITH ph UNWIND $units AS uid MATCH (u:Entity {id: uid}) MERGE (ph)-[:SHOWS]->(u)",
+                ph=f"photo:{p['photo_id']}",
+                desc=str(p.get("description") or ""),
+                match=str(p.get("matches_text")),
+                risk=bool(p.get("safety_risk")),
+                damage=[f"{d.get('item')} ({d.get('kind')}, {d.get('severity')})" for d in p.get("damage") or []],
+                seen=[str(x) for x in p.get("visible_text") or []],
+                eid=ev.id,
+                units=[r for r in ev.refs if r.startswith("unt-")],
+            )
+        elif ev.type == "photo.attached" and ev.case_id and p.get("photo_id"):
+            self.run(
+                "MATCH (c:Case {id: $case}) MATCH (ph:Photo {id: $ph}) MERGE (c)-[:HAS_PHOTO]->(ph)",
+                case=ev.case_id,
+                ph=f"photo:{p['photo_id']}",
+            )
+        elif ev.type == "photo.matched" and p.get("photo_id"):
+            self.run(
+                "MATCH (ph:Photo {id: $ph}) UNWIND $ids AS rid "
+                "MATCH (n:Entity {id: rid}) MERGE (ph)-[:RELATES_TO]->(n)",
+                ph=f"photo:{p['photo_id']}",
+                ids=list(ev.refs),
+            )
         elif ev.type == "decision.recorded":
             self.run(
                 "MATCH (c:Case {id: $case}) MERGE (d:Entity:Decision {id: $did}) "

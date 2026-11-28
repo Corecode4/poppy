@@ -146,6 +146,34 @@ class LiteGraph:
                 edge(fid, ev.id, "RECORDED_BY")
                 for ref in ev.refs:
                     edge(fid, ref, "ABOUT")
+                if str(p.get("source") or "").startswith("photo:"):
+                    edge(str(p["source"]), fid, "FOUND")
+            elif ev.type == "photo.analysed" and p.get("photo_id"):
+                ph = f"photo:{p['photo_id']}"
+                damage = "; ".join(
+                    f"{d.get('item')} ({d.get('kind')}, {d.get('severity')})" for d in p.get("damage") or []
+                )
+                nodes[ph] = {
+                    "id": ph,
+                    "name": str(p.get("description") or "photo")[:60],
+                    "label": "Photo",
+                    "props": {
+                        "description": str(p.get("description") or ""),
+                        "matches_text": str(p.get("matches_text")),
+                        "safety_risk": str(bool(p.get("safety_risk"))),
+                        "damage": damage,
+                        "visible_text": ", ".join(str(x) for x in p.get("visible_text") or []),
+                    },
+                }
+                edge(ph, ev.id, "RECORDED_BY")
+                for ref in ev.refs:
+                    if ref.startswith("unt-"):
+                        edge(ph, ref, "SHOWS")
+            elif ev.type == "photo.attached" and p.get("photo_id"):
+                edge(ev.case_id, f"photo:{p['photo_id']}", "HAS_PHOTO")
+            elif ev.type == "photo.matched" and p.get("photo_id"):
+                for ref in ev.refs:
+                    edge(f"photo:{p['photo_id']}", ref, "RELATES_TO")
             elif ev.type == "job.created" and p.get("job_id"):
                 jid, team = p["job_id"], f"team:{p.get('team')}"
                 nodes[jid] = {
@@ -191,6 +219,7 @@ class LiteGraph:
         mine = [e for e in events if e.case_id == case_id]
         ids = {case_id}
         ids |= {b for a, b, t in edges if a == case_id and nodes.get(b, {}).get("label") != "Event"}
+        ids |= {b for a, b, t in edges if a in ids and t in ("FOUND", "RELATES_TO", "SHOWS")}  # what a photo shows
         ids |= {ref for e in mine for ref in e.refs if ref in nodes}
         for _ in range(3):
             ids |= {b for a, b, t in edges if t == "PART_OF" and a in ids}

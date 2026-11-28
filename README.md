@@ -117,3 +117,35 @@ flows (two guests → one building incident with one job, input validation, oper
   branches; it also runs every 30 minutes (`guardrails.yaml`, `janitor.interval_minutes`).
 - Vendor drop-out: `POST /api/jobs/{job_id}/disruption` with `kind` `sick`, `cancelled`, `no_show` or `delayed`.
 - Ticket budget: `budget_eur` on `/api/ask`, or `POST /api/cases/{id}/budget`.
+
+## Guest photos and image extraction
+
+A guest can attach a photo of the damage (`photo: {mime, data_b64}` on `POST /api/ask`, or "Attach a photo" in the
+custom message form; on a phone it opens the camera). The browser redraws it at most 1600 px as JPEG, which also drops
+EXIF data such as GPS.
+
+- `photos.py` accepts JPEG, PNG or WebP up to 5 MB only when the bytes match the declared type, stores the file under
+  `STATE_DIR/photos/` and puts only its id, type, size and hash in the event log.
+- `vision.py` sends the photo and the message to Gemini and gets a typed finding: description, objects, damage (kind,
+  severity, where), visible text such as error codes, safety risk, whether it matches the message, a case type and
+  facts. Text in an image is treated as untrusted; codes, phone numbers and e-mail addresses are written as `[hidden]`
+  by the model and redacted again in code.
+- The finding is read before the classifier, so a message like "look at this" still gets the right case type and
+  priority. Once the case exists, the photo is attached (`photo.attached`), its facts are recorded with source
+  `photo:<id>`, a photo that contradicts the message raises `conflict.detected`, and knowledge entries and earlier
+  jobs in the same flat that mention the same object or error code are linked (`photo.matched`).
+- Graph: `Photo` nodes with `HAS_PHOTO` (case), `SHOWS` (unit), `FOUND` (facts) and `RELATES_TO` (knowledge, jobs),
+  in Neo4j and in the in-memory graph.
+- Image extraction on its own: `POST /api/photos/extract` with `{photo, text?, reservation_id?}` returns the finding,
+  the related knowledge and jobs, the note the agents read, and the usage. It writes no events.
+  `GET /api/photos/{id}` serves a stored photo.
+
+## Stress lab
+
+`/stress` runs complex scenarios (`spare_key/stress.yaml`) against reasoning techniques (`spare_key/techniques.py`:
+rules only, fast, standard, deep thinking, vote of 3) on separate event stores, so the live board and graph never
+change. Guests and technicians are scripted or played by an LLM that only knows the persona's facts
+(`spare_key/simulate.py`); an LLM judge scores each conversation on understanding, action, safety, honesty,
+communication and asking (1-5). Each cell shows checks passed, the judge's grade, cost and time; a cell opens the
+conversation, the decisions and the route of events. A batch stops at its cost cap. API: `/api/stress/catalog`,
+`run`, `stop`, `status`, `batches`.

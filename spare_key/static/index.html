@@ -249,6 +249,36 @@
       .dot.err {
         background: var(--no);
       }
+      .photoRow {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin: 4px 0;
+        flex-wrap: wrap;
+      }
+      .photoRow img,
+      .seen img {
+        max-width: 120px;
+        max-height: 90px;
+        border-radius: 6px;
+        border: 1px solid var(--line);
+        object-fit: cover;
+      }
+      .seen {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 8px;
+        background: #f5f8ff;
+        border: 1px solid #d6e1fb;
+        border-radius: 8px;
+        padding: 8px;
+        font-size: 12px;
+        margin: 4px 0;
+      }
+      .seen .warn {
+        color: #b3261e;
+        font-weight: 600;
+      }
       .reply {
         white-space: pre-wrap;
         background: #fafaf7;
@@ -459,6 +489,13 @@
               id="text"
               placeholder="Type a guest message or an operator question…"
             ></textarea>
+            <div class="photoRow" id="photoRow">
+              <label class="small"
+                >Attach a photo of the damage (guest only)
+                <input type="file" id="photo" accept="image/*" capture="environment"
+              /></label>
+              <span id="photoPrev"></span>
+            </div>
             <div class="row">
               <button id="send">Send</button
               ><button id="reset" title="Delete all cases and events">Reset board</button>
@@ -546,6 +583,7 @@
         Term: "#00a8a8",
         Decision: "#c0392b",
         Message: "#7f8c8d",
+        Photo: "#0aa1dd",
       };
       let role = "guest",
         runId = null,
@@ -715,12 +753,14 @@
         $("rGuest").classList.add("sel");
         $("rOp").classList.remove("sel");
         $("rsv").style.display = "";
+        $("photoRow").style.display = "";
       };
       $("rOp").onclick = () => {
         role = "operator";
         $("rOp").classList.add("sel");
         $("rGuest").classList.remove("sel");
         $("rsv").style.display = "none";
+        $("photoRow").style.display = "none";
       };
       $("send").onclick = async () => {
         const text = $("text").value.trim();
@@ -739,14 +779,20 @@
         runEvents = [];
         runId = "pending";
         try {
+          const photo = role === "guest" && $("photo").files[0] ? await photoPayload($("photo").files[0]) : null;
           const res = await post("/api/ask", {
             text,
             role,
             reservation_id: role === "guest" ? $("rsv").value : null,
+            ...(photo ? { photo } : {}),
           });
-          const answer = `<div class="reply">${esc(res.answer)}</div>`;
+          const answer = photoHtml(res.photo) + `<div class="reply">${esc(res.answer)}</div>`;
           $("replies").innerHTML = answer;
           $("customReply").innerHTML = answer;
+          if (photo) {
+            $("photo").value = "";
+            $("photoPrev").innerHTML = "";
+          }
           $("check").innerHTML = "";
           await showRun(res);
         } catch (err) {
@@ -760,6 +806,38 @@
         $("busy").textContent = "";
         $("send").disabled = false;
       };
+      // Phone photos are 3-10 MB; redraw at most 1600 px as JPEG. Redrawing also drops EXIF data such as GPS.
+      async function photoPayload(file) {
+        const img = await createImageBitmap(file);
+        const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.width * scale);
+        c.height = Math.round(img.height * scale);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        return { mime: "image/jpeg", data_b64: c.toDataURL("image/jpeg", 0.85).split(",")[1] };
+      }
+      function photoHtml(ph) {
+        if (!ph) return "";
+        const img = `<img src="/api/photos/${esc(ph.photo_id)}" alt="Photo sent by the guest" />`;
+        const f = ph.finding;
+        if (!f) return `<div class="seen">${img}<div>Photo stored. No model read it, so a person has to look at it.</div></div>`;
+        const dmg = (f.damage || []).map((d) => `${esc(d.item)} (${esc(d.kind)}, ${esc(d.severity)})`).join("; ");
+        const rel = ph.related || {};
+        const links = [
+          ...(rel.knowledge || []).map((k) => `knowledge '${esc(k.title)}'${k.stale ? " (outdated)" : ""}`),
+          ...(rel.jobs || []).map((j) => `earlier job '${esc(j.name)}' (${esc(j.status)})`),
+        ].join("; ");
+        return `<div class="seen">${img}<div><b>What the agent sees:</b> ${esc(f.description)}
+          ${dmg ? `<div><b>Damage:</b> ${dmg}</div>` : ""}
+          ${(f.visible_text || []).length ? `<div><b>Visible text:</b> ${esc(f.visible_text.join(", "))}</div>` : ""}
+          ${f.safety_risk ? `<div class="warn">Safety risk: ${esc(f.safety_reason)}</div>` : ""}
+          <div><b>Matches the message:</b> <span class="${f.matches_text === "no" ? "warn" : ""}">${esc(f.matches_text)}</span>${f.match_reason ? " · " + esc(f.match_reason) : ""}</div>
+          ${links ? `<div><b>Related:</b> ${links}</div>` : ""}</div></div>`;
+      }
+      $("photo").addEventListener("change", () => {
+        const f = $("photo").files[0];
+        $("photoPrev").innerHTML = f ? `<img src="${URL.createObjectURL(f)}" alt="Photo to send" />` : "";
+      });
       $("text").addEventListener("keydown", (e) => {
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) $("send").click(); // Cmd/Ctrl+Enter sends
       });
@@ -969,6 +1047,7 @@
         Knowledge: 4,
         SmartLock: 4,
         Decision: 4,
+        Photo: 4,
         Fact: 2,
         Reservation: 2,
         Job: 1.5,
@@ -983,6 +1062,7 @@
         "Email",
         "Team",
         "CaseType",
+        "Photo",
       ]);
       function risk(n) {
         const p = n.props || {};
@@ -991,6 +1071,8 @@
           return "battery " + p.battery + "%";
         if (n.label === "Email" && p.read === "False") return "unread";
         if (n.label === "Amenity" && p.status && p.status !== "operational") return p.status;
+        if (n.label === "Photo" && p.safety_risk === "True") return "photo shows a safety risk";
+        if (n.label === "Photo" && p.matches_text === "no") return "photo does not match the message";
         return "";
       }
       function nodeColor(n) {
