@@ -1869,14 +1869,6 @@
       renderCases();
       renderStats();
       setInterval(status, 15000);
-      // ?view=3d opens the 3D graph, ?all=1 shows the whole portfolio (demo links, screenshots)
-      const q = new URLSearchParams(location.search);
-      if (q.get("all") === "1") {
-        scopeAll = true;
-        $("gAllBtn").classList.add("sel");
-      }
-      if (q.get("view") === "3d") setView("3d");
-      else if (scopeAll) renderGraph();
     </script>
   </body>
 </html>
