@@ -14,10 +14,35 @@ from pathlib import Path
 from .config import SETTINGS
 
 LOCK_ID = re.compile(r"sml-[0-9a-f]{12}")
+# Codes written in text: "8124#", "code 1937", "Code: 4471#", "Schlüsselbox 2580".
+CODE_IN_TEXT = re.compile(r"\b\d{3,6}#|(?i:\b(?:code|pin|codice)\b\s*:?\s*)\d{3,6}\b#?")
+CONTACT = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|\+\d[\d \-/]{7,}\d|\b0\d{2,4}[ \-/]?\d{5,}\b")
+REPLACED = re.compile(
+    r"(?:old\s+)?([\w!\- ]{3,40}?)\s+(?:was\s+)?replaced\s+(?:by|with)\s+(?:a\s+|an\s+)?([\w!\-. ]{3,60})", re.I
+)
 
 
 def _read(path: Path) -> list[dict] | dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _norm(text: str) -> str:
+    t = (text or "").lower().replace("straße", "str").replace("strasse", "str").replace("str.", "str")
+    return re.sub(r"\s+", " ", t)
+
+
+def _known_codes(locks: dict, pack: "DataPack") -> frozenset[str]:
+    """Every code in the data: guests' access codes, keybox and door codes in notes and knowledge."""
+    codes = {str(c.get("code", "")).rstrip("#") for c in locks.get("accessCodes", []) if c.get("code")}
+    texts = [
+        json.dumps(n.get("operationalInfo") or {}) + json.dumps(n.get("accessInfo") or {}) for n in pack.nodes.values()
+    ]
+    texts += [k["latestRevision"].get("bodyMarkdown") or "" for k in pack.knowledge]
+    texts += [e.get("body") or "" for e in pack.emails]
+    for t in texts:
+        for m in CODE_IN_TEXT.finditer(t):
+            codes.add(re.sub(r"\D", "", m.group(0)))
+    return frozenset(c for c in codes if len(c) >= 3)
 
 
 def _name(rec: dict) -> str:
@@ -59,7 +84,90 @@ class DataPack:
         pack.conversations = {
             c["reservationResourceId"]: c for c in _read(root / "conversations.json") if c.get("reservationResourceId")
         }
+        pack._secret_codes = _known_codes(locks, pack)
         return pack
+
+    # ---------- secrets: never returned, only used by the reply leak filter ----------
+    _secret_codes: frozenset[str] = frozenset()
+
+    def contains_secret(self, text: str) -> list[str]:
+        """Access, keybox and door codes from the data that appear in a text (for the leak filter)."""
+        return sorted(c for c in self._secret_codes if re.search(rf"(?<!\d){re.escape(c)}(?!\d)", text))
+
+    # ---------- conversations (guest-safe) ----------
+    def conversation_view(self, rid: str, last: int = 12) -> list[dict]:
+        """The guest's chat, newest last: who wrote (guest, auto-reply, automatic, team), when, text without codes."""
+        conv = self.conversations.get(rid)
+        if not conv:
+            return []
+        out = []
+        for m in sorted(conv.get("messages", []), key=lambda m: m["date"])[-last:]:
+            sender = m.get("sentBy")
+            role = (
+                "guest"
+                if m.get("isIncoming")
+                else "auto_reply"
+                if sender == "Auto-reply"
+                else "automatic"
+                if sender == "Arbio (automatic message)"
+                else "team"
+            )
+            text = CODE_IN_TEXT.sub("[code removed]", m.get("body") or "")
+            out.append({"at": m["date"][:16], "from": role, "staff": sender if role == "team" else None, "text": text})
+        return out
+
+    # ---------- e-mails: linked by address, building and floor (they carry no ids) ----------
+    def email_units(self, email: dict) -> list[str]:
+        """Units an e-mail is about: street + house number, then front/back building, floor or 'Top N'."""
+        text = _norm(f"{email.get('subject', '')} {email.get('body', '')}")
+        prop = None
+        for n in self.nodes.values():
+            a = (n.get("profile") or {}).get("address") or {}
+            number = rf"(?<!\d){re.escape(str(a.get('houseNumber', '')))}(?!\d)"
+            if n["layer"] == "property" and a.get("street") and _norm(a["street"]) in text and re.search(number, text):
+                prop = n
+        if not prop:
+            return []
+        scope = prop["pmsId"]
+        for b in (n for n in self.nodes.values() if n["layer"] == "building" and n.get("parent") == prop["pmsId"]):
+            notes = ((b.get("operationalInfo") or {}).get("notes") or "").lower()
+            if re.search(r"\bvorderhaus\b|\bvh\b|front building", text) and "vorderhaus" in notes:
+                scope = b["pmsId"]
+            if re.search(r"\bhinterhaus\b|\bhh\b|back building", text) and "hinterhaus" in notes:
+                scope = b["pmsId"]
+        units = [u for u in self.units if u["pmsId"].startswith(scope + ".")]
+        if m := re.search(r"\btop (\d+)\b", text):
+            units = [
+                u for u in units if (u.get("profile") or {}).get("unitNumber", "").lower() == f"top {m.group(1)}"
+            ] or units
+        if m := re.search(r"\b(\d+)\.\s*og\b", text):
+            units = [u for u in units if (u.get("profile") or {}).get("floor") == int(m.group(1))] or units
+        return sorted(u["resourceId"] for u in units)
+
+    # ---------- knowledge freshness ----------
+    def stale_reason(self, k: dict) -> str | None:
+        """Why a knowledge entry is out of date: a later repair replaced what it describes, or the unit data differs."""
+        rev = k["latestRevision"]
+        body = (rev.get("bodyMarkdown") or "").lower()
+        written = rev.get("createdAt") or ""
+        units = [lk["resourceId"] for lk in k.get("links", []) if lk.get("resourceId") in self.nodes]
+        units = [u for u in units if self.nodes[u]["layer"] == "unit"]
+        for uid in units:
+            for j in self.jobs:
+                if j.get("unitResourceId") != uid or j.get("department") != "maintenance":
+                    continue
+                done, notes = j.get("finishedAt") or "", j.get("notes") or ""
+                if not done or done <= written:
+                    continue
+                for m in REPLACED.finditer(notes):
+                    if m.group(1).strip().lower() in body:
+                        new = m.group(2).split(". ")[0].strip()
+                        return f"repair on {done[:10]}: {m.group(1).strip()} replaced by {new}"
+            ssid = ((self.nodes[uid].get("profile") or {}).get("wifiDetails") or {}).get("ssid")
+            named = re.search(r"(?:wlan|wifi|network)\W+\**([\w-]{4,})", body)
+            if ssid and named and named.group(1).lower() != ssid.lower():
+                return f"unit data names network {ssid}, this entry {named.group(1)}"
+        return None
 
     # ---------- hierarchy ----------
     def chain(self, resource_id: str) -> list[dict]:
@@ -109,6 +217,7 @@ class DataPack:
         if not r:
             return None
         g = r.get("guest") or {}
+        party = g.get("composition") or {}
         unit = self.nodes.get(r["unitResourceId"], {})
         return {
             "id": rid,
@@ -120,8 +229,12 @@ class DataPack:
             "departure": f"{r['departureDate']} {r.get('checkOutTime') or ''}".strip(),
             "state": r.get("lifecycleState"),
             "channel": r.get("channelName"),
-            "adults": g.get("adults"),
-            "children": g.get("children"),
+            "guests": party.get("numberOfGuests"),
+            "adults": party.get("adults"),
+            "children": party.get("children"),
+            "infants": party.get("infants"),
+            "pets": party.get("pets"),
+            "guestNotes": (r.get("operationalData") or {}).get("guestNotes"),
         }
 
     def unit_view(self, unit_id: str) -> dict | None:
@@ -194,6 +307,7 @@ class DataPack:
             text = f"{rev.get('title', '')} {' '.join(rev.get('tags') or [])} {rev.get('bodyMarkdown', '')}".lower()
             score = sum(text.count(w) for w in words) + (5 if set(links) & set(scope_ids) else 0)
             if score:
+                stale = self.stale_reason(k)
                 out.append(
                     {
                         "id": k["resourceId"],
@@ -201,8 +315,9 @@ class DataPack:
                         "revision": rev.get("revision"),
                         "updatedAt": rev.get("createdAt") or rev.get("updatedAt"),
                         "links": links,
-                        "excerpt": (rev.get("bodyMarkdown") or "")[:600],
-                        "score": score,
+                        "excerpt": CODE_IN_TEXT.sub("[code removed]", (rev.get("bodyMarkdown") or "")[:600]),
+                        "stale": stale,
+                        "score": score - (100 if stale else 0),
                     }
                 )
         return sorted(out, key=lambda x: -x["score"])[:5]
@@ -217,7 +332,9 @@ class DataPack:
                         "id": e["id"],
                         "receivedAt": e["receivedAt"],
                         "subject": e["subject"],
-                        "excerpt": (e.get("body") or "")[:500],
+                        "excerpt": CODE_IN_TEXT.sub("[code removed]", (e.get("body") or "")[:500]),
+                        "read": e.get("read"),
+                        "units": self.email_units(e),
                     }
                 )
         return out

@@ -290,6 +290,7 @@
           <div style="display: flex; gap: 6px; margin-top: 6px">
             <button class="primary" id="send">Send</button
             ><button id="reset" title="Delete all cases and events">Reset</button
+            ><button id="morning" title="Open cases from the data alone">Morning check</button
             ><span id="busy" class="small"></span>
           </div>
         </section>
@@ -442,6 +443,31 @@
         $("rGuest").classList.remove("sel");
         $("guestBox").style.display = "none";
         $("opBox").style.display = "";
+      };
+
+      $("morning").onclick = async () => {
+        $("busy").textContent = "morning check…";
+        $("morning").disabled = true;
+        try {
+          const res = await api("/api/morning-check", { method: "POST" });
+          if (res.skipped) {
+            $("answer").textContent = res.skipped;
+          } else {
+            runId = res.run_id;
+            caseId = null;
+            $("answer").textContent =
+              `Morning check at ${res.snapshot.slice(0, 16)}: ${res.findings} findings, ${res.cases} cases, ` +
+              `${res.jobs} jobs for ${res.people} people (${res.late_jobs} cannot meet the response time).`;
+            runEvents = await api(`/api/events?run_id=${res.run_id}`);
+            renderEvents();
+            await renderGraph();
+            await renderCases();
+          }
+        } catch (err) {
+          $("answer").textContent = "Error: " + err.message;
+        }
+        $("busy").textContent = "";
+        $("morning").disabled = false;
       };
 
       $("send").onclick = async () => {

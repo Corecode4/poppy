@@ -25,8 +25,11 @@ def test_two_guests_same_building_become_one_incident_without_a_second_job(clien
     cases = {c["id"]: c for c in client.get("/api/cases").json()}
     assert cases[second["case_id"]]["scope"] == "building"
     assert cases[first["case_id"]]["scope"] == "building"
-    jobs = sum(len(c["jobs"]) for c in cases.values())
-    assert jobs == 1, "the building incident must have exactly one job"
+    jobs = [j for c in cases.values() for j in c["jobs"]]
+    heating = [j for j in jobs if j["category"] == "heating_hot_water"]
+    assert len(heating) == 1, "the building incident must have exactly one heating job"
+    daniel = cases[second["case_id"]]["jobs"]
+    assert [j["category"] for j in daniel] == ["access"], "Daniel's 9% lock gets its own battery job, not swallowed"
     events = client.get(f"/api/events?run_id={second['run_id']}").json()
     types = [e["type"] for e in events]
     assert "scope.widened" in types and "guard.blocked" in types and types[-1] == "run.completed"

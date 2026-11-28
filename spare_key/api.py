@@ -5,12 +5,13 @@ import json
 import logging
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sse_starlette.sse import EventSourceResponse
 
 from . import tracing
@@ -63,14 +64,28 @@ class Ask(BaseModel):
     text: str = Field(min_length=2, max_length=2000)
     role: Literal["guest", "operator"] = "guest"
     reservation_id: str | None = Field(default=None, pattern=ID_PATTERN)
+    at: datetime | None = Field(default=None, description="message time for replays; must carry a timezone")
+
+    @field_validator("at")
+    @classmethod
+    def _aware(cls, v: datetime | None) -> datetime | None:
+        if v is not None and v.tzinfo is None:
+            raise ValueError("at needs a timezone offset")
+        return v
 
 
 @app.post("/api/ask")
 async def ask(body: Ask, request: Request) -> dict:
     if body.role == "guest" and not body.reservation_id:
         raise HTTPException(422, "a guest message needs a reservation_id")
-    result = await request.app.state.brain.handle(body.text, body.reservation_id, body.role)
+    result = await request.app.state.brain.handle(body.text, body.reservation_id, body.role, body.at)
     return result.__dict__
+
+
+@app.post("/api/morning-check")
+async def morning_check(request: Request) -> dict:
+    """Open cases from the data alone, before any guest writes (runs once until reset)."""
+    return await request.app.state.brain.morning_check()
 
 
 @app.get("/api/stream")

@@ -67,6 +67,14 @@ as fixed steps, the playbook's default order and reply templates. The demo then 
    to see the case after each event. Open Phoenix to see the same run as a trace.
 4. Operator question: "Is the washing machine in Kanalblick Loft working? Compare the unit data with the knowledge
    entries."
+5. Click `Morning check` before any message. The ops engine reads the whole pack at Sat 10:00 and opens 17 cases with
+   62 jobs, each assigned to a person who works at that hour: the 9% lock before Daniel's arrival (Sophie, on call),
+   the Kanalblick 1.2 double booking with a free flat in the same building, the unread front-building e-mail, the
+   outdated router note, Owen's promise from two weeks ago, and more. Codes never reach the UI.
+
+`make eval` replays the 14 situations with and without the morning check and prints the KPIs, then the stress
+scenarios (staff sick, cold weekend, five times the flats) with the bill per scenario. Every cost assumption and its
+basis is in `spare_key/ops/assumptions.py`.
 
 ## Ontology with NVIDIA auto-ontology
 

@@ -190,3 +190,46 @@ investigator on the lite model, or tool results trimmed further.
 | Integration with `feat/playbook-engine` (TS): brain as a service behind the TS app, or port                                                                           | Avoid two playbooks                                 | Team decision   |
 | Phoenix persistence and Neo4j hardening before any shared deployment                                                                                                  | Traces live in tmpfs; local passwords               | Platform        |
 | Eval report: S01–S14 through the replay → KPI table                                                                                                                   | Proof for the jury                                  | Data / eval     |
+
+## 11. Branch `feat/case-brain-ops`: fixes and the ops engine
+
+Fixes (each has a regression test in `tests/test_fixes.py` that fails on `feat/case-brain-agent`):
+
+- Party size: `reservation_view` read `guest.adults`; the pack stores it under `guest.composition`. Agents now see
+  guests, adults, children, infants, pets and the booking's guest notes.
+- Mailbox scope: e-mails were matched by the property's first word, so the front-building heating notice reached the
+  back building (own boilers). `DataPack.email_units` links an e-mail by street and house number, then front/back
+  building, floor ("3. OG") or "Top N".
+- Repeat failures: the detector searched for the case type's first word ("broken", "safety"), which never matched
+  "Washing machine does not spin" or "Anti mould treatment". It now uses the playbook keywords.
+- Leak filter: any 4-6 digit number replaced the reply with a template, including years, prices and postcodes. It now
+  blocks e-mail addresses, phone numbers, written codes and every code that exists in the data.
+- Clock: night rules used the snapshot (10:00), so a message at 23:47 was not night. `/api/ask` takes an optional
+  `at` (with timezone); it drives the night guard, the building window and due times.
+- Lock-battery job swallowed (open item in section 10): building-incident dedupe now blocks only a second job of the
+  same kind, and code adds a battery job when a lock is low and a guest arrives within the day.
+- Knowledge: entries older than a repair that replaced what they describe, or naming another wifi network than the
+  unit data, carry a `stale` reason and rank last. The pipeline records them as conflicts.
+- Chat history: the pipeline reads the conversation. New detectors: an automatic reply that promised a broken amenity,
+  and a team promise with no follow-up after 48 hours (Owen, S12).
+
+New parts:
+
+- `spare_key/ops/`: the deterministic ops engine from the analysis repo: 16 morning-check rules with evidence, cases
+  with jobs from HOW_WE_WORK.md, availability parsed from `people.json`, dispatch (earliest deadline first, one job
+  at a time per person), move search (same building first), replay of the timed events with our reading of the
+  "If ..." conditions, cost model and stress scenarios.
+- `POST /api/morning-check` and a `Morning check` button: the engine's plan written as events (`case.opened` with
+  `source: morning_check`, `detector.fired`, `job.created` with assignee and planned time). Runs once until reset.
+- MCP tools: `get_conversation`, `who_can_act`, `free_flats`.
+- `make eval`: KPI table for S01-S14 and the stress scenarios (closes the "Eval report" open item).
+
+Measured with `make eval` on the pack: without the morning check 8 of 8 "if nothing is done" outcomes happen; with
+it 0 of 8, assuming the planned jobs are done when the dispatch plan finishes them. Six problems are found from the
+data before any guest writes, a median 13.8 hours ahead. 24 of 62 jobs miss Arbio's response times with the weekend
+staff on shift. At five times the flats with the same staff, 16 of 40 outcomes still happen; one extra person per
+weekend role brings it to 5.
+
+Not run locally: `bun run fmt:check` (no Bun here), gitleaks, Trivy. `ruff check`, `ruff format --check` and the 50
+tests pass.
+

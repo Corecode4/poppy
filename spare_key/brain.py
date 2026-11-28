@@ -18,12 +18,18 @@ from . import detectors, tracing
 from .agents import AgentRunner, Plan, PlannedStep, Triage, fallback_investigate, fallback_plan, fallback_reply, parse
 from .classifier import classify
 from .config import SETTINGS
-from .data import pack, snapshot_now
+from .data import CODE_IN_TEXT, CONTACT, pack, snapshot_now
 from .events import Event, EventStore, current
 from .graph import graph
 from .playbook import allowed_steps, guard, initial_priority, playbook, required_steps
 
-LEAK = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d \-/]{7,}\d|\b\d{4,6}#?\b")
+
+def leaks(text: str) -> list[str]:
+    """Contact data or a code from the data in a reply. Years, prices and postcodes are not leaks."""
+    hits = [m.group(0) for m in CONTACT.finditer(text)] + [m.group(0) for m in CODE_IN_TEXT.finditer(text)]
+    return hits + pack().contains_secret(text)
+
+
 PRIORITY_ORDER = ["P1", "P2", "P3", "P4"]
 
 
@@ -76,7 +82,9 @@ class Brain:
         return list(out.values())
 
     # ---------------- entry point ----------------
-    async def handle(self, text: str, reservation_id: str | None, role: str) -> RunResult:
+    async def handle(self, text: str, reservation_id: str | None, role: str, at: datetime | None = None) -> RunResult:
+        """`at` is the message time (replays, tests). Without it the live clock opens cases and the snapshot day
+        (Sat 28 Nov, 10:00) is the operational time for night rules and due times."""
         run_id = uuid.uuid4().hex[:12]
         case_ref: list[str | None] = [None]
         emit = self._emitter(run_id, case_ref)
@@ -87,7 +95,7 @@ class Brain:
                 answer = await self._question(text, emit)
                 mode = "question"
             else:
-                answer = await self._guest_case(text, reservation_id, emit, case_ref)
+                answer = await self._guest_case(text, reservation_id, emit, case_ref, at)
                 mode = "case"
             emit(
                 "run.completed",
@@ -99,6 +107,63 @@ class Brain:
         return RunResult(
             run_id, case_ref[0], answer, trace_id, len(self.store.list(run_id=run_id)), mode, SETTINGS.use_llm
         )
+
+    # ---------------- morning check ----------------
+    async def morning_check(self) -> dict:
+        """Open cases from the data alone at the snapshot time (lock batteries, double bookings, unread building
+        e-mails, outdated knowledge, broken promises ...), with jobs assigned to people who work at that hour."""
+        if any(e.type == "scan.completed" for e in self.store.list()):
+            return {"skipped": "the morning check already ran; reset to run it again"}
+        from .morning import plan_from_data
+
+        run_id = uuid.uuid4().hex[:12]
+        case_ref: list[str | None] = [None]
+        emit = self._emitter(run_id, case_ref)
+        t0 = time.perf_counter()
+        with tracing.stage("brain.morning_check", run_id=run_id):
+            planned, stats = await asyncio.to_thread(plan_from_data)
+            emit("scan.started", "morning_check", f"Morning check over the whole pack at {stats['snapshot'][:16]}", {})
+            for pc in planned:
+                case_ref[0] = f"case-{uuid.uuid4().hex[:8]}"
+                refs = [x for x in (pc.reservation_id, pc.unit_id) if x]
+                emit(
+                    "case.opened",
+                    "morning_check",
+                    f"Case {case_ref[0]}: {pc.case_type}, {pc.priority}. {pc.title}",
+                    {
+                        "case_type": pc.case_type,
+                        "priority": pc.priority,
+                        "opened_at": stats["snapshot"],
+                        "reservation_id": pc.reservation_id,
+                        "unit_id": pc.unit_id,
+                        "building_id": pc.building_id,
+                        "owner_team": playbook()["responsible_team"],
+                        "source": "morning_check",
+                    },
+                    refs,
+                )
+                for f in pc.findings:
+                    emit(
+                        "detector.fired", f"morning_check:{f['rule']}", f["summary"], {"evidence": f["evidence"]}, refs
+                    )
+                for j in pc.jobs:
+                    emit(
+                        "job.created",
+                        "actuator",
+                        f"Job for {j['team']}: {j['title']}"
+                        + (f" ({j['assignee']}, {j['start'][11:16]})" if j["assignee"] and j["start"] else ""),
+                        {"job_id": f"job-sk-{uuid.uuid4().hex[:6]}", **j},
+                        refs,
+                    )
+            case_ref[0] = None
+            emit(
+                "scan.completed",
+                "morning_check",
+                f"{stats['cases']} cases, {stats['jobs']} jobs for {stats['people']} people; "
+                f"{stats['late_jobs']} jobs cannot meet Arbio's response time with the people on shift",
+                stats,
+            )
+        return {**stats, "run_id": run_id, "seconds": round(time.perf_counter() - t0, 1)}
 
     # ---------------- operator question ----------------
     async def _question(self, text: str, emit) -> str:
@@ -173,7 +238,7 @@ class Brain:
         return cb
 
     # ---------------- guest case ----------------
-    async def _guest_case(self, text: str, rid: str, emit, case_ref: list[str | None]) -> str:
+    async def _guest_case(self, text: str, rid: str, emit, case_ref: list[str | None], at: datetime | None) -> str:
         p = pack()
         res = p.reservation_view(rid)
         if not res:
@@ -238,7 +303,8 @@ class Brain:
         )
 
         # 3. case manager: one case per guest; same building + type within the window -> building incident
-        now = datetime.now(UTC)
+        now = at or datetime.now(UTC)
+        clock = at or snapshot_now()
         existing = next(
             (c for c in self.open_cases() if c.get("reservation_id") == rid and c.get("case_type") == case_type),
             None,
@@ -261,6 +327,7 @@ class Brain:
                 {
                     "case_type": case_type,
                     "priority": prio,
+                    "opened_at": now.isoformat(),
                     "reservation_id": rid,
                     "unit_id": res["unitId"],
                     "building_id": building_id,
@@ -320,9 +387,12 @@ class Brain:
 
         # 4. deterministic detectors
         findings: list[str] = []
+        lock_jobs: list[dict] = []
         with tracing.stage("detectors"):
             for f in detectors.low_lock_battery(p, res["unitId"]):
-                tonight = detectors.arrivals_tonight(p, res["unitId"])
+                tonight = detectors.arrivals_tonight(p, res["unitId"], clock)
+                if tonight:
+                    lock_jobs.append({"lock": f.payload, "guest": tonight[0]["guestFirstName"]})
                 emit(
                     "detector.fired",
                     "detector:lock_battery",
@@ -348,6 +418,22 @@ class Brain:
             for f in detectors.amenity_conflicts(p, res["unitId"], conflict_text):
                 emit("conflict.detected", "detector:fact_conflict", f.summary, f.payload, f.refs)
                 findings.append("conflict: " + f.summary)
+            for f in detectors.auto_reply_conflicts(p, rid, res["unitId"]):
+                emit("conflict.detected", "detector:auto_reply", f.summary, f.payload, f.refs)
+                findings.append("conflict: " + f.summary)
+            for k in knowledge:
+                if k["stale"]:
+                    emit(
+                        "conflict.detected",
+                        "detector:stale_knowledge",
+                        f"Knowledge '{k['title']}' is out of date: {k['stale']}",
+                        {"knowledge_id": k["id"], "reason": k["stale"]},
+                        [k["id"], res["unitId"]],
+                    )
+                    findings.append(f"stale knowledge: {k['title']} ({k['stale']})")
+            for f in detectors.broken_promises(p, rid, clock):
+                emit("detector.fired", "detector:broken_promise", f.summary, f.payload, f.refs)
+                findings.append(f.summary)
             for f in detectors.double_bookings(p, res["unitId"]):
                 emit("detector.fired", "detector:double_booking", f.summary, f.payload, f.refs)
                 findings.append(f.summary)
@@ -366,13 +452,7 @@ class Brain:
                     [building_id or res["unitId"]],
                 )
                 findings.append(f.summary)
-            repeat = [
-                j
-                for j in p.jobs
-                if j.get("unitResourceId") == res["unitId"]
-                and j.get("department") == "maintenance"
-                and case_type.split("_")[0] in f"{j.get('name', '')} {j.get('notes', '')}".lower()
-            ]
+            repeat = detectors.repeat_failures(p, res["unitId"], case_type)
             if repeat:
                 emit(
                     "detector.fired",
@@ -445,10 +525,13 @@ class Brain:
         )
         planner_actor = "planner_agent" if SETTINGS.use_llm else "planner(fallback)"
         executed: list[str] = []
-        night = detectors.is_night(snapshot_now())
-        incident_job_exists = incident_cases and any(
-            e.type == "job.created" and e.case_id in incident_cases for e in self.store.list()
-        )
+        night = detectors.is_night(clock)
+        # One job per building incident and kind of work: a heating job does not block a lock-battery job.
+        incident_job_kinds = {
+            e.payload.get("category", "")
+            for e in self.store.list()
+            if e.type == "job.created" and incident_cases and e.case_id in incident_cases
+        }
         for st in plan.steps:
             args = {"team": st.team, "amount_eur": st.amount_eur}
             g = guard(st.step, case_type, args, night=night)
@@ -461,7 +544,7 @@ class Brain:
                     {"step": st.step, "reason": g.reason},
                 )
                 continue
-            if st.step == "create_job" and incident_job_exists:
+            if st.step == "create_job" and case_type in incident_job_kinds:
                 emit(
                     "guard.blocked",
                     "guards",
@@ -478,6 +561,7 @@ class Brain:
                     f"Job for {team}: {st.job_title or case_type}",
                     {
                         "job_id": f"job-sk-{uuid.uuid4().hex[:6]}",
+                        "category": case_type,
                         "team": team,
                         "title": st.job_title or case_type,
                         "sla_minutes": playbook()["sla_minutes"][prio],
@@ -493,9 +577,34 @@ class Brain:
             )
             executed.append(st.step)
 
+        # code-owned job: a dying lock with an arrival in the next day gets a battery job, whatever the plan says
+        case_kinds = {
+            e.payload.get("category") for e in self.store.list(case_id=case_ref[0]) if e.type == "job.created"
+        }
+        for lj in lock_jobs:
+            if "access" in case_kinds:
+                break
+            emit(
+                "job.created",
+                "actuator",
+                f"Job for property_management: change the batteries of '{lj['lock']['name']}' before "
+                f"{lj['guest']}'s arrival",
+                {
+                    "job_id": f"job-sk-{uuid.uuid4().hex[:6]}",
+                    "category": "access",
+                    "team": "property_management",
+                    "title": f"Change lock batteries ({lj['lock']['name']}, {lj['lock']['battery']}%)",
+                    "sla_minutes": playbook()["sla_minutes"]["P1"],
+                    "due": (now + timedelta(hours=4)).isoformat(timespec="minutes"),
+                    "source": "detector:lock_battery",
+                },
+                [lj["lock"]["id"], res["unitId"]],
+            )
+            case_kinds.add("access")
+
         # 7. writer agent + leak filter
         sla = playbook()["sla_minutes"][prio]
-        when = (snapshot_now() + timedelta(minutes=max(sla, 60))).strftime("%a %H:%M")
+        when = (clock + timedelta(minutes=max(sla, 60))).strftime("%a %H:%M")
         reply = ""
         if SETTINGS.use_llm and "reply_guest" in executed:
             emit("agent.started", "writer_agent", "Writer drafts the guest reply", {})
@@ -507,7 +616,7 @@ class Brain:
                 self._agent_cb(emit),
             )
         reply = reply or fallback_reply(res["language"] or "en", res["guestFirstName"], executed, when)
-        if LEAK.search(reply):
+        if leaks(reply):
             emit(
                 "guard.blocked",
                 "leak_filter",

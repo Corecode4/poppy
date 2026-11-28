@@ -4,6 +4,22 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from .data import DataPack, snapshot_now
+from .playbook import case_types
+
+PROMISE = (
+    "will contact you",
+    "will get back",
+    "get back to you",
+    "someone will",
+    "will be in touch",
+    "will get in touch",
+    "get in touch with you",
+    "will come back to you",
+    "will call you",
+    "will let you know",
+    "melden uns",
+    "kümmern uns",
+)
 
 
 @dataclass(frozen=True)
@@ -92,7 +108,11 @@ def amenity_conflicts(pack: DataPack, unit_id: str, text: str) -> list[Finding]:
 
 
 def building_emails(pack: DataPack, unit_id: str, case_type: str) -> list[Finding]:
-    """Information that only exists in the ops mailbox (for example planned maintenance)."""
+    """Information that only exists in the ops mailbox (for example planned maintenance).
+
+    E-mails carry no ids: an e-mail counts for this unit only when its address, building (front/back), floor or
+    'Top N' points at the unit (`DataPack.email_units`), not when it merely names the same property.
+    """
     words = {
         "heating_hot_water": ["heating", "heizung", "warmwasser", "hot water", "boiler", "therme"],
         "access": ["door code", "türcode", "code", "schloss"],
@@ -100,13 +120,65 @@ def building_emails(pack: DataPack, unit_id: str, case_type: str) -> list[Findin
     }.get(case_type, [])
     if not words:
         return []
-    prop = pack.ancestor(unit_id, "property")
-    prop_word = ((prop or {}).get("profile") or {}).get("name", "").split(" ")[0].lower()
     return [
-        Finding("email_context", f"Ops mailbox: '{e['subject']}' ({e['receivedAt'][:10]})", [e["id"], unit_id], e)
+        Finding(
+            "email_context",
+            f"Ops mailbox{' (unread)' if e.get('read') is False else ''}: '{e['subject']}' ({e['receivedAt'][:10]})",
+            [e["id"], unit_id],
+            e,
+        )
         for e in pack.emails_mentioning(words)
-        if not prop_word or prop_word in f"{e['subject']} {e['excerpt']}".lower()
+        if unit_id in e["units"]
     ]
+
+
+def repeat_failures(pack: DataPack, unit_id: str, case_type: str) -> list[dict]:
+    """Earlier maintenance jobs in this unit about the same kind of problem (words from the playbook)."""
+    words = [w.lower() for w in case_types().get(case_type, {}).get("keywords", []) if len(w) >= 4]
+    return [
+        j
+        for j in pack.jobs
+        if j.get("unitResourceId") == unit_id
+        and j.get("department") == "maintenance"
+        and any(w in f"{j.get('name', '')} {j.get('notes') or ''}".lower() for w in words)
+    ]
+
+
+def auto_reply_conflicts(pack: DataPack, reservation_id: str, unit_id: str) -> list[Finding]:
+    """An automatic reply in this guest's chat promised an amenity the unit data marks as not working."""
+    replies = [m["text"] for m in pack.conversation_view(reservation_id, last=50) if m["from"] == "auto_reply"]
+    out = []
+    for f in amenity_conflicts(pack, unit_id, " ".join(replies)):
+        out.append(
+            Finding(
+                "auto_reply_promise",
+                f"The automatic reply told this guest '{f.payload['amenity']}' works; unit data: {f.payload['status']}",
+                f.refs,
+                {**f.payload, "source": "conversation auto-reply vs unit.equipmentAndAmenities"},
+            )
+        )
+    return out
+
+
+def broken_promises(pack: DataPack, reservation_id: str, now: datetime, hours: int = 48) -> list[Finding]:
+    """A team member promised a follow-up in this chat and no team message came after it within `hours`."""
+    msgs = pack.conversation_view(reservation_id, last=100)
+    out = []
+    for i, m in enumerate(msgs):
+        if m["from"] != "team" or not any(p in m["text"].lower() for p in PROMISE):
+            continue
+        later_team = [x for x in msgs[i + 1 :] if x["from"] == "team"]
+        age = now - datetime.fromisoformat(m["at"]).replace(tzinfo=now.tzinfo)
+        if not later_team and age > timedelta(hours=hours):
+            out.append(
+                Finding(
+                    "broken_promise",
+                    f"{m['staff']} promised a follow-up on {m['at'][:10]} ({age.days} days ago); nobody followed up",
+                    [reservation_id],
+                    {"promised_at": m["at"], "by": m["staff"], "text": m["text"][:300]},
+                )
+            )
+    return out
 
 
 def same_building_cases(

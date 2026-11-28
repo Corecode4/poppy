@@ -4,7 +4,7 @@ COMPOSE := docker compose
 DATA ?= ../../arbio-bbh-2026/data
 export ARBIO_DATA_HOST_DIR := $(abspath $(DATA))
 
-.PHONY: help env up down logs seed ui traces ps test lint dev mcp ontology-sqlite ontology-bootstrap reset clean
+.PHONY: help env up down logs seed ui traces ps test eval lint dev mcp ontology-sqlite ontology-bootstrap reset clean
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-20s %s\n", $$1, $$2}'
@@ -44,6 +44,9 @@ traces: ## open Phoenix
 
 test: ## unit + end-to-end tests (no keys, no containers needed)
 	unset VIRTUAL_ENV; ARBIO_DATA_DIR=$(ARBIO_DATA_HOST_DIR) GRAPH_ENABLED=0 USE_LLM=0 CLASSIFIER_ENABLED=0 uv run pytest -q
+
+eval: ## replay the 14 situations with and without the morning check, then stress scenarios with costs
+	unset VIRTUAL_ENV; ARBIO_DATA_DIR=$(ARBIO_DATA_HOST_DIR) uv run python -m spare_key.ops.report
 
 lint: ## ruff
 	unset VIRTUAL_ENV; uv run ruff check spare_key tests && uv run ruff format --check spare_key tests

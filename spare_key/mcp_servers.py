@@ -22,6 +22,9 @@ data_server = FastMCP(
 for fn in (
     t.get_reservation,
     t.find_reservations,
+    t.get_conversation,
+    t.who_can_act,
+    t.free_flats,
     t.get_unit_context,
     t.building_occupancy,
     t.search_knowledge,
