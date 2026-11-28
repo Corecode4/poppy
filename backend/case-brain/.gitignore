@@ -1,0 +1,12 @@
+.state/
+.venv/
+__pycache__/
+*.pyc
+ontology/exports/*
+!ontology/exports/.gitkeep
+ontology/arbio.sqlite
+ontology/bootstrap.yaml
+# never commit the Arbio data pack or local state
+arbio-bbh-2026/
+*.sqlite
+.env

@@ -1,10 +1,10 @@
 # Poppy UI ↔ backend endpoint map
 
-**Scope:** The current Poppy web UI in `public/poppy-app.html` (public agent), `public/poppy.html` (operator CRM), and `public/poppy-staff.html` (staff and worker app). This maps requests the UI actually makes, the local server routes that answer them, and capabilities an existing backend would still need to provide. It does not describe the separate Reservation Details fragment, which was incomplete.
+**Scope:** The current Poppy web UI in `frontend/poppy-web/poppy-app.html` (public agent), `frontend/poppy-web/poppy.html` (operator CRM), and `frontend/poppy-web/poppy-staff.html` (staff and worker app). This maps requests the UI actually makes, the local server routes that answer them, and capabilities an existing backend would still need to provide. It does not describe the separate Reservation Details fragment, which was incomplete.
 
 **Base URL:** same origin as the UI; API paths begin with `/api`. JSON is used unless a row says `audio/wav` or image bytes. The operator and staff routes use the HTTP session cookie set by email verification. The public agent has no account sign-in.
 
-**Source of truth checked:** [`public/poppy-app.js`](public/poppy-app.js), [`public/poppy-crm.js`](public/poppy-crm.js), [`public/poppy-calendar.js`](public/poppy-calendar.js), [`public/poppy-staff.js`](public/poppy-staff.js), [`public/poppy-transport.js`](public/poppy-transport.js), [`public/poppy-voice.js`](public/poppy-voice.js), and the matching routes in [`server/`](server/). The paths below describe the current local implementation, not a commitment that another backend already exposes the same URLs.
+**Source of truth checked:** [`frontend/poppy-web/poppy-app.js`](../frontend/poppy-web/poppy-app.js), [`frontend/poppy-web/poppy-crm.js`](../frontend/poppy-web/poppy-crm.js), [`frontend/poppy-web/poppy-calendar.js`](../frontend/poppy-web/poppy-calendar.js), [`frontend/poppy-web/poppy-staff.js`](../frontend/poppy-web/poppy-staff.js), [`frontend/poppy-web/poppy-transport.js`](../frontend/poppy-web/poppy-transport.js), [`frontend/poppy-web/poppy-voice.js`](../frontend/poppy-web/poppy-voice.js), and the matching routes in [`backend/poppy-api/src/`](../backend/poppy-api/src/). The paths below describe the current local implementation, not a commitment that another backend already exposes the same URLs.
 
 ## 1. Public Poppy agent (`/` or `/poppy-app.html`)
 
@@ -18,7 +18,7 @@
 
 The browser stores the latest `{reference, token}` under `localStorage.poppy_case`. The token is returned only at case creation and must be kept private. `propertyCode` alone cannot retrieve a case. Image input accepts JPEG, PNG, or WebP, up to 2 MB. The public UI shows a local preview; the image is included in the case request only when the report is sent. The UI currently records speech as WAV and sends it at the end of an utterance, rather than opening a continuous public audio session.
 
-**Public UI actions with no API call:** opening/closing dialogs, typing chat, attaching or previewing a photo, and deciding whether a message should open the report form or case lookup. That decision is currently deterministic browser code in `public/poppy-app.js`; there is no server-side chat/intent endpoint. Spoken output uses Gradium, but Poppy's public reply logic is not an open-ended LLM conversation.
+**Public UI actions with no API call:** opening/closing dialogs, typing chat, attaching or previewing a photo, and deciding whether a message should open the report form or case lookup. That decision is currently deterministic browser code in `frontend/poppy-web/poppy-app.js`; there is no server-side chat/intent endpoint. Spoken output uses Gradium, but Poppy's public reply logic is not an open-ended LLM conversation.
 
 ## 2. Operator CRM (`/poppy.html`)
 
@@ -59,7 +59,7 @@ The page itself requires a signed-in session. `POPPY_OFFICE_EMAIL` must designat
 
 `role`, `workerHandle`, `guestHandle`, `nextFollowupAt`, and `taskScheduledAt` can be `null`. `state` is `waiting`, `progress`, or `done`; `urgency` is `normal` or `urgent`. `Route` is `{role, handle}`. `Update` is `{id, issueId, audience, kind, body, createdAt}`. Timestamps are Unix milliseconds in the snapshot; `when` writes accept an ISO 8601 date-time string.
 
-**Calendar:** There is no `/calendar` endpoint. `public/poppy-calendar.js` derives work events from `taskScheduledAt`, follow-ups from `nextFollowupAt`, and an unscheduled list from open issues without a work appointment. Month navigation, selected day, filters, status colors, and case-link navigation are browser-only operations over the latest snapshot. The CRM refreshes its snapshot every 20 seconds while visible.
+**Calendar:** There is no `/calendar` endpoint. `frontend/poppy-web/poppy-calendar.js` derives work events from `taskScheduledAt`, follow-ups from `nextFollowupAt`, and an unscheduled list from open issues without a work appointment. Month navigation, selected day, filters, status colors, and case-link navigation are browser-only operations over the latest snapshot. The CRM refreshes its snapshot every 20 seconds while visible.
 
 **Current CRM chat:** The operator chat currently answers a small set of questions from the in-memory snapshot. It does not send chat messages to a backend agent. The photo picker in this CRM chat is not wired to an issue upload; issue photos enter through public or staff report forms. These controls need separate integration work if they are to persist conversation or attachments.
 
@@ -87,7 +87,7 @@ The page itself requires a signed-in session. `POPPY_OFFICE_EMAIL` must designat
 | Receive call events | `GET /api/events?after={cursor}` | Returns `{ "cursor", "events": [...] }`; staff app polls every 2 seconds |
 | Send call action | `POST /api/signal` | Dial: `{ "type":"dial", "handle", "instructions", "language":"en" }`. Other actions: `{ "type":"accept" \| "decline" \| "end", "callId" }` and `{ "type":"ai-reply", "callId", "reply" }`. Success returns the call ID or status. |
 
-The worker must have a Poppy account, enable `allowAI`, be online in the staff app, and accept the call before task details are spoken. The browser uses `public/poppy-transport.js` for polling and signaling. Call events carry `ringing`, `accepted`, `completed`, `declined`, or `ended` state. Call state and online presence are currently held in server memory; they need durable storage for production.
+The worker must have a Poppy account, enable `allowAI`, be online in the staff app, and accept the call before task details are spoken. The browser uses `frontend/poppy-web/poppy-transport.js` for polling and signaling. Call events carry `ringing`, `accepted`, `completed`, `declined`, or `ended` state. Call state and online presence are currently held in server memory; they need durable storage for production.
 
 ## Error and access behavior to preserve
 

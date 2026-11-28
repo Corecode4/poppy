@@ -1,0 +1,78 @@
+# Poppy: build and run the backend services and the web frontends. `make help` lists targets.
+#
+#   backend/poppy-api      Node API that also serves frontend/poppy-web            :3100
+#   backend/case-brain     Python case brain that also serves frontend/brain-dashboard :8000
+#   deploy/local           docker compose for the whole stack on one machine
+#   deploy/cloud           cloud deployment (not set up yet)
+SHELL := /bin/bash
+DATA ?= ../arbio/arbio-bbh-2026/data
+export ARBIO_DATA_HOST_DIR := $(abspath $(DATA))
+BRAIN := backend/case-brain
+API := backend/poppy-api
+COMPOSE := docker compose --env-file $(BRAIN)/.env -f deploy/local/compose.yaml
+
+.PHONY: help setup env build test lint run run-api run-brain up down logs ps seed open clean
+
+help: ## list targets
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
+
+# ---------------- local development (no containers) ----------------
+setup: env ## install dependencies for both backends (npm, uv)
+	cd $(API) && npm ci
+	$(MAKE) -C $(BRAIN) setup
+
+env: ## create the .env files from their examples (all keys optional)
+	@test -f $(API)/.env || (cp $(API)/.env.example $(API)/.env && echo "created $(API)/.env")
+	@$(MAKE) -s -C $(BRAIN) env
+
+test: ## run the tests of both backends
+	cd $(API) && npm test
+	$(MAKE) -C $(BRAIN) test DATA=$(ARBIO_DATA_HOST_DIR)
+
+lint: ## lint the case brain (ruff) and check the Node sources parse
+	$(MAKE) -C $(BRAIN) lint
+	cd $(API) && for f in src/*.js; do node --check $$f || exit 1; done
+
+run-api: ## run the Poppy API and web app on :3100
+	cd $(API) && npm start
+
+run-brain: ## run the case brain and its dashboard on :8000, or BRAIN_PORT (no containers, no models)
+	$(MAKE) -C $(BRAIN) run DATA=$(ARBIO_DATA_HOST_DIR) PORT=$(or $(BRAIN_PORT),8000)
+
+run: ## run both backends side by side (Ctrl-C stops both)
+	@trap 'kill 0' INT TERM EXIT; \
+	  $(MAKE) -s run-brain & \
+	  $(MAKE) -s run-api & \
+	  wait
+
+# ---------------- containers (deploy/local) ----------------
+build: env ## build the Docker images (poppy-api, case-brain)
+	$(COMPOSE) build
+
+up: env ## start the whole stack: Poppy, case brain, MCP servers, Neo4j, Phoenix
+	@test -d "$(ARBIO_DATA_HOST_DIR)" || (echo "data pack not found at $(ARBIO_DATA_HOST_DIR); pass DATA=/path/to/arbio-bbh-2026/data" && exit 1)
+	$(COMPOSE) up -d --build
+	@echo "Poppy         http://localhost:3100"
+	@echo "Case brain    http://localhost:8000   (API docs at /docs)"
+	@echo "Phoenix       http://localhost:6006   (first login admin@localhost / admin)"
+	@echo "Neo4j         http://localhost:7474   (user neo4j, password in $(BRAIN)/.env)"
+
+down: ## stop the stack (keeps data volumes)
+	$(COMPOSE) down
+
+logs: ## follow the logs of the application services
+	$(COMPOSE) logs -f poppy-api brain mcp-data mcp-tools
+
+ps: ## container status
+	$(COMPOSE) ps
+
+seed: ## reload data pack, playbook and ontology into Neo4j
+	$(COMPOSE) run --rm seed
+
+open: ## open Poppy and the case brain dashboard in the browser
+	@for u in http://localhost:3100 http://localhost:8000; do xdg-open $$u 2>/dev/null || open $$u; done
+
+clean: ## stop the stack, delete its volumes and local state
+	-$(COMPOSE) down -v
+	$(MAKE) -C $(BRAIN) clean
+	rm -rf $(API)/data

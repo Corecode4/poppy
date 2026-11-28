@@ -1,0 +1,15 @@
+# Both images build from the repository root; send only what the Dockerfiles copy.
+**/.env
+**/.env.*
+!**/.env.example
+**/node_modules
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/.state
+**/data
+**/*.sqlite
+.git
+docs
+deploy

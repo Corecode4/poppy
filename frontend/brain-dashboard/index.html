@@ -1,0 +1,2963 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Poppy · case brain</title>
+    <script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+    <script type="module">
+      // 3D view (from feat/case-brain-ops): three is the exact build 3d-force-graph imports, so labels and graph
+      // share one Three.js instance
+      import ForceGraph3D from "https://cdn.jsdelivr.net/npm/3d-force-graph@1.80.2/+esm";
+      import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.186.1/+esm";
+      window.ForceGraph3D = ForceGraph3D;
+      window.makeLabel = (text, color, height) => {
+        const c = document.createElement("canvas");
+        const ctx = c.getContext("2d");
+        const font = "600 44px system-ui, sans-serif";
+        ctx.font = font;
+        c.width = Math.ceil(ctx.measureText(text).width) + 16;
+        c.height = 60;
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, 8, 30);
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const sprite = new THREE.Sprite(
+          new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }),
+        );
+        sprite.scale.set((height * c.width) / c.height, height, 1);
+        return sprite;
+      };
+      window.dispatchEvent(new Event("graph3d-ready"));
+    </script>
+    <link rel="stylesheet" href="/static/common.css" />
+    <script src="/static/common.js"></script>
+    <style>
+      :root {
+        --bg: #f4f4f1;
+        --card: #fff;
+        --ink: #121212;
+        --mut: #6b6b6b;
+        --line: #e2e2dc;
+        --brand: #ddf299;
+        --ok: #1f8a5b;
+        --no: #c8372d;
+        --warn: #c98a12;
+        --r: 12px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          13px/1.45 Inter,
+          system-ui,
+          sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+      }
+      header {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--line);
+        background: var(--card);
+        flex-wrap: wrap;
+        position: sticky;
+        top: 0;
+        z-index: 5;
+      }
+      header h1 {
+        font-size: 17px;
+        margin: 0;
+      }
+      header h1 span {
+        background: var(--brand);
+        border-radius: 6px;
+        padding: 0 6px;
+      }
+      .pill {
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 1px 8px;
+        font-size: 11px;
+      }
+      .on {
+        background: #e6f6ee;
+        border-color: #9fd8bd;
+      }
+      .off {
+        background: #fbecec;
+        border-color: #efb8b8;
+      }
+      main {
+        display: grid;
+        gap: 12px;
+        padding: 12px;
+        max-width: 1900px;
+        margin: 0 auto;
+      }
+      .row-main,
+      .row-low {
+        display: grid;
+        grid-template-columns: 440px minmax(0, 1.2fr) minmax(0, 1fr);
+        gap: 12px;
+      }
+      .row-main {
+        height: 760px;
+      }
+      .row-low {
+        height: 520px;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: var(--r);
+        padding: 12px;
+        overflow: auto;
+        min-height: 0;
+      }
+      .col {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-height: 0;
+      }
+      h2 {
+        font-size: 13px;
+        margin: 0 0 8px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--mut);
+      }
+      .head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      textarea,
+      select,
+      button {
+        font: inherit;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 6px 8px;
+        background: #fff;
+        color: var(--ink);
+      }
+      textarea {
+        width: 100%;
+        min-height: 64px;
+      }
+      select {
+        width: 100%;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      button.primary {
+        background: var(--ink);
+        color: #fff;
+        border-color: var(--ink);
+      }
+      .seg {
+        display: flex;
+        gap: 4px;
+      }
+      .seg button.sel {
+        background: var(--brand);
+        border-color: #b9d36a;
+      }
+      .small {
+        font-size: 11px;
+        color: var(--mut);
+      }
+      /* golden scenario strip */
+      .gold {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        gap: 8px;
+      }
+      .gcard {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 8px 10px;
+        cursor: pointer;
+        background: #fafaf7;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        text-align: left;
+      }
+      .gcard:hover {
+        border-color: #b9d36a;
+      }
+      .gcard.sel {
+        background: #f3fadf;
+        border-color: #9fb94d;
+        box-shadow: 0 0 0 2px #ddf299;
+      }
+      .gcard .gid {
+        font-weight: 700;
+      }
+      .gcard .gtitle {
+        font-size: 12px;
+      }
+      .gscore {
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .gscore.ok {
+        color: var(--ok);
+      }
+      .gscore.no {
+        color: var(--no);
+      }
+      /* story list under the graph */
+      .story {
+        list-style: none;
+        margin: 0 0 6px;
+        padding: 0;
+        max-height: 170px;
+        min-height: 90px;
+        flex: none;
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        font-size: 12px;
+      }
+      .story:empty {
+        display: none;
+      }
+      .story li {
+        display: grid;
+        grid-template-columns: 2.6em 1fr;
+        gap: 6px;
+        padding: 4px 8px;
+        border-bottom: 1px solid var(--line);
+        cursor: pointer;
+      }
+      .story li:hover {
+        background: #fafaf4;
+      }
+      .story li.turn {
+        display: block;
+        background: #f1f1ea;
+        font-weight: 700;
+        font-size: 11px;
+        color: #555;
+        cursor: default;
+      }
+      .story li.cur {
+        background: #f3fadf;
+        font-weight: 600;
+      }
+      .story li.done {
+        color: #333;
+      }
+      .story li.todo {
+        color: #9a9a92;
+      }
+      .story .n {
+        color: var(--mut);
+        font-variant-numeric: tabular-nums;
+      }
+      .legend button.fam {
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 1px 8px;
+        font-size: 11px;
+        background: #fff;
+      }
+      .legend button.fam.off {
+        opacity: 0.4;
+        text-decoration: line-through;
+      }
+      .explain {
+        border-left: 3px solid #9fb94d;
+        padding: 4px 8px;
+        margin: 4px 0;
+        background: #fbfdf4;
+      }
+      .explain ul {
+        margin: 4px 0 0;
+        padding-left: 16px;
+      }
+      /* graph player */
+      .player {
+        display: grid;
+        grid-template-columns: auto auto auto 1fr auto auto;
+        gap: 6px;
+        align-items: center;
+        margin: 4px 0 6px;
+      }
+      .player #pNow {
+        grid-column: 1 / -1;
+        min-height: 2.6em;
+      }
+      .player #pNow b {
+        font-family: ui-monospace, monospace;
+      }
+      .player button,
+      .player select {
+        padding: 4px 8px;
+      }
+      .player input[type="range"] {
+        width: 100%;
+      }
+      /* follow-ups and versions */
+      .fup {
+        display: block;
+        width: 100%;
+        text-align: left;
+        margin: 4px 0;
+        background: #fafaf7;
+      }
+      .fup .good {
+        display: block;
+        font-size: 11px;
+        color: var(--mut);
+      }
+      .fup.sel {
+        border-color: #9fb94d;
+        background: #f3fadf;
+      }
+      #versions table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 11.5px;
+      }
+      #versions td,
+      #versions th {
+        border-bottom: 1px solid var(--line);
+        padding: 3px 5px;
+        text-align: left;
+      }
+      #versions tr.act {
+        background: #f3fadf;
+      }
+      #gvLabel {
+        flex: 1;
+        font: inherit;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 6px 8px;
+      }
+      /* chat */
+      .chatcard {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .chat-head {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+      .chat-head .who {
+        flex: 1;
+        min-width: 0;
+      }
+      .avatar {
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        background: var(--brand);
+        display: grid;
+        place-items: center;
+        font-weight: 700;
+        flex: none;
+      }
+      .chat {
+        flex: 1;
+        min-height: 260px;
+        overflow: auto;
+        background: #f6f6f1;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 12px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .msg {
+        display: flex;
+        flex-direction: column;
+        max-width: 86%;
+      }
+      .msg.guest {
+        align-self: flex-start;
+      }
+      .msg.brain,
+      .msg.op {
+        align-self: flex-end;
+        align-items: flex-end;
+      }
+      .msg .bubble {
+        padding: 8px 11px;
+        border-radius: 16px;
+        white-space: pre-wrap;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+      .msg.guest .bubble {
+        background: #fff;
+        border: 1px solid var(--line);
+        border-bottom-left-radius: 4px;
+      }
+      .msg.brain .bubble {
+        background: #24301a;
+        color: #f2f7e3;
+        border-bottom-right-radius: 4px;
+      }
+      .msg.op .bubble {
+        background: #e5ecfb;
+        border-bottom-right-radius: 4px;
+      }
+      .msg.ops {
+        align-self: center;
+        max-width: 94%;
+        align-items: center;
+      }
+      .msg.ops .bubble {
+        background: #fbf0d6;
+        border: 1px solid #ecd59b;
+        border-radius: 10px;
+        font-size: 12px;
+      }
+      .msg .meta {
+        font-size: 10.5px;
+        color: var(--mut);
+        margin-top: 3px;
+        display: flex;
+        gap: 5px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      .msg.sys {
+        align-self: center;
+        max-width: 96%;
+        font-size: 11px;
+        color: #4d4d47;
+        background: #e9e9e2;
+        border-radius: 999px;
+        padding: 2px 10px;
+        text-align: center;
+      }
+      .msg.sys.warn {
+        background: #fbe5e2;
+        color: #9b2c22;
+      }
+      .msg.sys.divider {
+        background: none;
+        border-top: 1px solid var(--line);
+        border-radius: 0;
+        align-self: stretch;
+        max-width: 100%;
+        padding-top: 6px;
+      }
+      .msg.brief,
+      .msg.check {
+        align-self: stretch;
+        max-width: 100%;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 8px 10px;
+        font-size: 12px;
+      }
+      .msg.brief {
+        border-style: dashed;
+      }
+      .badge {
+        font-size: 10px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 0 6px;
+        color: var(--mut);
+        text-decoration: none;
+        background: #fff;
+      }
+      .badge.ok {
+        color: var(--ok);
+        border-color: #9fd8bd;
+      }
+      .badge.no {
+        color: var(--no);
+        border-color: #efb8b8;
+      }
+      .dots {
+        display: inline-flex;
+        gap: 3px;
+        margin-right: 6px;
+        vertical-align: middle;
+      }
+      .dots i {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #cfe08e;
+        animation: blink 1.2s infinite ease-in-out;
+      }
+      .dots i:nth-child(2) {
+        animation-delay: 0.2s;
+      }
+      .dots i:nth-child(3) {
+        animation-delay: 0.4s;
+      }
+      @keyframes blink {
+        0%,
+        80%,
+        100% {
+          opacity: 0.25;
+        }
+        40% {
+          opacity: 1;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .dots i {
+          animation: none;
+        }
+      }
+      .suggest {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .chip-s {
+        font-size: 11.5px;
+        border-radius: 999px;
+        padding: 3px 10px;
+        background: #f3fadf;
+        border: 1px solid #cfe08e;
+        text-align: left;
+      }
+      .composer {
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        gap: 6px;
+        align-items: end;
+      }
+      .composer textarea {
+        min-height: 42px;
+        resize: vertical;
+      }
+      /* builder and scenario strips */
+      .gcard .del {
+        align-self: flex-end;
+        font-size: 11px;
+        padding: 1px 6px;
+      }
+      .builder {
+        margin-top: 10px;
+        border-top: 1px solid var(--line);
+        padding-top: 8px;
+      }
+      .builder summary {
+        cursor: pointer;
+      }
+      .bgrid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 8px;
+        margin: 8px 0;
+      }
+      .bgrid label,
+      label.blk {
+        display: grid;
+        gap: 3px;
+        font-size: 12px;
+        color: var(--mut);
+      }
+      .bgrid input {
+        font: inherit;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 6px 8px;
+      }
+      .bturn {
+        display: grid;
+        grid-template-columns: 28px 1fr auto;
+        gap: 8px;
+        align-items: start;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 8px;
+        margin: 6px 0;
+        background: #fafaf7;
+      }
+      .bturn .n {
+        font-weight: 700;
+        color: var(--mut);
+      }
+      .bturn .f {
+        display: grid;
+        gap: 6px;
+      }
+      /* run panel */
+      .turn {
+        display: grid;
+        grid-template-columns: 20px 1fr;
+        gap: 6px;
+        padding: 5px 0;
+        border-bottom: 1px solid var(--line);
+        font-size: 12px;
+      }
+      .dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: #ddd;
+        margin-top: 3px;
+      }
+      .dot.run {
+        background: var(--warn);
+      }
+      .dot.done {
+        background: var(--ok);
+      }
+      .dot.err {
+        background: var(--no);
+      }
+      .reply {
+        white-space: pre-wrap;
+        background: #fafaf7;
+        border-radius: 8px;
+        padding: 8px;
+        font-size: 12px;
+        margin: 4px 0;
+      }
+      .best {
+        border-left: 3px solid #9fb94d;
+        padding: 4px 8px;
+        font-size: 12px;
+        background: #fbfdf4;
+      }
+      .checks {
+        list-style: none;
+        padding: 0;
+        margin: 4px 0;
+        font-size: 12px;
+      }
+      .checks li {
+        padding: 1px 0;
+      }
+      .ok {
+        color: var(--ok);
+      }
+      .no {
+        color: var(--no);
+      }
+      /* decision branches */
+      #branches svg {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      #branches .node {
+        cursor: pointer;
+      }
+      #branches text {
+        font-family: inherit;
+      }
+      .sum {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 8px;
+      }
+      .sum span {
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 1px 8px;
+        font-size: 11px;
+        background: #fafaf7;
+      }
+      /* graph */
+      #cy,
+      #g3dbox {
+        width: 100%;
+        flex: 1;
+        min-height: 360px;
+      }
+      #g3dbox {
+        position: relative;
+        border-radius: 6px;
+        overflow: hidden;
+      }
+      #g3dbox > * {
+        position: absolute;
+        inset: 0;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        font-size: 11px;
+        margin-bottom: 4px;
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 3px;
+        vertical-align: -1px;
+      }
+      /* events */
+      #route {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        align-items: center;
+        margin-bottom: 8px;
+      }
+      .chip {
+        border-radius: 999px;
+        padding: 1px 8px;
+        font-size: 11px;
+        color: #fff;
+        white-space: nowrap;
+      }
+      .arrow {
+        color: var(--mut);
+      }
+      .ev {
+        display: grid;
+        grid-template-columns: 38px 150px 1fr;
+        gap: 6px;
+        padding: 5px 4px;
+        border-bottom: 1px solid var(--line);
+        cursor: pointer;
+        align-items: start;
+      }
+      .ev:hover,
+      .ev.sel {
+        background: #f7fbe9;
+      }
+      .ev .seq {
+        color: var(--mut);
+        font-size: 11px;
+      }
+      .ev .type {
+        font-family: ui-monospace, monospace;
+        font-size: 11px;
+      }
+      #evo table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 11.5px;
+      }
+      #evo td,
+      #evo th {
+        border-bottom: 1px solid var(--line);
+        padding: 3px 5px;
+        text-align: left;
+        vertical-align: top;
+      }
+      #evo tr.cur {
+        background: #f7fbe9;
+      }
+      input[type="range"] {
+        width: 100%;
+      }
+      .row {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-top: 6px;
+      }
+      @media (max-width: 1250px) {
+        .row-main,
+        .row-low {
+          grid-template-columns: 1fr;
+          height: auto;
+        }
+        .row-main > *,
+        .row-low > * {
+          min-height: 420px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1><span>Poppy</span> case brain</h1>
+      <span id="nav"></span>
+      <span id="status"></span>
+      <a class="pill" href="http://localhost:6006" target="_blank" rel="noopener"
+        >Traces (Phoenix) ↗</a
+      >
+      <a class="pill" href="http://localhost:7474" target="_blank" rel="noopener"
+        >Neo4j browser ↗</a
+      >
+    </header>
+    <main>
+      <section class="card scen">
+        <div class="head">
+          <h2>Golden scenarios</h2>
+          <span class="small"
+            >The reference set the brain is scored on (docs/GOLDEN.md). Pick one to play it in the
+            chat and check the result.</span
+          >
+        </div>
+        <div class="gold" id="gold"></div>
+        <div class="head" style="margin-top: 10px">
+          <h2>Your scenarios</h2>
+          <span class="small">Written here, saved on the server, not scored by the eval.</span>
+        </div>
+        <div class="gold" id="mine"></div>
+        <details class="builder" id="builder">
+          <summary>
+            <b>New scenario</b> <span class="small">write a new interaction, run it, save it</span>
+          </summary>
+          <div class="bgrid">
+            <label for="bTitle"
+              >Title<input id="bTitle" maxlength="120" placeholder="Dryer smells of burning"
+            /></label>
+            <label for="bGuest">Guest<select id="bGuest"></select></label>
+            <label for="bBudget"
+              >Ticket budget in EUR (optional)<input
+                id="bBudget"
+                type="number"
+                min="0"
+                max="10000"
+                step="10"
+            /></label>
+            <label for="bTags"
+              >Tags (optional)<input id="bTags" maxlength="80" placeholder="safety, budget"
+            /></label>
+          </div>
+          <div id="bTurns"></div>
+          <div class="row">
+            <button id="bAddMsg" type="button">Add guest message</button>
+            <button id="bAddDrop" type="button">Add vendor drop-out</button>
+          </div>
+          <label for="bFups" class="blk"
+            >Follow-up questions, one per line (optional)<textarea id="bFups" rows="3"></textarea>
+          </label>
+          <div class="row">
+            <button class="primary" id="bRun" type="button">Run in the chat</button>
+            <button id="bSave" type="button">Save scenario</button>
+            <span class="small" id="bMsg" role="status"></span>
+          </div>
+        </details>
+      </section>
+
+      <div class="row-main">
+        <section class="card chatcard" id="runCard">
+          <div class="chat-head">
+            <div class="avatar" id="cAvatar" aria-hidden="true">SK</div>
+            <div class="who">
+              <b id="cName">No conversation yet</b>
+              <div class="small" id="cMeta">Pick a scenario above or write a new one.</div>
+            </div>
+            <button class="primary" id="runBtn" disabled>Run scenario</button>
+          </div>
+          <label class="small"
+            ><input type="checkbox" id="fresh" /> run on a fresh graph version (no earlier cases or
+            memory)</label
+          >
+          <div class="chat" id="chat" aria-live="polite" aria-label="Conversation"></div>
+          <div class="suggest" id="fups" aria-label="Suggested follow-up questions"></div>
+          <div class="composer">
+            <div class="seg">
+              <button id="rGuest" class="sel" title="Write as the guest">Guest</button
+              ><button id="rOp" title="Ask as the operator">Ops</button>
+            </div>
+            <textarea
+              id="text"
+              rows="2"
+              placeholder="Write as the guest…"
+              aria-label="Message"
+            ></textarea>
+            <button id="send" class="primary" disabled>Send</button>
+          </div>
+          <div class="small" id="fwho"></div>
+          <details>
+            <summary class="small">Time, tokens and cost of the last run</summary>
+            <div id="meter"></div>
+          </details>
+          <div class="row">
+            <button id="reset" title="Delete the cases and events of the active graph version">
+              Reset this version
+            </button>
+          </div>
+        </section>
+
+        <section class="card" style="display: flex; flex-direction: column">
+          <div class="head">
+            <h2>Decision branches</h2>
+            <span class="small"
+              >✔ reference found in the knowledge graph · ! found but outdated · ✖ missing or
+              pruned</span
+            >
+          </div>
+          <div class="sum" id="bsum"></div>
+          <div id="branches" class="small">
+            Run a scenario or pick a case to see each decision and what backs it.
+          </div>
+          <div id="bsel" class="small"></div>
+        </section>
+
+        <section class="card" style="display: flex; flex-direction: column">
+          <div class="head">
+            <h2>Knowledge graph</h2>
+            <div class="seg">
+              <button
+                id="gMapBtn"
+                class="sel"
+                title="Case map: who, where, the case, evidence, decisions, actions"
+              >
+                Map</button
+              ><button id="g2dBtn" title="Free network layout">Network</button
+              ><button id="g3dBtn">3D</button
+              ><button id="gAllBtn" title="Every flat, booking, job, note and case">All</button>
+            </div>
+          </div>
+          <div class="legend" id="legend"></div>
+          <div class="player" id="player" aria-label="Graph player">
+            <button id="pFirst" title="Back to the start" aria-label="Back to the start">⏮</button>
+            <button id="pPlay" class="primary" title="Play the case through time">▶ Play</button>
+            <button id="pNext" title="Next event" aria-label="Next event">⏭</button>
+            <input
+              type="range"
+              id="pScrub"
+              min="0"
+              max="0"
+              value="0"
+              aria-label="Event in the case"
+            />
+            <select id="pSpeed" aria-label="Playback speed">
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+            </select>
+            <button id="pExit" title="Show the whole graph again">Show all</button>
+            <div id="pNow" class="small">Run a scenario or pick a case, then press Play.</div>
+          </div>
+          <ol id="story" class="story" aria-label="What happened, step by step"></ol>
+          <div id="cy"></div>
+          <div id="g3dbox" style="display: none"></div>
+          <div class="small" id="gsel">
+            Click a reference in the branches or an event to highlight it. Click a node to tag or
+            prune it.
+          </div>
+        </section>
+      </div>
+
+      <div class="row-low">
+        <section class="card">
+          <h2>Cases</h2>
+          <div id="cases" class="small">No cases yet.</div>
+        </section>
+        <section class="card">
+          <h2>Route of events</h2>
+          <div id="route"></div>
+          <div id="events"></div>
+        </section>
+        <div class="col">
+          <section class="card" style="flex: 1" id="evo">
+            <h2>Decision evolution</h2>
+            <div class="small">Run a scenario to open a case.</div>
+          </section>
+          <section class="card">
+            <div class="head">
+              <h2>Graph versions</h2>
+              <span class="small" id="gvActive"></span>
+            </div>
+            <div id="versions" class="small"></div>
+            <div class="row">
+              <input id="gvLabel" maxlength="60" placeholder="label, e.g. after prompt change" />
+              <button id="gvNew">Start new version</button>
+            </div>
+          </section>
+          <section class="card">
+            <h2>Graph growth and hygiene</h2>
+            <div class="small" id="gstats"></div>
+            <div class="row"><button id="cands">Prune candidates</button></div>
+            <div class="small" id="candbox"></div>
+          </section>
+        </div>
+      </div>
+    </main>
+    <script>
+      const LABEL_COLORS = {
+        Case: "#121212",
+        Event: "#bbb",
+        Reservation: "#2f6fed",
+        Unit: "#0f9d76",
+        Building: "#d35400",
+        Property: "#8e44ad",
+        City: "#555",
+        SmartLock: "#c0392b",
+        Amenity: "#16a085",
+        Job: "#b9770e",
+        Knowledge: "#7d3c98",
+        Team: "#3a7ca5",
+        CaseType: "#9fb94d",
+        Step: "#cfd8a8",
+        Fact: "#e67e22",
+        Email: "#e84393",
+        Term: "#00a8a8",
+        Decision: "#c0392b",
+        Message: "#7f8c8d",
+      };
+      let role = "guest",
+        runId = null,
+        caseId = null,
+        runEvents = [],
+        cy = null,
+        golden = [],
+        selected = null,
+        scenarioRuns = [],
+        scenarioCase = null,
+        viewGv = null;
+      const post = (path, body) =>
+        api(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+
+      // ---------------- status ----------------
+      async function status() {
+        const s = await api("/api/status");
+        $("status").innerHTML = [
+          ["LLM " + (s.llm ? s.model : "off (fallback)"), s.llm],
+          ["graph", s.graph],
+          ["classifier: " + s.classifier, true],
+          ["Tavily", s.tavily],
+          ["Phoenix", s.phoenix],
+          ["graph version " + (s.graph_version || "?"), true],
+        ]
+          .map(([t, on]) => `<span class="pill ${on ? "on" : "off"}">${esc(t)}</span>`)
+          .join(" ");
+      }
+
+      // ---------------- scenarios: golden (scored) and custom (written here) ----------------
+      const lastScores = {};
+      let custom = [],
+        rsvMap = {},
+        conv = null;
+      async function loadScenarios() {
+        const d = await api("/api/scenarios");
+        golden = d.golden;
+        custom = d.custom;
+        const latest = (await api("/api/eval/latest").catch(() => ({}))).latest;
+        for (const r of latest?.results || []) lastScores[r.id] = r.score;
+        renderScenarios();
+      }
+      async function loadReservations() {
+        const d = await api("/api/reservations");
+        rsvMap = Object.fromEntries(d.reservations.map((r) => [r.id, r]));
+        builder.fillGuests(d.reservations);
+      }
+      const scenarioById = (id) => [...golden, ...custom].find((c) => c.id === id);
+      const firstRsv = (s) => s?.turns.find((x) => x.ask)?.ask.reservation_id;
+      const lastRsv = () =>
+        [...(selected?.turns || [])].reverse().find((x) => x.ask)?.ask.reservation_id;
+      function scenarioCard(c) {
+        const s = lastScores[c.id];
+        const guest = rsvMap[firstRsv(c)];
+        return `<div class="gcard ${selected?.id === c.id ? "sel" : ""}" data-g="${esc(c.id)}" role="button" tabindex="0">
+          <span><span class="gid">${esc(c.id)}</span> <span class="small">${c.turns.length} turn(s)${guest ? " · " + esc(guest.guestFirstName) : ""}</span></span>
+          <span class="gtitle">${esc(c.title)}</span>
+          <span class="small">${(c.tags || []).map(esc).join(" · ")}</span>
+          ${s == null || c.custom ? "" : `<span class="gscore ${s >= 1 ? "ok" : "no"}">last eval ${Math.round(s * 100)}%</span>`}
+          ${c.custom ? `<button type="button" class="del" data-del="${esc(c.id)}" aria-label="Delete ${esc(c.id)}">Delete</button>` : ""}
+        </div>`;
+      }
+      function renderScenarios() {
+        $("gold").innerHTML = golden.map(scenarioCard).join("");
+        $("mine").innerHTML = custom.length
+          ? custom.map(scenarioCard).join("")
+          : '<span class="small">None yet. Write one under “New scenario”.</span>';
+      }
+      async function onScenarioClick(e) {
+        const del = e.target.closest("[data-del]");
+        if (del) {
+          if (del.dataset.armed !== "1") {
+            del.dataset.armed = "1";
+            del.textContent = "Click again to delete";
+            return;
+          }
+          await api(`/api/scenarios/${encodeURIComponent(del.dataset.del)}`, { method: "DELETE" });
+          if (selected?.id === del.dataset.del) selected = null;
+          return loadScenarios();
+        }
+        const b = e.target.closest("[data-g]");
+        if (b) pickScenario(scenarioById(b.dataset.g));
+      }
+      for (const box of ["gold", "mine"]) {
+        $(box).addEventListener("click", onScenarioClick);
+        $(box).addEventListener("keydown", (e) => {
+          if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-g]")) {
+            e.preventDefault();
+            pickScenario(scenarioById(e.target.dataset.g));
+          }
+        });
+      }
+      function pickScenario(s) {
+        if (!s) return;
+        selected = s;
+        scenarioRuns = [];
+        scenarioCase = null;
+        renderScenarios();
+        setConversation(firstRsv(s));
+        $("runBtn").disabled = false;
+        renderFollowups();
+      }
+
+      // ---------------- chat ----------------
+      const clock = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const when = (iso) => {
+        const d = new Date(iso);
+        return Number.isNaN(d.getTime())
+          ? String(iso)
+          : d.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+      };
+      const chat = {
+        add(kind, html) {
+          const d = document.createElement("div");
+          d.className = `msg ${kind}`;
+          d.innerHTML = html;
+          const typing = $("typing");
+          $("chat").insertBefore(d, typing && typing !== d ? typing : null);
+          $("chat").scrollTop = $("chat").scrollHeight;
+          return d;
+        },
+        typing(label) {
+          let t = $("typing");
+          if (!label) return t?.remove();
+          if (!t) {
+            t = this.add("sys", "");
+            t.id = "typing";
+          }
+          t.innerHTML = `<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>${esc(label)}`;
+          $("chat").scrollTop = $("chat").scrollHeight;
+        },
+      };
+      function guestHead(rid) {
+        const r = rsvMap[rid];
+        $("cAvatar").textContent = r ? (r.guestFirstName || "?").slice(0, 1) : "SK";
+        $("cName").textContent = r ? `${r.guestFirstName} · ${r.unitName}` : "No conversation yet";
+        $("cMeta").textContent = r
+          ? `${r.arrival.slice(0, 10)} to ${r.departure.slice(0, 10)} · ${r.state.replaceAll("_", " ")} · ${r.language}`
+          : "Pick a scenario above or write a new one.";
+      }
+      function setConversation(rid) {
+        conv = rid ? { rid } : null;
+        guestHead(rid);
+        $("chat").innerHTML = "";
+        if (selected) chat.add("brief", briefHtml(selected));
+        renderFollowups();
+      }
+      function briefHtml(s) {
+        const turns = s.turns
+          .map((t, i) =>
+            t.ask
+              ? `${i + 1}. ${esc(rsvMap[t.ask.reservation_id]?.guestFirstName || "Guest")} writes${t.ask.budget_eur != null ? ` (budget ${esc(t.ask.budget_eur)} EUR)` : ""}`
+              : `${i + 1}. the booked vendor is ${esc(t.disrupt.kind)}`,
+          )
+          .join(" · ");
+        const exp = Object.entries(s.expect || {})
+          .map(
+            ([k, v]) =>
+              `<li>${esc(k.replaceAll("_", " "))}: ${esc(Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v))}</li>`,
+          )
+          .join("");
+        return `<b>${esc(s.id === "new" ? "New" : s.id)}</b> ${esc(s.title)}<div class="small">${turns}</div>
+          ${exp ? `<details><summary class="small">What a good run does</summary><ul class="small">${exp}</ul></details>` : '<div class="small">Custom scenario: no expectations, each reply gets the automatic checks.</div>'}
+          ${s.best_answer ? `<details><summary class="small">Best possible answer</summary><div class="best">${esc(s.best_answer)}</div></details>` : ""}`;
+      }
+      function sysLine(ev) {
+        const p = ev.payload || {};
+        switch (ev.type) {
+          case "case.opened":
+            return [
+              `Case ${ev.case_id} opened · ${String(p.case_type).replaceAll("_", " ")} · ${p.priority}`,
+            ];
+          case "case.updated":
+            return [`Added to case ${ev.case_id} (${p.reason})`];
+          case "scope.widened":
+            return ["The case now covers the whole building"];
+          case "job.created":
+            return [
+              `Job booked: ${p.title} · ${p.vendor || p.team}${p.eta ? " · " + when(p.eta) : ""}`,
+            ];
+          case "guard.blocked":
+            return p.step
+              ? [
+                  `Stopped ${String(p.step).replaceAll("_", " ")}: ${String(p.reason || "").slice(0, 110)}`,
+                  "warn",
+                ]
+              : null;
+          case "supervisor.notified":
+            return [
+              `Supervisor ${p.supervisor} informed${String(p.needs_decision) === "true" || p.needs_decision === true ? " · a decision is needed" : ""}`,
+              p.needs_decision === true ? "warn" : "",
+            ];
+          case "detector.fired":
+            return [`Noticed: ${ev.summary.slice(0, 110)}`];
+          default:
+            return null;
+        }
+      }
+      function guestBubble(text, rid, budget) {
+        if (conv && rid !== conv.rid) {
+          conv = { rid };
+          guestHead(rid);
+          chat.add(
+            "sys divider",
+            `Now writing: ${esc(rsvMap[rid]?.guestFirstName || rid)} · ${esc(rsvMap[rid]?.unitName || "")}`,
+          );
+        }
+        chat.add(
+          "guest",
+          `<div class="bubble">${esc(text)}</div><div class="meta">${esc(rsvMap[rid]?.guestFirstName || "Guest")} · ${clock()}${budget != null ? ` · ticket budget ${esc(budget)} EUR` : ""}</div>`,
+        );
+      }
+      function replyBubble(res, evs) {
+        for (const ev of evs) {
+          const s = sysLine(ev);
+          if (s) chat.add(`sys ${s[1] || ""}`, esc(s[0]));
+        }
+        const rev = evs.find((e) => e.type === "reply.reviewed")?.payload;
+        const badges = [
+          rev
+            ? rev.unsupported_after?.length
+              ? `<span class="badge no">${rev.unsupported_after.length} unsupported claim(s)</span>`
+              : `<span class="badge ok">✔ ${rev.checked} claim(s) checked</span>`
+            : "",
+          rev && rev.final && rev.final !== "writer"
+            ? `<span class="badge">rewritten (${esc(rev.final)})</span>`
+            : "",
+          res.meter ? `<span class="badge">${Math.round(res.meter.seconds)} s</span>` : "",
+          `<a class="badge" href="/trace?run=${encodeURIComponent(res.run_id)}">trace</a>`,
+        ].join("");
+        return chat.add(
+          "brain",
+          `<div class="bubble">${esc(res.answer)}</div><div class="meta">Poppy · ${clock()} ${badges}</div>`,
+        );
+      }
+      const WORKING = {
+        resolver: "Finding the guest's flat",
+        memory: "Reading the earlier conversation",
+        classifier: "Sorting the message",
+        triage_agent: "Triage is reading the message",
+        case_manager: "Opening or updating the case",
+        precedents: "Looking for similar earlier cases",
+        investigator_agent: "Collecting evidence",
+        planner_agent: "Choosing the next steps",
+        guards: "Checking the rules",
+        dispatcher: "Comparing vendors",
+        actuator: "Booking and notifying",
+        writer_agent: "Writing the reply",
+        reviewer: "Checking the reply against the facts",
+      };
+      function liveTyping(ev) {
+        if (!$("typing") || ev.run_id !== runId) return;
+        const lane = ev.actor.startsWith("detector") ? "Running checks" : WORKING[ev.actor];
+        if (lane) chat.typing(`${lane}…`);
+      }
+      async function jobOf(which) {
+        const jobs = [];
+        for (const r of scenarioRuns) {
+          const evs = await api(`/api/events?run_id=${encodeURIComponent(r)}`);
+          evs.filter((e) => e.type === "job.created").forEach((e) => jobs.push(e.payload));
+        }
+        if (!jobs.length) throw new Error("no booked job to drop out");
+        return which === "last" ? jobs[jobs.length - 1] : jobs[0];
+      }
+      async function playTurn(t) {
+        runEvents = [];
+        runId = "pending";
+        let res;
+        if (t.ask) {
+          guestBubble(t.ask.text.trim(), t.ask.reservation_id, t.ask.budget_eur);
+          chat.typing("Poppy is reading the message…");
+          res = await post("/api/ask", {
+            role: "guest",
+            reservation_id: t.ask.reservation_id,
+            text: t.ask.text.trim(),
+            budget_eur: t.ask.budget_eur ?? null,
+          });
+        } else {
+          const job = await jobOf(t.disrupt.job);
+          chat.add(
+            "ops",
+            `<div class="bubble"><b>${esc(job.vendor || "The vendor")}</b> is <b>${esc(t.disrupt.kind.replaceAll("_", " "))}</b>${t.disrupt.note ? `: ${esc(t.disrupt.note)}` : ""}</div><div class="meta">Ops · ${clock()}</div>`,
+          );
+          chat.typing("Looking for another vendor…");
+          res = await post(`/api/jobs/${encodeURIComponent(job.job_id)}/disruption`, {
+            kind: t.disrupt.kind,
+            note: t.disrupt.note || "",
+            by: "ops",
+          });
+        }
+        chat.typing(null);
+        await showRun(res);
+        replyBubble(res, runEvents);
+        return res;
+      }
+      function checkHtml(title, checks, extra = "") {
+        return `<b>${title}</b><ul class="checks">${Object.entries(checks)
+          .map(
+            ([k, v]) =>
+              `<li class="${v ? "ok" : "no"}">${v ? "✔" : "✖"} ${esc(k.replaceAll("_", " "))}</li>`,
+          )
+          .join("")}</ul>${extra}`;
+      }
+      async function scoreScenario() {
+        const last = scenarioRuns[scenarioRuns.length - 1];
+        if (/^G\d{2}$/.test(selected.id)) {
+          const chk = await post("/api/eval/check", {
+            golden_id: selected.id,
+            run_ids: scenarioRuns,
+          });
+          lastScores[selected.id] = chk.score;
+          renderScenarios();
+          chat.add(
+            "check",
+            checkHtml(
+              `Golden check: <span class="${chk.score >= 1 ? "ok" : "no"}">${Math.round(chk.score * 100)}%</span>`,
+              chk.checks,
+            ),
+          );
+          return;
+        }
+        const fc = await post("/api/eval/followup", { run_id: last, case_id: caseId || null });
+        const { reply_grounded, no_codes_or_phone_numbers } = fc.checks;
+        chat.add(
+          "check",
+          checkHtml("Automatic checks", { reply_grounded, no_codes_or_phone_numbers }),
+        );
+      }
+      $("runBtn").onclick = async () => {
+        if (!selected) return;
+        $("runBtn").disabled = true;
+        $("send").disabled = true;
+        scenarioRuns = [];
+        scenarioCase = null;
+        setConversation(firstRsv(selected));
+        try {
+          if ($("fresh").checked) {
+            await post("/api/versions", {
+              label: `fresh ${selected.id}`,
+              note: selected.title.slice(0, 200),
+            });
+            caseId = null;
+            viewGv = null;
+            renderVersions();
+            renderCases();
+            chat.add("sys", "New graph version: no earlier cases or memory");
+          }
+          for (const t of selected.turns) scenarioRuns.push((await playTurn(t)).run_id);
+          scenarioCase = caseId;
+          await scoreScenario();
+        } catch (err) {
+          chat.typing(null);
+          chat.add("sys warn", `Stopped: ${esc(err.message)}`);
+        }
+        $("runBtn").disabled = false;
+        renderFollowups();
+      };
+
+      // ---------------- composer and follow-up suggestions ----------------
+      function renderFollowups() {
+        const ops = role === "operator";
+        $("text").placeholder = ops
+          ? "Ask as the operator, e.g. Which flats have a lock battery under 20%?"
+          : conv
+            ? `Write as ${rsvMap[conv.rid]?.guestFirstName || "the guest"}…`
+            : "Pick a scenario first";
+        $("send").disabled = !ops && !conv;
+        $("fwho").textContent = ops
+          ? "Ops questions are answered from the data; they do not open a case."
+          : conv && scenarioCase
+            ? `Follow-ups go to ${rsvMap[conv.rid]?.guestFirstName || "the guest"} on ${scenarioCase} and are checked automatically.`
+            : "";
+        const items = !ops && conv ? selected?.followups || [] : [];
+        $("fups").innerHTML = items
+          .map(
+            (f, i) =>
+              `<button type="button" class="chip-s" data-f="${i}" title="${esc(f.good || "")}">${esc(f.text)}</button>`,
+          )
+          .join("");
+      }
+      $("fups").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-f]");
+        if (!b) return;
+        const f = selected.followups[+b.dataset.f];
+        $("text").value = f.text;
+        $("text").dataset.good = f.good || "";
+        $("text").focus();
+      });
+      $("text").addEventListener("input", () => delete $("text").dataset.good);
+      $("text").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !$("send").disabled) {
+          e.preventDefault();
+          $("send").click();
+        }
+      });
+      $("rGuest").onclick = () => {
+        role = "guest";
+        $("rGuest").classList.add("sel");
+        $("rOp").classList.remove("sel");
+        renderFollowups();
+      };
+      $("rOp").onclick = () => {
+        role = "operator";
+        $("rOp").classList.add("sel");
+        $("rGuest").classList.remove("sel");
+        renderFollowups();
+      };
+      $("send").onclick = async () => {
+        const text = $("text").value.trim();
+        if (text.length < 2 || (role === "guest" && !conv)) return;
+        const good = $("text").dataset.good;
+        $("text").value = "";
+        delete $("text").dataset.good;
+        $("send").disabled = true;
+        runEvents = [];
+        runId = "pending";
+        if (role === "guest") guestBubble(text, conv.rid);
+        else
+          chat.add(
+            "op",
+            `<div class="bubble">${esc(text)}</div><div class="meta">Ops · ${clock()}</div>`,
+          );
+        chat.typing("Poppy is working…");
+        try {
+          const res = await post("/api/ask", {
+            text,
+            role,
+            reservation_id: role === "guest" ? conv.rid : null,
+          });
+          chat.typing(null);
+          await showRun(res);
+          replyBubble(res, runEvents);
+          if (role === "guest") {
+            const target = scenarioCase || caseId;
+            const fc = await post("/api/eval/followup", {
+              golden_id: /^[GC]\d{2}$/.test(selected?.id || "") ? selected.id : null,
+              case_id: target && target.startsWith("case-") ? target : null,
+              run_id: res.run_id,
+            });
+            chat.add(
+              "check",
+              checkHtml(
+                "Follow-up checks",
+                fc.checks,
+                good ? `<div class="best">A good reply: ${esc(good)}</div>` : "",
+              ),
+            );
+          }
+        } catch (err) {
+          chat.typing(null);
+          chat.add("sys warn", `Error: ${esc(err.message)}`);
+        }
+        renderFollowups();
+      };
+
+      // ---------------- new scenario builder ----------------
+      const builder = {
+        turns: [{ type: "ask", text: "", rid: "" }],
+        fillGuests(list) {
+          const group = (name, rows) =>
+            rows.length
+              ? `<optgroup label="${name}">${rows
+                  .map(
+                    (r) =>
+                      `<option value="${r.id}">${esc(r.guestFirstName)} · ${esc(r.unitName)} · ${r.arrival.slice(5, 10)} to ${r.departure.slice(5, 10)}</option>`,
+                  )
+                  .join("")}</optgroup>`
+              : "";
+          const by = (states) => list.filter((r) => states.includes(r.state));
+          $("bGuest").innerHTML =
+            group("Staying now", by(["during_stay"])) +
+            group("Arriving soon", by(["pre_checkin", "confirmed", "booked"])) +
+            group(
+              "Other stays",
+              list.filter(
+                (r) => !["during_stay", "pre_checkin", "confirmed", "booked"].includes(r.state),
+              ),
+            );
+          this.render();
+        },
+        render() {
+          const opts = $("bGuest").innerHTML;
+          $("bTurns").innerHTML = this.turns
+            .map((t, i) =>
+              t.type === "ask"
+                ? `<div class="bturn" data-i="${i}"><span class="n">${i + 1}</span><div class="f">
+                    <select data-k="rid" aria-label="Guest for message ${i + 1}">${opts}</select>
+                    <textarea data-k="text" rows="2" placeholder="What the guest writes" aria-label="Message ${i + 1}">${esc(t.text)}</textarea></div>
+                    <button type="button" data-rm="${i}" aria-label="Remove turn ${i + 1}" ${i === 0 ? "disabled" : ""}>Remove</button></div>`
+                : `<div class="bturn" data-i="${i}"><span class="n">${i + 1}</span><div class="f">
+                    <select data-k="kind" aria-label="What happens to the vendor">
+                      ${["sick", "cancelled", "no_show", "delayed"].map((k) => `<option ${t.kind === k ? "selected" : ""} value="${k}">The booked vendor is ${k.replace("_", " ")}</option>`).join("")}
+                    </select>
+                    <input data-k="note" maxlength="300" placeholder="Note, e.g. called in sick at 9:40" value="${esc(t.note || "")}" /></div>
+                    <button type="button" data-rm="${i}" aria-label="Remove turn ${i + 1}">Remove</button></div>`,
+            )
+            .join("");
+          this.turns.forEach((t, i) => {
+            const sel = $("bTurns").querySelector(`[data-i="${i}"] select[data-k="rid"]`);
+            if (sel) sel.value = t.rid || $("bGuest").value;
+          });
+        },
+        sync() {
+          $("bTurns")
+            .querySelectorAll("[data-i]")
+            .forEach((row) => {
+              const t = this.turns[+row.dataset.i];
+              row.querySelectorAll("[data-k]").forEach((el) => (t[el.dataset.k] = el.value));
+            });
+        },
+        spec() {
+          this.sync();
+          const title = $("bTitle").value.trim();
+          const budget = $("bBudget").value === "" ? null : Number($("bBudget").value);
+          const turns = this.turns.map((t, i) =>
+            t.type === "ask"
+              ? {
+                  ask: {
+                    reservation_id: t.rid || $("bGuest").value,
+                    text: t.text.trim(),
+                    ...(i === 0 && budget != null ? { budget_eur: budget } : {}),
+                  },
+                }
+              : { disrupt: { job: "first", kind: t.kind || "sick", note: (t.note || "").trim() } },
+          );
+          const problem =
+            title.length < 3
+              ? "Give the scenario a title (3 characters or more)."
+              : turns.some((t) => t.ask && t.ask.text.length < 2)
+                ? "Every guest message needs text."
+                : null;
+          const tags = $("bTags")
+            .value.split(",")
+            .map((x) => x.trim())
+            .filter(Boolean)
+            .slice(0, 6);
+          const followups = $("bFups")
+            .value.split("\n")
+            .map((x) => x.trim())
+            .filter((x) => x.length >= 2)
+            .slice(0, 6)
+            .map((text) => ({ text }));
+          return { problem, body: { title, tags, turns, followups } };
+        },
+      };
+      $("bGuest").addEventListener("change", () => {
+        builder.sync();
+        builder.turns.forEach(
+          (t) => (t.rid = t.type === "ask" && !t.touched ? $("bGuest").value : t.rid),
+        );
+        builder.render();
+      });
+      $("bTurns").addEventListener("change", (e) => {
+        const row = e.target.closest("[data-i]");
+        if (row && e.target.dataset.k === "rid") builder.turns[+row.dataset.i].touched = true;
+      });
+      $("bTurns").addEventListener("click", (e) => {
+        const rm = e.target.closest("[data-rm]");
+        if (!rm) return;
+        builder.sync();
+        builder.turns.splice(+rm.dataset.rm, 1);
+        builder.render();
+      });
+      $("bAddMsg").onclick = () => {
+        builder.sync();
+        builder.turns.push({ type: "ask", text: "", rid: $("bGuest").value });
+        builder.render();
+      };
+      $("bAddDrop").onclick = () => {
+        builder.sync();
+        builder.turns.push({ type: "disrupt", kind: "sick", note: "" });
+        builder.render();
+      };
+      $("bRun").onclick = () => {
+        const { problem, body } = builder.spec();
+        $("bMsg").textContent = problem || "";
+        if (problem) return;
+        pickScenario({ id: "new", custom: true, ...body });
+        $("runCard").scrollIntoView({ behavior: "smooth", block: "start" });
+        $("runBtn").click();
+      };
+      $("bSave").onclick = async () => {
+        const { problem, body } = builder.spec();
+        if (problem) return ($("bMsg").textContent = problem);
+        try {
+          const saved = await post("/api/scenarios", body);
+          $("bMsg").textContent = `Saved as ${saved.id}.`;
+          await loadScenarios();
+        } catch (err) {
+          $("bMsg").textContent = `Not saved: ${err.message}`;
+        }
+      };
+
+      $("reset").onclick = async () => {
+        if ($("reset").dataset.armed !== "1") {
+          $("reset").dataset.armed = "1";
+          $("reset").textContent = "Click again to delete this version's cases";
+          return;
+        }
+        delete $("reset").dataset.armed;
+        $("reset").textContent = "Reset this version";
+        await post("/api/reset", {});
+        runEvents = [];
+        caseId = null;
+        scenarioCase = null;
+        renderFollowups();
+        renderVersions();
+        renderEvents();
+        renderCases();
+        renderBranches();
+        if (cy) cy.elements().remove();
+        $("evo").innerHTML = "<h2>Decision evolution</h2>";
+      };
+
+      async function showRun(res) {
+        runId = res.run_id;
+        caseId = res.case_id || caseId;
+        runEvents = await api(`/api/events?run_id=${res.run_id}`);
+        $("meter").innerHTML =
+          meterHtml(res.meter) +
+          `<div class="small"><a href="/trace?run=${res.run_id}">Decision trace for this run →</a></div>`;
+        renderEvents();
+        await Promise.all([renderBranches(), renderGraph(), renderEvolution(), renderCases()]);
+        renderStats();
+        renderVersions();
+      }
+
+      // live stream: events of the running request appear as they happen
+      new EventSource("/api/stream?after=999999999999").addEventListener("brain", (m) => {
+        const ev = JSON.parse(m.data);
+        if (runId === "pending" && (ev.type === "message.received" || ev.type === "job.disrupted"))
+          runId = ev.run_id;
+        liveTyping(ev);
+        if (ev.run_id === runId && !runEvents.some((x) => x.id === ev.id)) {
+          runEvents.push(ev);
+          renderEvents();
+        }
+      });
+
+      // ---------------- decision branches (SVG tree) ----------------
+      const ROW = 24;
+      const trunc = (s, n) => (String(s).length > n ? String(s).slice(0, n - 1) + "…" : String(s));
+      async function renderBranches() {
+        if (!caseId) {
+          $("bsum").innerHTML = "";
+          $("branches").innerHTML =
+            '<span class="small">Operator questions do not make decisions.</span>';
+          return;
+        }
+        const b = await api(`/api/cases/${encodeURIComponent(caseId)}/branches`).catch(() => null);
+        if (!b) return;
+        const s = b.summary;
+        $("bsum").innerHTML = [
+          `${esc(b.case_id)} · ${esc(b.case_type || "")} · ${esc(b.priority || "")} · ${esc(b.status)}`,
+          `${s.backed}/${s.decisions} decisions backed`,
+          `${s.verified}/${s.refs} references verified`,
+          s.stale ? `<b style="color:var(--warn)">${s.stale} outdated</b>` : "0 outdated",
+          s.flagged ? `<b class="no">${s.flagged} flagged</b>` : "0 flagged",
+        ]
+          .map((x) => `<span>${x}</span>`)
+          .join("");
+        if (!b.decisions.length) {
+          $("branches").innerHTML = '<span class="small">No decisions yet.</span>';
+          return;
+        }
+        // layout: case | decisions | references + checks
+        const X0 = 8,
+          X1 = 190,
+          X2 = 430,
+          W = 840;
+        let y = 14;
+        const parts = [],
+          links = [];
+        const placed = b.decisions.map((d) => {
+          const kids = [
+            ...d.refs.map((r) => ({ type: "ref", r })),
+            ...d.checks.map((c) => ({ type: "check", c })),
+          ];
+          if (!kids.length) kids.push({ type: "none" });
+          const top = y;
+          const rows = kids.map((k) => {
+            const ky = y + ROW / 2;
+            y += ROW;
+            return { ...k, y: ky };
+          });
+          y += 10;
+          return { d, rows, y: (top + y - 10) / 2 };
+        });
+        const H = y + 6;
+        const caseY = H / 2;
+        parts.push(
+          `<g class="node" data-ref="${esc(b.case_id)}"><rect x="${X0}" y="${caseY - 22}" width="150" height="44" rx="10" fill="#121212"/><text x="${X0 + 75}" y="${caseY - 4}" fill="#fff" font-size="12" font-weight="700" text-anchor="middle">${esc(b.case_id)}</text><text x="${X0 + 75}" y="${caseY + 12}" fill="#ddf299" font-size="11" text-anchor="middle">${esc(trunc((b.case_type || "") + " " + (b.priority || ""), 24))}</text></g>`,
+        );
+        for (const p of placed) {
+          const d = p.d;
+          const color =
+            d.outcome === "executed"
+              ? "var(--ok)"
+              : d.outcome === "blocked"
+                ? "var(--no)"
+                : "var(--warn)";
+          const unbacked = !d.refs.length;
+          links.push(
+            `<path d="M${X0 + 150},${caseY} C${X0 + 172},${caseY} ${X1 - 22},${p.y} ${X1},${p.y}" fill="none" stroke="#bdbdb5" stroke-width="1.4"/>`,
+          );
+          parts.push(
+            `<g class="node" data-dec="${d.seq}"><rect x="${X1}" y="${p.y - 18}" width="214" height="36" rx="8" fill="#fff" stroke="${color}" stroke-width="${unbacked ? 2.5 : 1.6}" ${unbacked ? 'stroke-dasharray="5 3"' : ""}/>
+              <text x="${X1 + 10}" y="${p.y - 2}" font-size="12" font-weight="700" fill="${color}">${d.outcome === "executed" ? "✔" : d.outcome === "blocked" ? "✖" : "•"} ${esc(d.step)}</text>
+              <text x="${X1 + 10}" y="${p.y + 12}" font-size="10" fill="#6b6b6b">${esc(trunc(d.outcome + " · source " + d.ref_source, 36))}</text>
+              <title>${esc(d.why || "")}</title></g>`,
+          );
+          for (const k of p.rows) {
+            links.push(
+              `<path d="M${X1 + 214},${p.y} C${X1 + 236},${p.y} ${X2 - 22},${k.y} ${X2},${k.y}" fill="none" stroke="${k.type === "check" ? "#d9c9a3" : "#cfd8a8"}" stroke-width="1.1" ${k.type === "check" ? 'stroke-dasharray="3 3"' : ""}/>`,
+            );
+            if (k.type === "ref") {
+              const r = k.r;
+              const mark = !r.verified ? "✖" : r.stale ? "!" : "✔";
+              const c = !r.verified ? "var(--no)" : r.stale ? "var(--warn)" : "var(--ok)";
+              const lbl = `${r.kind === "precedent" ? "precedent · " : ""}${r.label || "?"}: ${r.name}${r.stale ? " (outdated)" : ""}`;
+              parts.push(
+                `<g class="node" data-ref="${esc(r.id)}"><rect x="${X2}" y="${k.y - 10}" width="${W - X2 - 8}" height="20" rx="10" fill="${r.kind === "precedent" ? "#f4f0fb" : "#f6f8ef"}" stroke="${r.stale ? "var(--no)" : "transparent"}"/>
+                  <text x="${X2 + 8}" y="${k.y + 4}" font-size="11" fill="${c}" font-weight="700">${mark}</text>
+                  <text x="${X2 + 24}" y="${k.y + 4}" font-size="11" fill="#222">${esc(trunc(lbl, 62))}</text>
+                  <title>${esc(r.id)}${r.why_not ? " — " + esc(r.why_not) : ""}${r.stale ? " — outdated: " + esc(r.stale) : ""}</title></g>`,
+              );
+            } else if (k.type === "check") {
+              const c = k.c;
+              parts.push(
+                `<g><text x="${X2 + 8}" y="${k.y + 4}" font-size="11" fill="${c.ok ? "var(--ok)" : "var(--no)"}" font-weight="700">${c.ok ? "✔" : "✖"}</text>
+                  <text x="${X2 + 24}" y="${k.y + 4}" font-size="11" fill="#555">${esc(trunc(`${c.kind}: ${c.text}${c.source ? " (" + c.source + ")" : ""}`, 64))}</text></g>`,
+              );
+            } else {
+              parts.push(
+                `<text x="${X2 + 8}" y="${k.y + 4}" font-size="11" fill="var(--no)">✖ no evidence or precedent: flagged for review</text>`,
+              );
+            }
+          }
+        }
+        $("branches").innerHTML =
+          `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Decision tree for ${esc(b.case_id)}: each decision and the references and checks that back it">
+          <text x="${X1}" y="10" font-size="10" fill="#6b6b6b">DECISION</text><text x="${X2}" y="10" font-size="10" fill="#6b6b6b">EVIDENCE, PRECEDENTS AND CHECKS</text>
+          ${links.join("")}${parts.join("")}</svg>`;
+        $("branches").dataset.json = JSON.stringify(
+          b.decisions.map((d) => ({ seq: d.seq, why: d.why, refs: d.refs.map((r) => r.id) })),
+        );
+      }
+      $("branches").addEventListener("click", (e) => {
+        const ref = e.target.closest("[data-ref]");
+        const dec = e.target.closest("[data-dec]");
+        if (ref) {
+          highlight([ref.dataset.ref], { type: "reference", actor: "decision branch" });
+          $("bsel").textContent = `Highlighted ${ref.dataset.ref} in the graph.`;
+        } else if (dec) {
+          const d = JSON.parse($("branches").dataset.json || "[]").find(
+            (x) => String(x.seq) === dec.dataset.dec,
+          );
+          if (d) {
+            highlight(d.refs.concat(caseId ? [caseId] : []), {
+              type: "decision",
+              actor: "decision branch",
+            });
+            $("bsel").innerHTML = `<b>why:</b> ${esc(d.why || "")}`;
+          }
+        }
+      });
+
+      // ---------------- events ----------------
+      function renderEvents() {
+        const route = [];
+        runEvents.forEach((e) => {
+          if (route[route.length - 1] !== e.actor) route.push(e.actor);
+        });
+        $("route").innerHTML = route
+          .map((a) => `<span class="chip" style="background:${actorColor(a)}">${esc(a)}</span>`)
+          .join('<span class="arrow">→</span>');
+        $("events").innerHTML = runEvents
+          .filter((e) => e.type !== "agent.started")
+          .map((e) => {
+            const r = readable(e);
+            return `<div class="ev" data-id="${e.id}"><span class="seq">#${e.seq}</span><span><span class="chip" style="background:${actorColor(e.actor)}">${esc(e.actor)}</span><div class="type">${esc(e.type)}</div></span>
+  <span>${r.line}${r.detail ? `<details><summary class="small">details</summary>${r.detail}</details>` : ""}</span></div>`;
+          })
+          .join("");
+      }
+      $("events").addEventListener("click", (e) => {
+        const row = e.target.closest(".ev");
+        if (!row || e.target.closest("details")) return;
+        document.querySelectorAll(".ev.sel").forEach((x) => x.classList.remove("sel"));
+        row.classList.add("sel");
+        const ev = runEvents.find((x) => x.id === row.dataset.id);
+        highlight(ev ? ev.refs.concat(ev.case_id ? [ev.case_id] : []) : [], ev);
+      });
+
+      // ---------------- knowledge graph: 2D (cytoscape) / 3D (3d-force-graph) / All ----------------
+      let view = "map",
+        scopeAll = false,
+        fg = null,
+        hl3 = new Set();
+      const SIZE = {
+        City: 9,
+        Property: 8,
+        Building: 7,
+        Case: 9,
+        Unit: 6,
+        Email: 5,
+        Team: 4,
+        CaseType: 4,
+        Knowledge: 4,
+        SmartLock: 4,
+        Decision: 4,
+        Fact: 2,
+        Reservation: 2,
+        Job: 1.5,
+        Amenity: 1.2,
+      };
+      const NAMED = new Set([
+        "City",
+        "Property",
+        "Building",
+        "Unit",
+        "Case",
+        "Email",
+        "Team",
+        "CaseType",
+      ]);
+      function risk(n) {
+        const p = n.props || {};
+        if (n.label === "Knowledge" && p.stale) return "outdated: " + p.stale;
+        if (n.label === "SmartLock" && Number(p.battery) > 0 && Number(p.battery) < 20)
+          return "battery " + p.battery + "%";
+        if (n.label === "Email" && p.read === "False") return "unread";
+        if (n.label === "Amenity" && p.status && p.status !== "operational") return p.status;
+        return "";
+      }
+      function nodeColor(n) {
+        if (hl3.size && !hl3.has(n.id)) return "#d9d9d2";
+        return risk(n) ? "#ff3b30" : LABEL_COLORS[n.label] || "#999";
+      }
+      function showNode(n) {
+        const r = risk(n);
+        $("gsel").innerHTML =
+          `<b>${esc(n.label)}</b> ${esc(n.name)}${r ? ` · <b style="color:#ff3b30">${esc(r)}</b>` : ""}<br>` +
+          Object.entries(n.props || {})
+            .slice(0, 8)
+            .map(([k, v]) => `${esc(k)}: ${esc(v)}`)
+            .join(" · ");
+      }
+      function render3D(g) {
+        if (!window.ForceGraph3D) {
+          $("gsel").textContent = "Loading the 3D view…";
+          window.addEventListener("graph3d-ready", () => render3D(g), { once: true });
+          return;
+        }
+        const keep = new Set(g.nodes.filter((n) => n.label !== "Event").map((n) => n.id));
+        const data = {
+          nodes: g.nodes.filter((n) => keep.has(n.id)).map((n) => ({ ...n })),
+          links: g.edges
+            .filter((e) => keep.has(e.source) && keep.has(e.target))
+            .map((e) => ({ source: e.source, target: e.target, type: e.type })),
+        };
+        const box = $("g3dbox");
+        const w = box.parentElement.clientWidth - 24,
+          h = Math.max(360, box.parentElement.clientHeight - 110);
+        if (!fg) {
+          fg = window
+            .ForceGraph3D()(box)
+            .width(w)
+            .height(h)
+            .backgroundColor("#f6f6f3")
+            .nodeVal((n) => (hl3.has(n.id) ? 3 : 1) * (SIZE[n.label] || 2))
+            .nodeColor(nodeColor)
+            .nodeOpacity(0.95)
+            .nodeLabel(
+              (n) => `${esc(n.label)}: ${esc(n.name)}${risk(n) ? " (" + esc(risk(n)) + ")" : ""}`,
+            )
+            .nodeThreeObjectExtend(true)
+            .nodeThreeObject((n) => {
+              if (!NAMED.has(n.label) && !risk(n)) return null;
+              const t = window.makeLabel(
+                (n.name || n.id).slice(0, 30),
+                risk(n) ? "#c0392b" : "#333",
+                n.label === "Case" || n.label === "City" || n.label === "Property" ? 9 : 6,
+              );
+              t.position.y = 10;
+              return t;
+            })
+            .linkColor((l) =>
+              ["AFFECTS", "SPAWNED", "BASED_ON", "FOLLOWS_PRECEDENT"].includes(l.type)
+                ? "#9fb94d"
+                : "#bdbdb5",
+            )
+            .linkOpacity(0.55)
+            .linkDirectionalArrowLength(2.5)
+            .linkDirectionalArrowRelPos(1)
+            .linkDirectionalParticles((l) =>
+              ["AFFECTS", "SPAWNED", "BASED_ON"].includes(l.type) ? 2 : 0,
+            )
+            .linkDirectionalParticleWidth(1.5)
+            .cooldownTicks(120)
+            .onEngineStop(() => {
+              if (!fg.__fitted) fg.zoomToFit(600, 20);
+              fg.__fitted = true;
+            })
+            .onNodeClick((n) => {
+              const r = 1 + 90 / Math.max(1, Math.hypot(n.x, n.y, n.z));
+              fg.cameraPosition({ x: n.x * r, y: n.y * r, z: n.z * r }, n, 900);
+              showNode(n);
+            });
+        }
+        fg.__fitted = false;
+        fg.width(w).height(h).graphData(data);
+        $("gsel").textContent =
+          `${data.nodes.length} nodes, ${data.links.length} links. Click a node to fly to it.`;
+      }
+      function highlight3D(ids, ev) {
+        hl3 = new Set(ids);
+        if (fg) fg.nodeColor(nodeColor).nodeVal(fg.nodeVal());
+        if (ev)
+          $("gsel").innerHTML =
+            `<b>${esc(ev.type)}</b> by ${esc(ev.actor)} touched ${ids.length} node(s)`;
+      }
+      function setView(v) {
+        view = v;
+        $("gMapBtn").classList.toggle("sel", v === "map");
+        $("g2dBtn").classList.toggle("sel", v === "2d");
+        $("g3dBtn").classList.toggle("sel", v === "3d");
+        $("cy").style.display = v === "3d" ? "none" : "";
+        if (v !== "map") $("cy").style.minHeight = "";
+        $("g3dbox").style.display = v === "3d" ? "" : "none";
+        renderGraph();
+      }
+      $("gMapBtn").onclick = () => setView("map");
+      $("g2dBtn").onclick = () => setView("2d");
+      $("g3dBtn").onclick = () => setView("3d");
+      $("gAllBtn").onclick = () => {
+        scopeAll = !scopeAll;
+        $("gAllBtn").classList.toggle("sel", scopeAll);
+        renderGraph();
+      };
+
+      async function renderGraph() {
+        if (!scopeAll && !caseId && !runId && !viewGv) return;
+        const g = await api(
+          viewGv
+            ? `/api/graph?scope=all&gv=${encodeURIComponent(viewGv)}`
+            : scopeAll
+              ? "/api/graph?scope=all"
+              : caseId
+                ? `/api/graph?case_id=${encodeURIComponent(caseId)}`
+                : `/api/graph?run_id=${encodeURIComponent(runId)}`,
+        );
+        if (g.disabled) {
+          $("gsel").textContent = "The knowledge graph is not available.";
+          return;
+        }
+        const isMap = view === "map" && !scopeAll && !viewGv;
+        if (isMap) return renderMap(g);
+        const labels = [...new Set(g.nodes.map((n) => n.label))];
+        $("legend").innerHTML =
+          labels
+            .map(
+              (l) =>
+                `<span><i style="background:${LABEL_COLORS[l] || "#999"}"></i>${esc(l)}</span>`,
+            )
+            .join("") +
+          '<span><i style="background:#ff3b30"></i>risk (outdated, low battery, unread)</span>';
+        if (view === "3d") {
+          render3D(g);
+          player.ready();
+          return;
+        }
+        const keep = new Set(g.nodes.filter((n) => n.label !== "Event").map((n) => n.id));
+        const els = [
+          ...g.nodes
+            .filter((n) => keep.has(n.id))
+            .map((n) => ({
+              data: {
+                id: n.id,
+                label: (n.name || n.id).slice(0, 28),
+                kind: n.label,
+                props: n.props,
+                pruned: n.props && n.props.pruned === "True",
+                risky: !!risk(n),
+              },
+            })),
+          ...g.edges
+            .filter((e) => keep.has(e.source) && keep.has(e.target))
+            .map((e, i) => ({
+              data: { id: "e" + i, source: e.source, target: e.target, label: e.type },
+            })),
+        ];
+        if (cy) cy.destroy();
+        cy = cytoscape({
+          container: $("cy"),
+          maxZoom: 1.8, // the player zooms to small branches; keep labels readable
+          elements: els,
+          layout: { name: "cose", animate: false, nodeRepulsion: 9000, idealEdgeLength: 80 },
+          style: [
+            {
+              selector: "node",
+              style: {
+                "background-color": (e) => LABEL_COLORS[e.data("kind")] || "#999",
+                label: "data(label)",
+                "font-size": 9,
+                "text-valign": "bottom",
+                "text-margin-y": 3,
+                width: 16,
+                height: 16,
+                color: "#333",
+              },
+            },
+            { selector: "node[kind='Case']", style: { width: 28, height: 28, "font-weight": 700 } },
+            {
+              selector: "node[kind='Decision']",
+              style: { shape: "diamond", width: 20, height: 20 },
+            },
+            { selector: "node[?risky]", style: { "background-color": "#ff3b30" } },
+            {
+              selector: "edge",
+              style: {
+                width: 1,
+                "line-color": "#ccc",
+                "target-arrow-shape": "triangle",
+                "target-arrow-color": "#ccc",
+                "curve-style": "bezier",
+                label: "data(label)",
+                "font-size": 7,
+                color: "#999",
+              },
+            },
+            {
+              selector: "edge[label='BASED_ON'], edge[label='FOLLOWS_PRECEDENT']",
+              style: { "line-color": "#9fb94d", "target-arrow-color": "#9fb94d", width: 1.6 },
+            },
+            {
+              selector: ".hl",
+              style: { "border-width": 4, "border-color": "#ddf299", width: 26, height: 26 },
+            },
+            { selector: ".dim", style: { opacity: 0.2 } },
+            { selector: ".p-ctx", style: { opacity: 0.08 } },
+            { selector: "node.p-seen", style: { opacity: 1 } },
+            { selector: "edge.p-seen", style: { opacity: 0.85 } },
+            {
+              selector: "node.p-now",
+              style: {
+                "border-width": 5,
+                "border-color": "#ddf299",
+                width: 30,
+                height: 30,
+                opacity: 1,
+                "z-index": 9,
+              },
+            },
+            {
+              selector: "edge.p-now",
+              style: {
+                "line-color": "#9fb94d",
+                "target-arrow-color": "#9fb94d",
+                width: 3,
+                opacity: 1,
+              },
+            },
+            {
+              selector: "node[?pruned]",
+              style: {
+                opacity: 0.35,
+                "border-style": "dashed",
+                "border-width": 2,
+                "border-color": "#c8372d",
+              },
+            },
+          ],
+        });
+        cy.on("tap", "node", async (e) => {
+          const d = e.target.data();
+          const n = await api(`/api/graph/node/${encodeURIComponent(d.id)}`).catch(() => null);
+          const props = n ? n.props : d.props || {};
+          const pruned = props.pruned === "True";
+          $("gsel").innerHTML =
+            focusHtml(e.target) +
+            `<b>${esc(d.kind)}</b> ${esc(d.label)} <span class="tag">${esc(d.id)}</span>${risk({ label: d.kind, props }) ? ` <b style="color:#ff3b30">${esc(risk({ label: d.kind, props }))}</b>` : ""}${pruned ? ' <span class="bad">pruned: ' + esc(props.prune_reason || "") + "</span>" : ""}
+            ${kvTree(
+              Object.fromEntries(
+                Object.entries(props)
+                  .filter(([k]) => !["id", "name"].includes(k))
+                  .slice(0, 10),
+              ),
+            )}
+            ${
+              n
+                ? `<div class="row">
+              <button data-act="tag" data-tag="outdated">Tag outdated</button>
+              <button data-act="tag" data-tag="irrelevant">Tag irrelevant</button>
+              ${n.prunable ? `<button data-act="prune" data-mode="soft">${pruned ? "Re-prune" : "Prune (hide)"}</button>` : ""}
+              ${n.hard_deletable ? '<button data-act="prune" data-mode="hard">Delete branch</button>' : ""}
+              ${pruned ? '<button data-act="restore">Restore</button>' : ""}
+            </div><div class="small" id="actmsg"></div>`
+                : ""
+            }`;
+          $("gsel").dataset.node = d.id;
+        });
+        player.ready();
+      }
+      $("gsel").addEventListener("click", async (e) => {
+        const b = e.target.closest("button[data-act]");
+        if (!b) return;
+        const node_id = $("gsel").dataset.node;
+        try {
+          let out;
+          if (b.dataset.act === "tag")
+            out = await post("/api/graph/tag", { node_id, tag: b.dataset.tag, by: "dev" });
+          else if (b.dataset.act === "restore")
+            out = await post("/api/graph/restore", { node_id, tag: "restored", by: "dev" });
+          else {
+            if (b.dataset.mode === "hard" && b.dataset.armed !== "1") {
+              b.dataset.armed = "1";
+              b.textContent = "Click again to delete";
+              return;
+            }
+            out = await post("/api/graph/prune", {
+              node_id,
+              reason: "pruned from the UI by the dev team",
+              mode: b.dataset.mode,
+              by: "dev",
+            });
+          }
+          $("actmsg").textContent = "Done: " + JSON.stringify(out).slice(0, 160);
+          renderGraph();
+          renderStats();
+          renderBranches();
+        } catch (err) {
+          $("actmsg").textContent = "Refused: " + err.message;
+        }
+      });
+      function highlight(ids, ev) {
+        if (view === "3d") return highlight3D(ids, ev);
+        if (!cy) return;
+        player.stop();
+        cy.elements().removeClass("hl dim p-ctx p-seen p-now");
+        if (!ids.length) return;
+        const hit = cy.nodes().filter((n) => ids.includes(n.id()));
+        cy.elements().addClass("dim");
+        hit.removeClass("dim").addClass("hl");
+        hit.connectedEdges().removeClass("dim");
+        $("gsel").innerHTML =
+          `<b>${esc(ev.type)}</b> by ${esc(ev.actor)}: ${hit.length} of ${ids.length} node(s) on screen`;
+      }
+
+      // ---------------- case map: one column per role, plain words on every edge ----------------
+      const FAMILY = {
+        people: {
+          name: "People",
+          color: "#2f6fed",
+          labels: ["Reservation", "Message"],
+          explain: "A guest's booking or a chat message.",
+        },
+        place: {
+          name: "Place",
+          color: "#0f9d76",
+          labels: ["City", "Property", "Building", "Unit", "SmartLock", "Amenity"],
+          explain: "Where it happens: the flat, its building, a lock or equipment.",
+        },
+        case: {
+          name: "Case",
+          color: "#121212",
+          labels: ["Case", "CaseType", "Step"],
+          explain: "The case the brain manages, and its type from the playbook.",
+        },
+        evidence: {
+          name: "Evidence",
+          color: "#8e44ad",
+          labels: ["Fact", "Knowledge", "Email", "Term"],
+          explain:
+            "What the brain used as proof: a fact from the message, a team note, an email, or an earlier case or job.",
+        },
+        decision: {
+          name: "Decision",
+          color: "#d35400",
+          labels: ["Decision"],
+          explain: "A step the brain decided on. Its arrows point at the evidence behind it.",
+        },
+        action: {
+          name: "Action",
+          color: "#1f8a5b",
+          labels: ["Job", "Team"],
+          explain: "Work the brain booked and the team that owns it.",
+        },
+      };
+      const COLS = ["people", "place", "case", "evidence", "decision", "action"];
+      const PLAIN = {
+        AFFECTS: "affects",
+        PART_OF: "is part of",
+        STAYS_IN: "stays in",
+        BASED_ON: "is based on",
+        FOLLOWS_PRECEDENT: "follows the earlier",
+        DECIDED: "decided",
+        SPAWNED: "booked",
+        ASSIGNED_TO: "is assigned to",
+        ABOUT: "is about",
+        SIMILAR_TO: "is similar to",
+        CLASSIFIED_AS: "is a",
+        IN_UNIT: "is in",
+        CONCERNS: "mentions",
+        SECURES: "locks",
+        RECORDED_BY: "was recorded by",
+        IN_THREAD: "was written in",
+        HAS_EVENT: "logged",
+        HAS_AMENITY: "has",
+        MENTIONS: "mentions",
+        LINKS: "is linked to",
+      };
+      const hiddenFam = new Set();
+      function familyOf(n) {
+        if (n.label === "Case" && n.id !== caseId) return "evidence"; // an earlier case used as a precedent
+        if (n.label === "Job" && !String(n.id).startsWith("job-sk-")) return "evidence"; // a past job from Arbio's plan
+        return COLS.find((f) => FAMILY[f].labels.includes(n.label)) || "evidence";
+      }
+      function prettyName(n) {
+        const p = n.props || {};
+        const s = (x) => String(x ?? "").replaceAll("_", " ");
+        if (n.label === "Decision")
+          return `${s(p.step || n.name)}${p.outcome ? " · " + p.outcome : ""}`;
+        if (n.label === "Case")
+          return n.id === caseId
+            ? `This case · ${s(p.case_type)} ${p.priority || ""}`.trim()
+            : `Earlier case ${n.id.slice(5)}`;
+        if (n.label === "Job" && !String(n.id).startsWith("job-sk-")) return `Past job: ${n.name}`;
+        if (n.label === "Team" || n.label === "CaseType")
+          return s(String(n.name || n.id).replace(/^(team|casetype):/, ""));
+        return String(n.name || n.id);
+      }
+      const nodeName = (id) => cy?.getElementById(id).data("name") || id;
+      function renderMap(g) {
+        // the map keeps the flat and building; city, owner property, locks and amenities appear only when at risk
+        const context = new Set(["City", "Property", "SmartLock", "Amenity"]);
+        const nodes = g.nodes.filter(
+          (n) => n.label !== "Event" && n.label !== "Message" && (!context.has(n.label) || risk(n)),
+        );
+        const hiddenMsgs = g.nodes.filter((n) => n.label === "Message").length;
+        const fam = Object.fromEntries(nodes.map((n) => [n.id, familyOf(n)]));
+        const counts = Object.fromEntries(
+          COLS.map((f) => [f, nodes.filter((n) => fam[n.id] === f).length]),
+        );
+        $("legend").innerHTML =
+          COLS.filter((f) => counts[f])
+            .map(
+              (f) =>
+                `<button type="button" class="fam ${hiddenFam.has(f) ? "off" : ""}" data-fam="${f}" title="${esc(FAMILY[f].explain)}"><i style="background:${FAMILY[f].color}"></i>${FAMILY[f].name} ${counts[f]}</button>`,
+            )
+            .join("") +
+          '<span><i style="background:#ff3b30"></i>risk</span>' +
+          (hiddenMsgs ? `<span class="small">${hiddenMsgs} chat messages left out</span>` : "");
+        const shown = nodes.filter((n) => !hiddenFam.has(fam[n.id]));
+        const byCol = COLS.map((f) =>
+          shown
+            .filter((n) => fam[n.id] === f)
+            .sort(
+              (a, b) =>
+                (a.id === caseId ? -1 : b.id === caseId ? 1 : 0) ||
+                a.label.localeCompare(b.label) ||
+                prettyName(a).localeCompare(prettyName(b)),
+            ),
+        );
+        // one band per family, top to bottom; nodes wrap at PER per line so labels stay readable in a narrow card
+        const PER = 4,
+          GAP_X = 150,
+          LINE = 62,
+          BAND = 34;
+        const els = [];
+        let y = 0;
+        byCol.forEach((col, ci) => {
+          if (!col.length) return;
+          els.push({
+            data: { id: `col:${COLS[ci]}`, name: FAMILY[COLS[ci]].name.toUpperCase(), head: true },
+            position: { x: -GAP_X * 0.35, y: y - 26 },
+            classes: "colhead",
+          });
+          const top = y;
+          y += Math.ceil(col.length / PER) * LINE + BAND + 20;
+          col.forEach((n, i) =>
+            els.push({
+              data: {
+                id: n.id,
+                name: prettyName(n),
+                label: trunc(prettyName(n), 40),
+                kind: n.label,
+                fam: fam[n.id],
+                props: n.props,
+                pruned: n.props && n.props.pruned === "True",
+                risky: !!risk(n),
+              },
+              position: { x: (i % PER) * GAP_X, y: top + Math.floor(i / PER) * LINE },
+            }),
+          );
+        });
+        const ids = new Set(shown.map((n) => n.id));
+        g.edges
+          .filter((e) => ids.has(e.source) && ids.has(e.target))
+          .forEach((e, i) =>
+            els.push({
+              data: {
+                id: "e" + i,
+                source: e.source,
+                target: e.target,
+                label: e.type,
+                plain: PLAIN[e.type] || e.type.toLowerCase().replaceAll("_", " "),
+              },
+            }),
+          );
+        if (cy) cy.destroy();
+        cy = cytoscape({
+          container: $("cy"),
+          maxZoom: 1.8,
+          minZoom: 0.2,
+          elements: els,
+          layout: { name: "preset", fit: true, padding: 24 },
+          autoungrabify: false,
+          style: [
+            {
+              selector: "node",
+              style: {
+                "background-color": (e) => FAMILY[e.data("fam")]?.color || "#999",
+                label: "data(label)",
+                "text-wrap": "wrap",
+                "text-max-width": 130,
+                "font-size": 10,
+                "text-valign": "bottom",
+                "text-halign": "center",
+                "text-margin-y": 3,
+                width: 14,
+                height: 14,
+                color: "#2a2a26",
+              },
+            },
+            {
+              selector: "node[kind='Case']",
+              style: { shape: "round-rectangle", width: 18, height: 18 },
+            },
+            {
+              selector: "node[kind='Decision']",
+              style: { shape: "diamond", width: 18, height: 18 },
+            },
+            { selector: "node[fam='evidence']", style: { shape: "round-tag" } },
+            { selector: "node[?risky]", style: { "background-color": "#ff3b30" } },
+            {
+              selector: "node.colhead",
+              style: {
+                "background-opacity": 0,
+                "border-width": 0,
+                label: "data(name)",
+                "text-halign": "right",
+                "text-valign": "center",
+                "font-size": 11,
+                "font-weight": 700,
+                color: "#6b6b6b",
+                events: "no",
+              },
+            },
+            {
+              selector: "edge",
+              style: {
+                width: 1,
+                "line-color": "#d4d4cc",
+                "target-arrow-shape": "triangle",
+                "target-arrow-color": "#d4d4cc",
+                "arrow-scale": 0.7,
+                "curve-style": "bezier",
+              },
+            },
+            {
+              selector: "edge.showlab",
+              style: {
+                label: "data(plain)",
+                "font-size": 9,
+                color: "#5a6b1a",
+                "text-background-color": "#fff",
+                "text-background-opacity": 0.9,
+                "text-background-padding": 2,
+                "line-color": "#9fb94d",
+                "target-arrow-color": "#9fb94d",
+                width: 2,
+              },
+            },
+            { selector: ".faded", style: { opacity: 0.15 } },
+            { selector: "node.focus", style: { "border-width": 4, "border-color": "#ddf299" } },
+            { selector: ".p-ctx", style: { opacity: 0.12 } },
+            { selector: "node.p-seen", style: { opacity: 1 } },
+            { selector: "edge.p-seen", style: { opacity: 0.8 } },
+            {
+              selector: "node.p-now",
+              style: {
+                "border-width": 5,
+                "border-color": "#ddf299",
+                width: 22,
+                height: 22,
+                opacity: 1,
+              },
+            },
+            {
+              selector: "edge.p-now",
+              style: {
+                label: "data(plain)",
+                "font-size": 9,
+                "line-color": "#9fb94d",
+                "target-arrow-color": "#9fb94d",
+                width: 2.5,
+                opacity: 1,
+              },
+            },
+            {
+              selector: "node[?pruned]",
+              style: {
+                opacity: 0.35,
+                "border-style": "dashed",
+                "border-width": 2,
+                "border-color": "#c8372d",
+              },
+            },
+          ],
+        });
+        cy.nodes(".colhead").ungrabify();
+        $("cy").style.minHeight = `${Math.min(760, Math.max(360, y * 0.9))}px`;
+        cy.resize();
+        cy.fit(undefined, 20);
+        cy.on("mouseover", "node", (e) => {
+          if (e.target.hasClass("colhead") || player.timer) return;
+          e.target.connectedEdges().addClass("showlab");
+        });
+        cy.on("mouseout", "node", (e) => {
+          if (!e.target.hasClass("focus")) e.target.connectedEdges().removeClass("showlab");
+        });
+        cy.on("tap", (e) => {
+          if (e.target === cy) {
+            cy.elements().removeClass("faded focus showlab");
+            $("gsel").textContent = "Click a node to see what it is and how it connects.";
+          }
+        });
+        cy.on("tap", "node", async (e) => {
+          const node = e.target;
+          if (node.hasClass("colhead")) return;
+          player.stop();
+          cy.elements().removeClass("faded focus showlab p-ctx p-seen p-now");
+          const near = node.closedNeighborhood();
+          cy.elements().not(near).not(".colhead").addClass("faded");
+          node.addClass("focus");
+          node.connectedEdges().addClass("showlab");
+          const n = await api(`/api/graph/node/${encodeURIComponent(node.id())}`).catch(() => null);
+          $("gsel").innerHTML =
+            focusHtml(node) +
+            (n
+              ? `<div class="row">
+              <button data-act="tag" data-tag="outdated">Tag outdated</button>
+              <button data-act="tag" data-tag="irrelevant">Tag irrelevant</button>
+              ${n.prunable ? '<button data-act="prune" data-mode="soft">Prune (hide)</button>' : ""}
+              ${n.props?.pruned === "True" ? '<button data-act="restore">Restore</button>' : ""}
+            </div><div class="small" id="actmsg"></div>`
+              : "");
+          $("gsel").dataset.node = node.id();
+        });
+        $("gsel").textContent =
+          "Read left to right: who and where, the case, the evidence, the decisions, the actions. Click a node to see what it is.";
+        player.ready();
+      }
+      $("legend").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-fam]");
+        if (!b) return;
+        if (hiddenFam.has(b.dataset.fam)) hiddenFam.delete(b.dataset.fam);
+        else hiddenFam.add(b.dataset.fam);
+        renderGraph();
+      });
+      function focusHtml(node) {
+        const d = node.data();
+        const f = d.fam || familyOf({ id: d.id, label: d.kind });
+        const lines = node
+          .connectedEdges()
+          .slice(0, 10)
+          .map((e) => {
+            const verb =
+              e.data("plain") || PLAIN[e.data("label")] || String(e.data("label")).toLowerCase();
+            return `<li>${esc(nodeName(e.source().id()))} <b>${esc(verb)}</b> ${esc(nodeName(e.target().id()))}</li>`;
+          })
+          .join("");
+        const r = risk({ label: d.kind, props: d.props || {} });
+        const extra =
+          node.connectedEdges().length > 10
+            ? `<li class="mut">and ${node.connectedEdges().length - 10} more</li>`
+            : "";
+        return `<div class="explain"><b>${esc(d.name || d.label)}</b> <span class="mut">${esc(d.kind)}${r ? ` · <span class="no">${esc(r)}</span>` : ""}</span>
+          <div class="small">${esc(FAMILY[f]?.explain || "")}</div><ul class="small">${lines}${extra}</ul></div>`;
+      }
+
+      const STORY_TYPES = new Set([
+        "message.received",
+        "job.disrupted",
+        "case.opened",
+        "case.updated",
+        "case.linked",
+        "scope.widened",
+        "case.similar",
+        "detector.fired",
+        "conflict.detected",
+        "fact.recorded",
+        "vendor.search",
+        "decision.recorded",
+        "guard.blocked",
+        "job.created",
+        "supervisor.notified",
+        "reply.sent",
+      ]);
+      const isTurn = (ev) => ev.type === "message.received" || ev.type === "job.disrupted";
+
+      // ---------------- narrator: each event as one plain sentence ----------------
+      const ACTOR_NAME = {
+        guest: "The guest",
+        resolver: "The brain",
+        memory: "The brain",
+        classifier: "The classifier",
+        triage_agent: "Triage",
+        case_manager: "The case manager",
+        precedents: "The brain",
+        investigator_agent: "The investigator",
+        planner_agent: "The planner",
+        guards: "The rules",
+        dispatcher: "The dispatcher",
+        actuator: "The brain",
+        writer_agent: "The writer",
+        reviewer: "The reviewer",
+        brain: "The brain",
+        projection: "The brain",
+        janitor: "The janitor",
+        evaluator: "The evaluator",
+      };
+      function actorName(a) {
+        if (a.startsWith("detector")) return "A check";
+        if (a.startsWith("human:")) return `Ops (${a.slice(6)})`;
+        return ACTOR_NAME[a] || a.replaceAll("_", " ");
+      }
+      function sentence(ev) {
+        const p = ev.payload || {};
+        const s = (x) => String(x ?? "").replaceAll("_", " ");
+        const cut = (x, n) => trunc(String(x ?? ""), n);
+        const yes = (x) => x === true || x === "True" || x === "true";
+        if (ev.type === "message.received")
+          return `${rsvMap[p.reservation_id]?.guestFirstName || "The guest"} wrote: “${cut(p.text, 120)}”`;
+        const what = {
+          "entity.resolved": () => "found the guest's flat and building",
+          "memory.loaded": () =>
+            `read the earlier chat (${p.guest_messages} guest and ${p.team_messages} team messages)`,
+          classified: () =>
+            `guessed the topic: ${s(p.case_type)}, ${Math.round(Number(p.confidence) * 100)}% sure`,
+          "agent.output": () => cut(ev.summary, 140),
+          "case.opened": () => `opened a new case: ${s(p.case_type)}, priority ${p.priority}`,
+          "case.updated": () => `added the message to the open case (${s(p.reason)})`,
+          "case.similar": () =>
+            `looked for similar earlier cases and found ${(p.items || []).length}`,
+          "scope.widened": () =>
+            "widened the case to the whole building: other guests there report the same problem",
+          "detector.fired": () => `noticed: ${cut(ev.summary, 130)}`,
+          "conflict.detected": () => `found data that disagrees: ${cut(ev.summary, 120)}`,
+          "fact.recorded": () => `noted a fact: ${s(p.predicate)} = ${cut(p.value, 60)}`,
+          "budget.set": () => `set the ticket budget to ${p.budget_eur} EUR`,
+          "budget.checked": () =>
+            `checked the money: ${Math.round(p.left_eur)} of ${Math.round(p.budget_eur)} EUR left`,
+          "vendor.search": () =>
+            `compared ${(p.options || []).length} vendors and chose ${p.chosen ? s(p.chosen) : "none, because none fits"}`,
+          "step.proposed": () =>
+            `proposed to ${s(p.step)}${p.job_title ? ` (${p.job_title})` : ""}`,
+          "guard.passed": () => `allowed ${s(p.step)}`,
+          "guard.blocked": () => `stopped ${s(p.step)}: ${cut(p.reason, 110)}`,
+          "decision.recorded": () =>
+            `recorded the decision “${s(p.step)}” as ${p.outcome}, backed by ${(p.refs || []).length} piece(s) of evidence`,
+          "step.executed": () => `did it: ${s(p.step)}`,
+          "job.created": () =>
+            `booked ${p.vendor || s(p.team)}${p.eta ? ` for ${when(p.eta)}` : ""}: ${p.title}`,
+          "job.disrupted": () => `reported that the vendor is ${s(p.kind)}`,
+          "supervisor.notified": () =>
+            `told supervisor ${p.supervisor}${yes(p.needs_decision) ? "; a decision is needed" : ""}`,
+          "reply.reviewed": () =>
+            `checked the reply: ${p.checked} claim(s), ${(p.unsupported_after || []).length} unsupported`,
+          "reply.sent": () => "sent the reply to the guest",
+          "run.completed": () => `finished in ${Math.round(Number(p.duration_ms) / 1000)} s`,
+        }[ev.type];
+        return `${actorName(ev.actor)} ${what ? what() : cut(ev.summary || ev.type, 140)}`;
+      }
+
+      // ---------------- graph player: replay the case on the graph, zooming to each branch ----------------
+      // 2D uses cytoscape's own animation (cy.animate with an animated fit), 3D flies the 3d-force-graph camera.
+      const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      function touched(ev) {
+        const p = ev.payload || {};
+        const ids = [...(ev.refs || []), ev.case_id];
+        if (ev.type === "decision.recorded") ids.push(`dec:${ev.id}`);
+        if (ev.type === "fact.recorded") ids.push(`fact:${ev.id}`);
+        if (ev.type === "message.received") ids.push(`msg:${ev.id}`);
+        if (ev.type === "job.created") ids.push(p.job_id);
+        return [...new Set(ids.filter(Boolean))];
+      }
+      const player = {
+        steps: [],
+        i: -1,
+        timer: null,
+        key: "",
+        async ready() {
+          this.stop();
+          this.steps = [];
+          this.i = -1;
+          if (viewGv || scopeAll || (!caseId && !runId)) {
+            $("pNow").textContent = "The player replays one case: pick a case or run a scenario.";
+            this.sync();
+            return;
+          }
+          let evs = caseId
+            ? await api(`/api/events?case_id=${encodeURIComponent(caseId)}`).catch(() => [])
+            : runEvents;
+          if (caseId) {
+            // the guest message of each run is logged before the case exists, so it carries no case id
+            const runs = [...new Set(evs.map((e) => e.run_id))];
+            const turns = await Promise.all(
+              runs.map((r) =>
+                api(`/api/events?run_id=${encodeURIComponent(r)}`)
+                  .then((x) => x.filter(isTurn))
+                  .catch(() => []),
+              ),
+            );
+            evs = [...evs, ...turns.flat().filter((x) => !evs.some((e) => e.id === x.id))].sort(
+              (a, b) => a.seq - b.seq,
+            );
+          }
+          const onScreen = (id) =>
+            view === "3d"
+              ? (fg?.graphData().nodes || []).some((n) => n.id === id)
+              : !!cy?.getElementById(id).length;
+          // only the events a person needs to follow the case; tool calls, usage and checks that passed stay in the event log
+          this.steps = evs
+            .filter((ev) => STORY_TYPES.has(ev.type))
+            .map((ev) => ({ ev, ids: touched(ev).filter(onScreen) }))
+            .filter((s) => s.ids.length || isTurn(s.ev));
+          $("pNow").textContent = this.steps.length
+            ? `${this.steps.length} steps. Press Play to watch the case grow, or click a step below.`
+            : "No event of this case touches the nodes on screen.";
+          let turn = 0;
+          $("story").innerHTML = this.steps
+            .map(
+              (s, k) =>
+                (isTurn(s.ev) ? `<li class="turn">Turn ${++turn}</li>` : "") +
+                `<li data-s="${k}"><span class="n">${k + 1}</span><span>${esc(sentence(s.ev))}</span></li>`,
+            )
+            .join("");
+          this.sync();
+        },
+        sync() {
+          $("pScrub").max = Math.max(0, this.steps.length - 1);
+          $("pScrub").value = Math.max(0, this.i);
+          $("pPlay").textContent = this.timer ? "⏸ Pause" : "▶ Play";
+          for (const b of ["pFirst", "pPlay", "pNext", "pScrub", "pExit"])
+            $(b).disabled = !this.steps.length;
+        },
+        show(i) {
+          if (!this.steps.length) return;
+          this.i = Math.max(0, Math.min(i, this.steps.length - 1));
+          const step = this.steps[this.i];
+          const seen = new Set(this.steps.slice(0, this.i + 1).flatMap((s) => s.ids));
+          const fresh = step.ids.filter(
+            (id) => !this.steps.slice(0, this.i).some((s) => s.ids.includes(id)),
+          );
+          $("pNow").innerHTML =
+            `<b>Step ${this.i + 1} of ${this.steps.length}</b> · ${esc(sentence(step.ev))}` +
+            (fresh.length
+              ? `<div class="small">New on the map: ${fresh.map((id) => esc(nodeName(id))).join(", ")}</div>`
+              : "") +
+            `<div class="small mut">${esc(step.ev.type)} · event #${step.ev.seq}</div>`;
+          document.querySelectorAll("#story li[data-s]").forEach((li) => {
+            const k = +li.dataset.s;
+            li.className = k === this.i ? "cur" : k < this.i ? "done" : "todo";
+          });
+          document.querySelector("#story li.cur")?.scrollIntoView({ block: "nearest" });
+          if (!step.ids.length) {
+            // a guest message or vendor drop-out: nothing new on the map yet, so keep the current view
+          } else if (view === "3d") this.fly3d(step.ids, seen);
+          else this.zoom2d(step.ids, seen);
+          this.sync();
+        },
+        zoom2d(now, seen) {
+          if (!cy) return;
+          cy.batch(() => {
+            cy.elements().removeClass("hl dim p-now p-seen").addClass("p-ctx");
+            cy.nodes()
+              .filter((n) => seen.has(n.id()))
+              .addClass("p-seen");
+            cy.edges()
+              .filter((e) => seen.has(e.source().id()) && seen.has(e.target().id()))
+              .addClass("p-seen");
+            const hit = cy.nodes().filter((n) => now.includes(n.id()));
+            hit.addClass("p-now");
+            hit.edgesWith(cy.nodes(".p-seen")).addClass("p-now");
+          });
+          const focus = cy.nodes(".p-now").union(cy.nodes(".p-now").neighborhood("node.p-seen"));
+          cy.stop();
+          cy.animate(
+            { fit: { eles: focus.length ? focus : cy.nodes(".p-seen"), padding: 70 } },
+            { duration: REDUCED ? 0 : 650 / this.speed(), easing: "ease-in-out-cubic" },
+          );
+        },
+        fly3d(now, seen) {
+          if (!fg) return;
+          hl3 = new Set(seen);
+          fg.nodeColor((n) => (now.includes(n.id) ? "#9fb94d" : nodeColor(n))).nodeVal(
+            fg.nodeVal(),
+          );
+          const pts = fg
+            .graphData()
+            .nodes.filter((n) => now.includes(n.id) && Number.isFinite(n.x));
+          if (!pts.length) return;
+          const c = ["x", "y", "z"].map((k) => pts.reduce((s, n) => s + n[k], 0) / pts.length);
+          const spread = Math.max(
+            40,
+            ...pts.map((n) => Math.hypot(n.x - c[0], n.y - c[1], n.z - c[2])),
+          );
+          const len = Math.hypot(...c) || 1;
+          const d = spread * 2.6;
+          fg.cameraPosition(
+            {
+              x: c[0] + (c[0] / len) * d,
+              y: c[1] + (c[1] / len) * d,
+              z: c[2] + (c[2] / len) * d + d * 0.3,
+            },
+            { x: c[0], y: c[1], z: c[2] },
+            REDUCED ? 0 : 900 / this.speed(),
+          );
+        },
+        speed() {
+          return Number($("pSpeed").value) || 1;
+        },
+        play() {
+          if (!this.steps.length) return;
+          if (this.i >= this.steps.length - 1) this.i = -1;
+          const tick = () => {
+            if (this.i >= this.steps.length - 1) return this.stop();
+            this.show(this.i + 1);
+            this.timer = setTimeout(tick, 1500 / this.speed());
+            this.sync();
+          };
+          this.timer = setTimeout(tick, 0);
+          this.sync();
+        },
+        stop() {
+          clearTimeout(this.timer);
+          this.timer = null;
+          this.sync();
+        },
+        exit() {
+          this.stop();
+          this.i = -1;
+          this.sync();
+          if (view === "3d" && fg) {
+            hl3 = new Set();
+            fg.nodeColor(nodeColor).nodeVal(fg.nodeVal());
+            fg.zoomToFit(REDUCED ? 0 : 700, 20);
+          } else if (cy) {
+            cy.elements().removeClass("p-ctx p-seen p-now");
+            cy.animate(
+              { fit: { eles: cy.elements(), padding: 30 } },
+              { duration: REDUCED ? 0 : 500 },
+            );
+          }
+          $("pNow").textContent =
+            `${this.steps.length} events touch the graph. Press Play to watch the case grow.`;
+        },
+      };
+      $("pPlay").onclick = () => (player.timer ? player.stop() : player.play());
+      $("pNext").onclick = () => {
+        player.stop();
+        player.show(player.i + 1);
+      };
+      $("pFirst").onclick = () => {
+        player.stop();
+        player.show(0);
+      };
+      $("pScrub").oninput = () => {
+        const to = +$("pScrub").value; // read before stop() re-syncs the slider
+        player.stop();
+        player.show(to);
+      };
+      $("pExit").onclick = () => player.exit();
+      $("story").addEventListener("click", (e) => {
+        const li = e.target.closest("[data-s]");
+        if (!li) return;
+        player.stop();
+        player.show(+li.dataset.s);
+      });
+
+      // ---------------- graph versions ----------------
+      async function renderVersions() {
+        const d = await api("/api/versions").catch(() => null);
+        if (!d) return;
+        $("gvActive").innerHTML =
+          `active <b>${esc(d.active)}</b>${viewGv ? ` · viewing <b>${esc(viewGv)}</b> (read only)` : ""}`;
+        $("versions").innerHTML =
+          `<table><tr><th>version</th><th>label</th><th>cases</th><th>decisions</th><th>last eval</th><th></th></tr>${d.versions
+            .slice()
+            .reverse()
+            .map((v) => {
+              const ev = v.evals[v.evals.length - 1];
+              return `<tr class="${v.active ? "act" : ""}"><td><b>${esc(v.id)}</b><div class="mut">${esc(v.created_at.slice(5, 16).replace("T", " "))}</div></td><td>${esc(v.label)}</td><td>${v.cases}</td><td>${v.decisions}</td><td>${ev ? `${Math.round(ev.score * 100)}% (${ev.passed}/${ev.cases})` : "—"}</td><td><button data-gv="${esc(v.id)}">${viewGv === v.id ? "Back" : "View graph"}</button></td></tr>`;
+            })
+            .join("")}</table>`;
+      }
+      $("versions").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-gv]");
+        if (!b) return;
+        viewGv = viewGv === b.dataset.gv ? null : b.dataset.gv;
+        renderVersions();
+        renderGraph();
+      });
+      $("gvNew").onclick = async () => {
+        const label = $("gvLabel").value.trim() || "new version";
+        try {
+          await post("/api/versions", { label, note: "started from the dashboard" });
+        } catch (err) {
+          $("gvActive").textContent = "Refused: " + err.message;
+          return;
+        }
+        $("gvLabel").value = "";
+        caseId = null;
+        viewGv = null;
+        scenarioCase = null;
+        runEvents = [];
+        renderEvents();
+        renderFollowups();
+        renderVersions();
+        renderCases();
+        renderStats();
+        renderBranches();
+        status();
+      };
+
+      // ---------------- graph growth and hygiene ----------------
+      async function renderStats() {
+        const s = await api("/api/graph/stats").catch(() => null);
+        if (!s) return ($("gstats").textContent = "Growth numbers need Neo4j.");
+        const l3 = s.nodes.filter((n) =>
+          ["Case", "Event", "Fact", "Decision", "Message"].includes(n.label),
+        );
+        $("gstats").innerHTML =
+          "Graph growth: " +
+          l3
+            .map((n) => `${esc(n.label)} ${n.n}${n.pruned ? ` (${n.pruned} pruned)` : ""}`)
+            .join(" · ") +
+          " · learning edges: " +
+          s.learning_edges.map((r) => `${esc(r.type)} ${r.n}`).join(" · ");
+      }
+      $("cands").onclick = async () => {
+        const c = await api("/api/graph/candidates").catch((e) => ({ error: e.message }));
+        if (c.error) return ($("candbox").textContent = c.error);
+        $("candbox").innerHTML = c.length
+          ? `<ol class="kvl">${c.map((x) => `<li><span class="tag">${esc(x.label)}</span> ${esc(x.name || x.id)} — ${esc(x.reason)} <span class="mut">(${esc(x.rule)})</span></li>`).join("")}</ol><button id="applyPrune">Prune all ${c.length} (soft, restorable)</button>`
+          : "No candidates under the current policy.";
+        const ap = $("applyPrune");
+        if (ap)
+          ap.onclick = async () => {
+            const r = await post("/api/graph/prune/auto", { dry_run: false, by: "policy" });
+            $("candbox").textContent = `Pruned ${r.pruned.length} node(s).`;
+            renderGraph();
+            renderStats();
+          };
+      };
+
+      // ---------------- decision evolution ----------------
+      async function renderEvolution() {
+        if (!caseId) {
+          $("evo").innerHTML =
+            '<h2>Decision evolution</h2><div class="small">Operator questions do not open a case.</div>';
+          return;
+        }
+        const evo = await api(`/api/cases/${encodeURIComponent(caseId)}/evolution`);
+        if (!evo.length) return;
+        const row = (i) => {
+          const v = evo[i].view;
+          return `<b>${esc(evo[i].type)}</b> → status <b>${esc(v.status)}</b> · ${esc(v.case_type || "")} · <b>${esc(v.priority || "")}</b> · scope <b>${esc(v.scope)}</b> · ${v.jobs.length} job(s) · ${v.steps.filter((s) => s.status === "blocked").length} blocked<div class="small">why: ${v.because.slice(-3).map(esc).join(" | ")}</div>`;
+        };
+        $("evo").innerHTML =
+          `<h2>Decision evolution: ${esc(caseId)}</h2><input type="range" id="scrub" min="0" max="${evo.length - 1}" value="${evo.length - 1}"><div id="scrubv"></div>
+  <table><tr><th>#</th><th>event</th><th>status</th><th>prio</th><th>scope</th><th>jobs</th></tr>${evo.map((x, i) => `<tr data-i="${i}"><td>${x.seq}</td><td>${esc(x.type)}</td><td>${esc(x.view.status)}</td><td>${esc(x.view.priority || "")}</td><td>${esc(x.view.scope)}</td><td>${x.view.jobs.length}</td></tr>`).join("")}</table>`;
+        const upd = () => {
+          const i = +$("scrub").value;
+          $("scrubv").innerHTML = row(i);
+          document
+            .querySelectorAll("#evo tr")
+            .forEach((t) => t.classList.toggle("cur", +t.dataset.i === i));
+        };
+        $("scrub").oninput = upd;
+        upd();
+      }
+
+      // ---------------- cases ----------------
+      async function renderCases() {
+        const cs = await api("/api/cases");
+        $("cases").innerHTML = cs.length
+          ? cs
+              .map(
+                (c) =>
+                  `<div style="padding:5px 0;border-bottom:1px solid var(--line);cursor:pointer" data-case="${c.id}"><b>${esc(c.id)}</b> ${esc(c.case_type || "")} · ${esc(c.priority || "")} · ${esc(c.status)} · scope ${esc(c.scope)}<div class="small">${c.reservations.map(esc).join(", ")} · jobs ${c.jobs.length}${c.budget_eur != null ? ` · ${Math.round(c.committed_eur)}/${Math.round(c.budget_eur)} EUR` : ""}</div></div>`,
+              )
+              .join("")
+          : "No cases yet.";
+      }
+      $("cases").addEventListener("click", async (e) => {
+        const d = e.target.closest("[data-case]");
+        if (!d) return;
+        caseId = d.dataset.case;
+        runEvents = await api(`/api/events?case_id=${encodeURIComponent(caseId)}`);
+        renderEvents();
+        await Promise.all([renderBranches(), renderGraph(), renderEvolution()]);
+      });
+
+      $("nav").innerHTML = nav("/");
+      const q = new URLSearchParams(location.search);
+      if (q.get("case")) {
+        caseId = q.get("case");
+        api(`/api/events?case_id=${encodeURIComponent(caseId)}`).then(async (evs) => {
+          runEvents = evs;
+          renderEvents();
+          await Promise.all([renderBranches(), renderGraph(), renderEvolution()]);
+        });
+      }
+      if (q.get("all") === "1") {
+        scopeAll = true;
+        $("gAllBtn").classList.add("sel");
+      }
+      if (q.get("view") === "3d") setView("3d");
+      else if (scopeAll) renderGraph();
+      status();
+      loadReservations().then(loadScenarios);
+      renderFollowups();
+      renderVersions();
+      renderCases();
+      renderStats();
+      setInterval(status, 15000);
+    </script>
+  </body>
+</html>

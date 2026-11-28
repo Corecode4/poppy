@@ -11,6 +11,8 @@ import { createPoppyPublic } from './poppy-public.js';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const env = process.env;
+// The web pages live in frontend/poppy-web; containers set FRONTEND_DIR to where they copied them.
+const frontend = resolve(env.FRONTEND_DIR || resolve(root, '../../frontend/poppy-web'));
 if (env.NODE_ENV === 'production') throw new Error('Production sign-in and abuse controls must be configured before launch.');
 mkdirSync(resolve(root, 'data'), { recursive: true });
 const db = openDatabase(env);
@@ -55,13 +57,13 @@ app.use('/api', createCalls(auth));
 app.get('/api/status', (_req, res) => res.json({ gradium: { enabled: gradium.enabled } }));
 app.use('/api/poppy', await createPoppyOps(db, auth, env));
 app.use('/api/poppy-public', await createPoppyPublic(db, gradium, env));
-app.get('/', (_req, res) => res.sendFile(resolve(root, 'public/poppy-app.html')));
-app.get('/poppy-staff.html', (_req, res) => res.sendFile(resolve(root, 'public/poppy-staff.html')));
+app.get('/', (_req, res) => res.sendFile(resolve(frontend, 'poppy-app.html')));
+app.get('/poppy-staff.html', (_req, res) => res.sendFile(resolve(frontend, 'poppy-staff.html')));
 app.get('/poppy.html', auth.requireUser, (req, res) => {
   if (!env.POPPY_OFFICE_EMAIL || req.user.email !== env.POPPY_OFFICE_EMAIL.trim().toLowerCase()) return res.status(403).send('Office access is limited to the configured account.');
-  res.sendFile(resolve(root, 'public/poppy.html'));
+  res.sendFile(resolve(frontend, 'poppy.html'));
 });
-app.use(express.static(resolve(root, 'public'), { index: false }));
+app.use(express.static(frontend, { index: false }));
 app.use((error, _req, res, _next) => {
   console.error('Poppy request failed:', error.message);
   res.status(error.status || 500).json({ error: error.status ? error.message : 'Poppy could not complete this request.' });

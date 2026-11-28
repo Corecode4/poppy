@@ -1,0 +1,217 @@
+# L2 operational ontology: what to do, who owns it, which steps are allowed.
+# Source: arbio-bbh-2026/HOW_WE_WORK.md. The planner model may only pick from `steps`; code runs them.
+sla_minutes: { P1: 0, P2: 120, P3: 480, P4: 1440 }
+responsible_team: guest_comm_de_at # Guest Communication stays responsible for the guest
+building_window_minutes: 90 # 2+ cases, same building, same category within this window -> building incident
+
+case_types:
+  heating_hot_water:
+    label: Heating or hot water
+    keywords:
+      [
+        heating,
+        heater,
+        hot water,
+        cold,
+        boiler,
+        shower,
+        radiator,
+        F.28,
+        heizung,
+        warmwasser,
+        kalt,
+        therme,
+        riscaldamento,
+        acqua calda,
+      ]
+    priority: P2
+    escalate_to_p1_if: [child, baby, toddler, asthma, elderly, below 16, kind, bambino]
+    scope_rule: building_if_central_asset
+    job_team: property_management
+    steps:
+      [
+        ask_clarifying_question,
+        send_self_help,
+        create_job,
+        notify_team,
+        offer_heater,
+        propose_compensation,
+        propose_relocation,
+        reply_guest,
+        escalate_to_human,
+      ]
+  access:
+    label: Access, keys, door codes, locks
+    keywords:
+      [
+        door,
+        code,
+        key,
+        lock,
+        keypad,
+        locked out,
+        can't get in,
+        battery,
+        tür,
+        schlüssel,
+        schloss,
+        porta,
+        chiave,
+      ]
+    priority: P1
+    scope_rule: unit
+    job_team: property_management
+    steps:
+      [
+        send_access_instructions,
+        send_backup_code_via_night_phone,
+        create_job,
+        notify_team,
+        reply_guest,
+        escalate_to_human,
+      ]
+  cleanliness:
+    label: Cleaning
+    keywords:
+      [dirty, not clean, towels, sheets, hair, trash, stain, cleaning, schmutzig, sporco, pulizia]
+    priority: P2
+    scope_rule: unit
+    job_team: cleaning_partner
+    steps:
+      [
+        ask_for_photos,
+        create_job,
+        notify_team,
+        propose_compensation,
+        reply_guest,
+        escalate_to_human,
+      ]
+  broken_item:
+    label: Broken item or amenity
+    keywords:
+      [
+        broken,
+        not working,
+        washing machine,
+        dishwasher,
+        tv,
+        fridge,
+        oven,
+        kaputt,
+        funktioniert nicht,
+        rotto,
+      ]
+    priority: P3
+    scope_rule: unit
+    job_team: property_management
+    steps:
+      [
+        ask_clarifying_question,
+        send_self_help,
+        create_job,
+        notify_team,
+        reply_guest,
+        escalate_to_human,
+      ]
+  wifi:
+    label: Internet
+    keywords: [wifi, wi-fi, internet, router, fritz, network, wlan, connessione]
+    priority: P3
+    scope_rule: building_if_central_asset
+    job_team: property_management
+    steps:
+      [
+        send_self_help,
+        check_outage_web,
+        create_job,
+        propose_compensation,
+        reply_guest,
+        escalate_to_human,
+      ]
+  stay_change:
+    label: Late check-out, early check-in, extension
+    keywords:
+      [
+        late check-out,
+        late checkout,
+        early check-in,
+        extend,
+        extension,
+        stay longer,
+        another night,
+        verlängern,
+        spät,
+        früh,
+      ]
+    priority: P3
+    scope_rule: reservation
+    job_team: central_ops
+    steps: [check_availability, offer_paid_option, notify_team, reply_guest, escalate_to_human]
+  noise_rules:
+    label: Noise, house rules, pets
+    keywords: [noise, loud, party, police, neighbours, dog, pet, smoke, lärm, hund, rumore, cane]
+    priority: P2
+    scope_rule: reservation
+    job_team: property_management
+    steps: [warn_guest, check_house_rules, notify_team, reply_guest, escalate_to_human]
+  safety:
+    label: Safety and health
+    keywords:
+      [
+        smoke detector,
+        smoke alarm,
+        gas,
+        fire,
+        mould,
+        mold,
+        bed bugs,
+        bites,
+        injury,
+        flood,
+        water leak,
+        schimmel,
+        rauchmelder,
+        muffa,
+      ]
+    priority: P1
+    scope_rule: unit
+    job_team: property_management
+    steps:
+      [
+        give_safety_instructions,
+        create_job,
+        notify_team,
+        propose_relocation,
+        reply_guest,
+        escalate_to_human,
+      ]
+  question:
+    label: General question
+    keywords:
+      [
+        where,
+        how do i,
+        parking,
+        wifi password,
+        check-in time,
+        restaurant,
+        supermarket,
+        cot,
+        high chair,
+      ]
+    priority: P4
+    scope_rule: reservation
+    job_team: guest_comm_de_at
+    steps: [answer_from_knowledge, reply_guest, escalate_to_human]
+
+# Steps that change money, guests' rooms or the night team always need a human (guards enforce this).
+requires_human:
+  [propose_compensation, propose_relocation, offer_paid_option, send_backup_code_via_night_phone]
+compensation_limit_eur: 50
+# Steps code adds when the planner leaves them out: a physical fault always gets a job, a guest always gets a reply.
+required_steps:
+  heating_hot_water: [create_job, reply_guest]
+  cleanliness: [create_job, reply_guest]
+  broken_item: [create_job, reply_guest]
+  safety: [give_safety_instructions, create_job, reply_guest]
+  default: [reply_guest]
