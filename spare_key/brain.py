@@ -39,8 +39,9 @@ from .config import SETTINGS
 from .data import pack, snapshot_now
 from .events import Event, EventStore, current
 from .graph import graph
-from .guardrails import RunBudget, guardrails
+from .guardrails import Guardrails, RunBudget, guardrails
 from .playbook import allowed_steps, guard, initial_priority, playbook, required_steps
+from .techniques import Technique
 
 LEAK = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d \-/]{7,}\d|\b\d{4,6}#?\b")
 PRIORITY_ORDER = ["P1", "P2", "P3", "P4"]
@@ -92,10 +93,28 @@ class RunResult:
 
 
 class Brain:
-    def __init__(self, store: EventStore, *, record_graph: bool = True) -> None:
+    def __init__(self, store: EventStore, *, record_graph: bool = True, technique: Technique | None = None) -> None:
         self.store = store
-        self.agents = AgentRunner()
+        self.technique = technique  # None = production settings; the stress lab passes one per run
+        self.use_llm = technique.use_llm if technique else SETTINGS.use_llm
+        self.agents = AgentRunner(technique)
         self.record_graph = record_graph  # False for golden evals: they read the graph but never write to it
+
+    def rails(self) -> Guardrails:
+        """Guardrails for one run; a reasoning technique may scale the time and cost limits (deep thinking)."""
+        rails = guardrails()
+        t = self.technique
+        if not t or (t.time_scale == 1.0 and t.cost_scale == 1.0):
+            return rails
+        run = rails.run.model_copy(
+            update={
+                "max_seconds": rails.run.max_seconds * t.time_scale,
+                "max_cost_usd": rails.run.max_cost_usd * t.cost_scale,
+                "max_tokens": int(rails.run.max_tokens * t.cost_scale),
+            }
+        )
+        timeouts = {k: v * t.time_scale for k, v in rails.agent_timeout_seconds.items()}
+        return rails.model_copy(update={"run": run, "agent_timeout_seconds": timeouts})
 
     def _graph_record(self, ev: Event) -> None:
         if self.record_graph:
@@ -143,7 +162,7 @@ class Brain:
         case_ref: list[str | None] = [None]
         emit = self._emitter(run_id, case_ref)
         t0 = time.perf_counter()
-        budget = RunBudget(guardrails())
+        budget = RunBudget(self.rails())
         with tracing.stage("brain.run", run_id=run_id, role=role) as root:
             trace_id = tracing.current_trace_id()
             if role == "operator" or not reservation_id:
@@ -175,7 +194,7 @@ class Brain:
             trace_id,
             len(self.store.list(run_id=run_id)),
             mode,
-            SETTINGS.use_llm,
+            self.use_llm,
             meter=meter,
         )
 
@@ -193,7 +212,7 @@ class Brain:
         case_ref: list[str | None] = [job_ev.case_id]
         emit = self._emitter(run_id, case_ref)
         t0 = time.perf_counter()
-        budget = RunBudget(guardrails())
+        budget = RunBudget(self.rails())
         job = job_ev.payload
         with tracing.stage("brain.disruption", run_id=run_id, kind=kind) as root:
             trace_id = tracing.current_trace_id()
@@ -376,7 +395,7 @@ class Brain:
             trace_id,
             len(self.store.list(run_id=run_id)),
             "disruption",
-            SETTINGS.use_llm,
+            self.use_llm,
             meter=meter,
         )
 
@@ -416,7 +435,7 @@ class Brain:
     # ---------------- guardrails and metering ----------------
     def _may_call(self, agent: str, budget: RunBudget, emit) -> bool:
         """Ask the budget before a model step. A breach writes guardrail.tripped and the step falls back."""
-        if not SETTINGS.use_llm:
+        if not self.use_llm:
             return False
         if budget.tripped and budget.rails.on_breach == "stop":
             return False
@@ -493,7 +512,7 @@ class Brain:
                 )
         emit(
             "answer.sent",
-            "investigator_agent" if SETTINGS.use_llm else "investigator(fallback)",
+            "investigator_agent" if self.use_llm else "investigator(fallback)",
             "Answer to the operator",
             {"text": answer[:3000]},
             ids,
@@ -928,7 +947,7 @@ class Brain:
         ev_index = self._evidence_index(emit.run_id, knowledge, prec)
         emit(
             "agent.output",
-            "investigator_agent" if SETTINGS.use_llm else "investigator(fallback)",
+            "investigator_agent" if self.use_llm else "investigator(fallback)",
             "Evidence collected",
             {"evidence": evidence[:3000], "evidence_ids": len(ev_index)},
             [res["unitId"]],
@@ -972,11 +991,11 @@ class Brain:
         plan = self._with_lock_job(plan, lock_alerts, ev_index, emit)
         emit(
             "agent.output",
-            "planner_agent" if SETTINGS.use_llm else "planner(fallback)",
+            "planner_agent" if self.use_llm else "planner(fallback)",
             plan.summary[:200],
             {"plan": plan.model_dump()},
         )
-        planner_actor = "planner_agent" if SETTINGS.use_llm else "planner(fallback)"
+        planner_actor = "planner_agent" if self.use_llm else "planner(fallback)"
         executed: list[str] = []
         night = detectors.is_night(snapshot_now())
         incident_job_exists = incident_cases and any(
@@ -1218,7 +1237,7 @@ class Brain:
             reply = fallback_reply(lang, name, executed, when)
         emit(
             "reply.sent",
-            "writer_agent" if final != "template" and SETTINGS.use_llm else "writer(fallback)",
+            "writer_agent" if final != "template" and self.use_llm else "writer(fallback)",
             "Reply sent to the guest",
             {"text": reply, "reviewed": final},
             [res["id"]],

@@ -9,13 +9,14 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Path as FPath
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from neo4j.exceptions import Neo4jError
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from . import evals, janitor, memory, tracing
+from . import evals, janitor, memory, stresslab, tracing
 from .brain import DISRUPTION_WORDS, Brain
 from .config import SETTINGS
 from .data import pack
@@ -282,6 +283,11 @@ def trace_page() -> FileResponse:
 @app.get("/tickets")
 def tickets_page() -> FileResponse:
     return FileResponse(STATIC / "tickets.html")
+
+
+@app.get("/stress")
+def stress_page() -> FileResponse:
+    return FileResponse(STATIC / "stress.html")
 
 
 # ---------------- runs and traces ----------------
@@ -743,3 +749,77 @@ def eval_check(body: GoldenCheck, request: Request) -> dict:
         "checks": checks,
         "best_answer": case.get("best_answer", ""),
     }
+
+
+# ---------------- stress lab ----------------
+SCENARIO_ID = r"^X\d{2}$"
+TECHNIQUE_ID = r"^[a-z0-9]{2,12}$"
+BATCH_ID = r"^\d{8}-\d{6}-[0-9a-f]{4}$"
+
+
+class StressRun(BaseModel):
+    scenario_ids: list[str] = Field(min_length=1, max_length=30)
+    techniques: list[str] = Field(min_length=1, max_length=5)
+    judge: bool = True
+    max_cost_usd: float = Field(default=1.0, gt=0, le=5)
+    wait: bool = False
+
+
+@app.get("/api/stress/catalog")
+def stress_catalog() -> dict:
+    return stresslab.catalog()
+
+
+@app.post("/api/stress/run")
+async def stress_run(body: StressRun) -> dict:
+    known_s = {s["id"] for s in stresslab.scenarios()}
+    known_t = set(stresslab.techniques())
+    if not set(body.scenario_ids) <= known_s:
+        raise HTTPException(422, f"unknown scenario ids; known: {sorted(known_s)}")
+    if not set(body.techniques) <= known_t:
+        raise HTTPException(422, f"unknown techniques; known: {sorted(known_t)}")
+    lab = stresslab.LAB
+    if lab.running():
+        raise HTTPException(409, "a stress batch is already running")
+    batch = lab.start(body.scenario_ids, body.techniques, judge=body.judge, max_cost_usd=body.max_cost_usd)
+    if body.wait:
+        return await lab.run()
+    lab.task = asyncio.create_task(lab.run())
+    return {"started": True, "batch": batch["id"], "estimate_usd": batch["estimate_usd"]}
+
+
+@app.post("/api/stress/stop")
+def stress_stop() -> dict:
+    lab = stresslab.LAB
+    if not lab.running():
+        return {"stopped": False}
+    lab.task.cancel()
+    return {"stopped": True}
+
+
+@app.get("/api/stress/status")
+def stress_status() -> dict:
+    lab = stresslab.LAB
+    return {"running": lab.running(), "batch": lab.batch}
+
+
+@app.get("/api/stress/batches")
+def stress_batches() -> list[dict]:
+    return stresslab.LAB.history()
+
+
+@app.get("/api/stress/batches/{batch_id}")
+def stress_batch(batch_id: str = FPath(pattern=BATCH_ID)) -> dict:
+    b = stresslab.LAB.load(batch_id)
+    if not b:
+        raise HTTPException(404, "batch not found")
+    return b
+
+
+@app.get("/api/stress/batches/{batch_id}/events")
+def stress_events(
+    batch_id: str = FPath(pattern=BATCH_ID),
+    scenario: str = Query(pattern=SCENARIO_ID),
+    technique: str = Query(pattern=TECHNIQUE_ID),
+) -> list[dict]:
+    return stresslab.LAB.events(batch_id, scenario, technique)

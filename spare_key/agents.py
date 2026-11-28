@@ -26,6 +26,7 @@ from .config import SETTINGS
 from .guardrails import RunBudget
 from .playbook import allowed_steps, case_types
 from .readable import compact, describe, unwrap
+from .techniques import Technique
 
 CaseTypeName = Literal[
     "heating_hot_water",
@@ -99,19 +100,28 @@ def _mcp_toolsets() -> list[McpToolset]:
     ]
 
 
-def _thinking() -> BuiltInPlanner | None:
-    """Thinking level for Gemini 3 models (low cuts latency a lot); empty GEMINI_THINKING_LEVEL = model default."""
-    level = SETTINGS.gemini_thinking_level.strip().lower()
-    return BuiltInPlanner(thinking_config=types.ThinkingConfig(thinking_level=level)) if level else None
+def _thinking(level: str | None = None) -> BuiltInPlanner | None:
+    """Thinking level for Gemini 3 models (low cuts latency a lot); empty GEMINI_THINKING_LEVEL = model default.
+
+    `level` comes from a reasoning technique (stress lab); "none" switches the planner off.
+    """
+    level = (level if level is not None else SETTINGS.gemini_thinking_level).strip().lower()
+    if not level or level == "none":
+        return None
+    return BuiltInPlanner(thinking_config=types.ThinkingConfig(thinking_level=level))
 
 
-def build_agents() -> dict[str, LlmAgent]:
+def build_agents(tech: Technique | None = None) -> dict[str, LlmAgent]:
+    """The agents with the production models, or with the models and thinking level of a reasoning technique."""
+    fast = (tech.fast_model if tech else "") or SETTINGS.gemini_fast_model
+    main = (tech.main_model if tech else "") or SETTINGS.gemini_model
+    level = (tech.thinking if tech else "") or None
     types_doc = "\n".join(f"- {k}: {v['label']}" for k, v in case_types().items())
     return {
         "triage_agent": LlmAgent(
             name="triage_agent",
-            planner=_thinking(),
-            model=SETTINGS.gemini_fast_model,
+            planner=_thinking(level),
+            model=fast,
             description="Classifies a guest message and extracts facts.",
             instruction=(
                 "You triage guest messages for a short-term rental operator. Case types:\n"
@@ -123,8 +133,8 @@ def build_agents() -> dict[str, LlmAgent]:
         ),
         "investigator_agent": LlmAgent(
             name="investigator_agent",
-            planner=_thinking(),
-            model=SETTINGS.gemini_model,
+            planner=_thinking(level),
+            model=main,
             description="Collects evidence from the data pack, knowledge graph, mailbox and web via MCP tools.",
             instruction=(
                 "You investigate one case or answer one operator question using ONLY the tools. Start from the "
@@ -139,8 +149,8 @@ def build_agents() -> dict[str, LlmAgent]:
         ),
         "planner_agent": LlmAgent(
             name="planner_agent",
-            planner=_thinking(),
-            model=SETTINGS.gemini_model,
+            planner=_thinking(level),
+            model=main,
             description="Chooses the next playbook steps from the allowed set.",
             instruction=(
                 "Choose at most 4 next steps for the case, ONLY from the allowed steps listed in the input, in "
@@ -154,8 +164,8 @@ def build_agents() -> dict[str, LlmAgent]:
         ),
         "writer_agent": LlmAgent(
             name="writer_agent",
-            planner=_thinking(),
-            model=SETTINGS.gemini_fast_model,
+            planner=_thinking(level),
+            model=fast,
             description="Writes the guest reply.",
             instruction=(
                 "Write a short, warm reply to the guest in their language (max 70 words). Say what happens next. "
@@ -169,8 +179,8 @@ def build_agents() -> dict[str, LlmAgent]:
         ),
         "reviewer_agent": LlmAgent(
             name="reviewer_agent",
-            planner=_thinking(),
-            model=SETTINGS.gemini_fast_model,
+            planner=_thinking(level),
+            model=fast,
             description="Checks a draft guest reply against the facts and rewrites unsupported claims.",
             instruction=(
                 "You review a draft reply to a guest. Every time, day, amount, duration and promise (technician, "
@@ -184,8 +194,8 @@ def build_agents() -> dict[str, LlmAgent]:
         ),
         "janitor_agent": LlmAgent(
             name="janitor_agent",
-            planner=_thinking(),
-            model=SETTINGS.gemini_fast_model,
+            planner=_thinking(level),
+            model=fast,
             description="Reviews knowledge graph branches flagged as outdated or irrelevant and decides what to prune.",
             instruction=(
                 "You keep a property-operations knowledge graph clean so other agents are not misled. For each "
@@ -200,9 +210,31 @@ def build_agents() -> dict[str, LlmAgent]:
     }
 
 
+def majority_plan(raws: list[str]) -> tuple[int | None, list[tuple[tuple[str, ...], int]]]:
+    """Self-consistency vote over several planner outputs.
+
+    Returns the index of the first plan whose step set the most plans share, and the count per step set (largest
+    first). Unparseable plans do not vote; with no valid plan the index is None.
+    """
+    sets: list[tuple[str, ...] | None] = []
+    for raw in raws:
+        plan = parse(Plan, raw) if raw else None
+        sets.append(tuple(sorted({s.step for s in plan.steps})) if isinstance(plan, Plan) else None)
+    counts: dict[tuple[str, ...], int] = {}
+    for key in sets:
+        if key is not None:
+            counts[key] = counts.get(key, 0) + 1
+    ranked = sorted(counts.items(), key=lambda kv: -kv[1])
+    if not ranked:
+        return None, []
+    return sets.index(ranked[0][0]), ranked
+
+
 class AgentRunner:
-    def __init__(self) -> None:
-        self.agents = build_agents() if SETTINGS.use_llm else {}
+    def __init__(self, technique: Technique | None = None) -> None:
+        self.technique = technique
+        use_llm = technique.use_llm if technique else SETTINGS.use_llm
+        self.agents = build_agents(technique) if use_llm else {}
         self.sessions = InMemorySessionService()
         self.runners = {
             name: Runner(app_name="spare-key", agent=agent, session_service=self.sessions, auto_create_session=True)
@@ -223,8 +255,25 @@ class AgentRunner:
         """Run one agent, stream its tool calls into the event log, record token usage.
 
         The call stops at the agent's timeout (bounded by what is left of the run's time budget) or when it
-        exceeds the tool-call limit; the caller then uses the deterministic fallback for this step.
+        exceeds the tool-call limit; the caller then uses the deterministic fallback for this step. With a
+        voting technique the planner runs several times in parallel and the majority step set is returned.
         """
+        votes = self.technique.planner_votes if self.technique and name == "planner_agent" else 1
+        if votes <= 1:
+            return await self._timed(name, prompt, on_event, budget)
+        raws = list(await asyncio.gather(*(self._timed(name, prompt, on_event, budget) for _ in range(votes))))
+        pick, ranked = majority_plan(raws)
+        top = f"{ranked[0][1]} of {votes} agree: {', '.join(ranked[0][0])}" if ranked else "no valid plan"
+        on_event(
+            "planner.voted",
+            name,
+            f"Vote over {votes} plans; {top}",
+            {"votes": votes, "step_sets": [{"steps": list(k), "count": n} for k, n in ranked]},
+            [],
+        )
+        return raws[pick] if pick is not None else ""
+
+    async def _timed(self, name: str, prompt: str, on_event: OnEvent, budget: RunBudget | None) -> str:
         if budget is None:
             return await self._run(name, prompt, on_event, None)
         timeout = budget.timeout_for(name)
