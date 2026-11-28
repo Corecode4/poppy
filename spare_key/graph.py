@@ -153,6 +153,16 @@ class Graph:
             "UNWIND $rows AS r MERGE (e:Entity:Email {id: r.id}) SET e.name = r.subject, e.receivedAt = r.at",
             rows=[{"id": e["id"], "subject": e["subject"], "at": e["receivedAt"]} for e in pack.emails],
         )
+        self.run(
+            "UNWIND $rows AS r MATCH (e:Email {id: r.email}) MATCH (u:Unit {id: r.unit}) MERGE (e)-[:CONCERNS]->(u)",
+            rows=[{"email": e["id"], "unit": u} for e in pack.emails for u in pack.email_units(e)],
+        )
+        self.run(
+            "UNWIND $rows AS r MATCH (k:Knowledge {id: r.id}) SET k.stale = r.stale",
+            rows=[
+                {"id": k["resourceId"], "stale": pack.stale_reason(k)} for k in pack.knowledge if pack.stale_reason(k)
+            ],
+        )
         self.load_playbook()
         return {
             r["label"]: r["n"]

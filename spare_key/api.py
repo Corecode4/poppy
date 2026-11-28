@@ -20,6 +20,7 @@ from .config import SETTINGS
 from .data import pack
 from .events import EventStore, current, project
 from .graph import graph
+from .graph_lite import lite_graph
 
 log = logging.getLogger("spare_key")
 STATIC = Path(__file__).with_name("static")
@@ -139,10 +140,20 @@ def graph_view(
     request: Request,
     run_id: str | None = Query(None, max_length=40),
     case_id: str | None = Query(None, max_length=40),
+    scope: Literal["run", "all"] = "run",
 ) -> dict:
     g = graph()
-    if not g.enabled:
-        return {"nodes": [], "edges": [], "disabled": True}
+    if not g.enabled:  # same answers from the in-memory graph when Neo4j is not running
+        lite, evs_all = lite_graph(), request.app.state.store.list()
+        if scope == "all":
+            return lite.overview(evs_all)
+        if case_id:
+            return lite.case_subgraph(case_id, evs_all)
+        evs = [e for e in evs_all if e.run_id == run_id] if run_id else []
+        ids = sorted({r for e in evs for r in e.refs} | {e.case_id for e in evs if e.case_id})
+        return lite.subgraph(ids, evs)
+    if scope == "all":
+        return g.subgraph([r["id"] for r in g.run("MATCH (n:Entity) RETURN n.id AS id")])
     if case_id:
         return g.case_subgraph(case_id)
     evs = request.app.state.store.list(run_id=run_id) if run_id else []

@@ -102,7 +102,10 @@ class EventStore:
         if run_id:
             sql += " AND run_id = ?"
             args.append(run_id)
-        rows = self._db.execute(sql + " ORDER BY seq", args).fetchall()
+        # One connection is shared by the request threads; reads take the lock too, or two parallel requests
+        # (the UI loads cases and the graph at once) end in "sqlite3.InterfaceError: bad parameter or other API misuse".
+        with self._lock:
+            rows = self._db.execute(sql + " ORDER BY seq", args).fetchall()
         return [Event(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], json.loads(r[8]), json.loads(r[9])) for r in rows]
 
     def reset(self) -> None:

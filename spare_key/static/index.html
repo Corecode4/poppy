@@ -5,6 +5,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Spare Key · case brain</title>
     <script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+    <script type="module">
+      // three is the exact build 3d-force-graph imports, so labels and graph share one Three.js instance
+      import ForceGraph3D from "https://cdn.jsdelivr.net/npm/3d-force-graph@1.80.2/+esm";
+      import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.186.1/+esm";
+      window.ForceGraph3D = ForceGraph3D;
+      window.makeLabel = (text, color, height) => {
+        const c = document.createElement("canvas");
+        const ctx = c.getContext("2d");
+        const font = "600 44px system-ui, sans-serif";
+        ctx.font = font;
+        c.width = Math.ceil(ctx.measureText(text).width) + 16;
+        c.height = 60;
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, 8, 30);
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const sprite = new THREE.Sprite(
+          new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }),
+        );
+        sprite.scale.set((height * c.width) / c.height, height, 1);
+        return sprite;
+      };
+      window.dispatchEvent(new Event("graph3d-ready"));
+    </script>
     <style>
       :root {
         --bg: #f4f4f1;
@@ -187,10 +213,20 @@
         padding: 6px;
         border-radius: 6px;
       }
-      #cy {
+      #cy,
+      #g3dbox {
         width: 100%;
         height: 100%;
         min-height: 300px;
+      }
+      #g3dbox {
+        position: relative;
+        border-radius: 6px;
+        overflow: hidden;
+      }
+      #g3dbox > * {
+        position: absolute;
+        inset: 0;
       }
       .legend {
         display: flex;
@@ -317,9 +353,16 @@
       </div>
       <div class="col">
         <section class="card" style="flex: 1; display: flex; flex-direction: column">
-          <h2>Knowledge graph (Neo4j): what this run touched</h2>
+          <div style="display: flex; justify-content: space-between; align-items: center">
+            <h2>Knowledge graph: what this run touched</h2>
+            <div class="seg">
+              <button id="g2dBtn" class="sel">2D</button><button id="g3dBtn">3D</button
+              ><button id="gAllBtn" title="Every flat, booking, job, note and case">All</button>
+            </div>
+          </div>
           <div class="legend" id="legend"></div>
           <div id="cy"></div>
+          <div id="g3dbox" style="display: none"></div>
           <div class="small" id="gsel">
             Click an event to highlight what it touched. Drag to explore.
           </div>
@@ -556,18 +599,141 @@
         highlight(ev ? ev.refs.concat(ev.case_id ? [ev.case_id] : []) : [], ev);
       });
 
+      let view = "2d",
+        scopeAll = false,
+        fg = null,
+        hl3 = new Set(),
+        lastGraph = null;
+      const SIZE = {
+        City: 9, Property: 8, Building: 7, Case: 9, Unit: 6, Email: 5, Team: 4, CaseType: 4,
+        Knowledge: 4, SmartLock: 4, Fact: 2, Reservation: 2, Job: 1.5, Amenity: 1.2,
+      };
+      const NAMED = new Set(["City", "Property", "Building", "Unit", "Case", "Email", "Team", "CaseType"]);
+      function risk(n) {
+        const p = n.props || {};
+        if (n.label === "Knowledge" && p.stale) return "outdated: " + p.stale;
+        if (n.label === "SmartLock" && Number(p.battery) > 0 && Number(p.battery) < 20)
+          return "battery " + p.battery + "%";
+        if (n.label === "Email" && p.read === "False") return "unread";
+        if (n.label === "Amenity" && p.status && p.status !== "operational") return p.status;
+        return "";
+      }
+      function nodeColor(n) {
+        if (hl3.size && !hl3.has(n.id)) return "#d9d9d2";
+        return risk(n) ? "#ff3b30" : LABEL_COLORS[n.label] || "#999";
+      }
+      function showNode(n) {
+        const r = risk(n);
+        $("gsel").innerHTML =
+          `<b>${esc(n.label)}</b> ${esc(n.name)}${r ? ` · <b style="color:#ff3b30">${esc(r)}</b>` : ""}<br>` +
+          Object.entries(n.props || {})
+            .slice(0, 8)
+            .map(([k, v]) => `${esc(k)}: ${esc(v)}`)
+            .join(" · ");
+      }
+      function render3D(g) {
+        if (!window.ForceGraph3D) {
+          $("gsel").textContent = "Loading the 3D view…";
+          window.addEventListener("graph3d-ready", () => render3D(g), { once: true });
+          return;
+        }
+        const keep = new Set(g.nodes.filter((n) => n.label !== "Event").map((n) => n.id));
+        const data = {
+          nodes: g.nodes.filter((n) => keep.has(n.id)).map((n) => ({ ...n })),
+          links: g.edges
+            .filter((e) => keep.has(e.source) && keep.has(e.target))
+            .map((e) => ({ source: e.source, target: e.target, type: e.type })),
+        };
+        const box = $("g3dbox");
+        const w = box.parentElement.clientWidth - 20,
+          h = Math.max(320, box.parentElement.clientHeight - 120);
+        if (!fg) {
+          fg = window
+            .ForceGraph3D()(box)
+            .width(w)
+            .height(h)
+            .backgroundColor("#f6f6f3")
+            .nodeVal((n) => (hl3.has(n.id) ? 3 : 1) * (SIZE[n.label] || 2))
+            .nodeColor(nodeColor)
+            .nodeOpacity(0.95)
+            .nodeLabel((n) => `${esc(n.label)}: ${esc(n.name)}${risk(n) ? " (" + esc(risk(n)) + ")" : ""}`)
+            .nodeThreeObjectExtend(true)
+            .nodeThreeObject((n) => {
+              if (!NAMED.has(n.label) && !risk(n)) return null;
+              const t = window.makeLabel(
+                (n.name || n.id).slice(0, 30),
+                risk(n) ? "#c0392b" : "#333",
+                n.label === "Case" || n.label === "City" || n.label === "Property" ? 9 : 6,
+              );
+              t.position.y = 10;
+              return t;
+            })
+            .linkColor((l) => (l.type === "AFFECTS" || l.type === "SPAWNED" ? "#9fb94d" : "#bdbdb5"))
+            .linkOpacity(0.55)
+            .linkDirectionalArrowLength(2.5)
+            .linkDirectionalArrowRelPos(1)
+            .linkDirectionalParticles((l) => (l.type === "AFFECTS" || l.type === "SPAWNED" ? 2 : 0))
+            .linkDirectionalParticleWidth(1.5)
+            .cooldownTicks(120)
+            .onEngineStop(() => {
+              if (!fg.__fitted) fg.zoomToFit(600, 20);
+              fg.__fitted = true;
+            })
+            .onNodeClick((n) => {
+              const r = 1 + 90 / Math.max(1, Math.hypot(n.x, n.y, n.z));
+              fg.cameraPosition({ x: n.x * r, y: n.y * r, z: n.z * r }, n, 900);
+              showNode(n);
+            });
+        }
+        fg.__fitted = false;
+        fg.width(w).height(h).graphData(data);
+        $("gsel").textContent = `${data.nodes.length} nodes, ${data.links.length} links. Click a node to fly to it.`;
+      }
+      function highlight3D(ids, ev) {
+        hl3 = new Set(ids);
+        if (fg) fg.nodeColor(nodeColor).nodeVal(fg.nodeVal());
+        if (ev) $("gsel").innerHTML = `<b>${esc(ev.type)}</b> by ${esc(ev.actor)} touched ${ids.length} node(s)`;
+      }
+      function setView(v) {
+        view = v;
+        $("g2dBtn").classList.toggle("sel", v === "2d");
+        $("g3dBtn").classList.toggle("sel", v === "3d");
+        $("cy").style.display = v === "2d" ? "" : "none";
+        $("g3dbox").style.display = v === "3d" ? "" : "none";
+        renderGraph();
+      }
+      $("g2dBtn").onclick = () => setView("2d");
+      $("g3dBtn").onclick = () => setView("3d");
+      $("gAllBtn").onclick = () => {
+        scopeAll = !scopeAll;
+        $("gAllBtn").classList.toggle("sel", scopeAll);
+        renderGraph();
+      };
+
       async function renderGraph() {
-        const g = await api(caseId ? `/api/graph?case_id=${caseId}` : `/api/graph?run_id=${runId}`);
+        const g = await api(
+          scopeAll
+            ? "/api/graph?scope=all"
+            : caseId
+              ? `/api/graph?case_id=${caseId}`
+              : `/api/graph?run_id=${runId}`,
+        );
+        lastGraph = g;
         if (g.disabled) {
           $("gsel").textContent = "Neo4j is not connected (GRAPH_ENABLED / NEO4J_PASSWORD).";
           return;
         }
         const labels = [...new Set(g.nodes.map((n) => n.label))];
-        $("legend").innerHTML = labels
-          .map(
-            (l) => `<span><i style="background:${LABEL_COLORS[l] || "#999"}"></i>${esc(l)}</span>`,
-          )
-          .join("");
+        $("legend").innerHTML =
+          labels
+            .map(
+              (l) => `<span><i style="background:${LABEL_COLORS[l] || "#999"}"></i>${esc(l)}</span>`,
+            )
+            .join("") + '<span><i style="background:#ff3b30"></i>risk (outdated, low battery, unread)</span>';
+        if (view === "3d") {
+          render3D(g);
+          return;
+        }
         const els = [
           ...g.nodes
             .filter((n) => n.label !== "Event")
@@ -640,6 +806,10 @@
         });
       }
       function highlight(ids, ev) {
+        if (view === "3d") {
+          highlight3D(ids, ev);
+          return;
+        }
         if (!cy) return;
         cy.elements().removeClass("hl dim");
         if (!ids.length) return;
@@ -707,6 +877,14 @@
       loadRes();
       renderCases();
       setInterval(status, 15000);
+      // ?view=3d opens the 3D graph, ?all=1 shows the whole portfolio (demo links, screenshots)
+      const q = new URLSearchParams(location.search);
+      if (q.get("all") === "1") {
+        scopeAll = true;
+        $("gAllBtn").classList.add("sel");
+      }
+      if (q.get("view") === "3d") setView("3d");
+      else if (scopeAll) renderGraph();
     </script>
   </body>
 </html>
