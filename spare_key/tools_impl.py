@@ -49,8 +49,21 @@ def building_occupancy(building_id: str, on: str = "") -> list[dict]:
 
 
 def search_knowledge(query: str, scope_ids: list[str] | None = None) -> list[dict]:
-    """Team knowledge entries (AI-eligible only) ranked by words and scope. May be outdated: check dates."""
-    return pack().knowledge_for(query[:200], [_check_id(s) for s in scope_ids or []])
+    """Team knowledge entries (AI-eligible only) ranked by words and scope. May be outdated: check dates.
+    Entries pruned from the knowledge graph (outdated, irrelevant) are left out."""
+    pruned = graph().pruned_ids()
+    rows = pack().knowledge_for(query[:200], [_check_id(s) for s in scope_ids or []])
+    return [r for r in rows if r.get("id") not in pruned and r.get("resourceId") not in pruned]
+
+
+def similar_cases(case_type: str, unit_id: str = "", building_id: str = "") -> list[dict]:
+    """Precedents: earlier cases and past jobs of the same type in the same unit or building, with what was
+    done and how it ended. Cite their ids when a decision follows them."""
+    if case_type not in case_types():
+        return [{"error": f"unknown case type; known: {sorted(case_types())}"}]
+    from .precedents import find
+
+    return find(case_type, _check_id(unit_id) if unit_id else None, _check_id(building_id) if building_id else None)
 
 
 def search_ops_mailbox(words: list[str]) -> list[dict]:

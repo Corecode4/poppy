@@ -14,6 +14,14 @@ from pathlib import Path
 from .config import SETTINGS
 
 LOCK_ID = re.compile(r"sml-[0-9a-f]{12}")
+REPLACED = re.compile(
+    r"(?:old\s+)?([\w!\- ]{3,40}?)\s+(?:was\s+)?replaced\s+(?:by|with)\s+(?:a\s+|an\s+)?([\w!\-. ]{3,60})", re.I
+)
+
+
+def _norm(text: str) -> str:
+    t = (text or "").lower().replace("straße", "str").replace("strasse", "str").replace("str.", "str")
+    return re.sub(r"\s+", " ", t)
 
 
 def _read(path: Path) -> list[dict] | dict:
@@ -60,6 +68,59 @@ class DataPack:
             c["reservationResourceId"]: c for c in _read(root / "conversations.json") if c.get("reservationResourceId")
         }
         return pack
+
+    # ---------- e-mails: linked by address, building and floor (they carry no ids) ----------
+    def email_units(self, email: dict) -> list[str]:
+        """Units an e-mail is about: street + house number, then front/back building, floor or 'Top N'."""
+        text = _norm(f"{email.get('subject', '')} {email.get('body', '')}")
+        prop = None
+        for n in self.nodes.values():
+            a = (n.get("profile") or {}).get("address") or {}
+            number = rf"(?<!\d){re.escape(str(a.get('houseNumber', '')))}(?!\d)"
+            if n["layer"] == "property" and a.get("street") and _norm(a["street"]) in text and re.search(number, text):
+                prop = n
+        if not prop:
+            return []
+        scope = prop["pmsId"]
+        for b in (n for n in self.nodes.values() if n["layer"] == "building" and n.get("parent") == prop["pmsId"]):
+            notes = ((b.get("operationalInfo") or {}).get("notes") or "").lower()
+            if re.search(r"\bvorderhaus\b|\bvh\b|front building", text) and "vorderhaus" in notes:
+                scope = b["pmsId"]
+            if re.search(r"\bhinterhaus\b|\bhh\b|back building", text) and "hinterhaus" in notes:
+                scope = b["pmsId"]
+        units = [u for u in self.units if u["pmsId"].startswith(scope + ".")]
+        if m := re.search(r"\btop (\d+)\b", text):
+            units = [
+                u for u in units if (u.get("profile") or {}).get("unitNumber", "").lower() == f"top {m.group(1)}"
+            ] or units
+        if m := re.search(r"\b(\d+)\.\s*og\b", text):
+            units = [u for u in units if (u.get("profile") or {}).get("floor") == int(m.group(1))] or units
+        return sorted(u["resourceId"] for u in units)
+
+    # ---------- knowledge freshness ----------
+    def stale_reason(self, k: dict) -> str | None:
+        """Why a knowledge entry is out of date: a later repair replaced what it describes, or the unit data differs."""
+        rev = k["latestRevision"]
+        body = (rev.get("bodyMarkdown") or "").lower()
+        written = rev.get("createdAt") or ""
+        units = [lk["resourceId"] for lk in k.get("links", []) if lk.get("resourceId") in self.nodes]
+        units = [u for u in units if self.nodes[u]["layer"] == "unit"]
+        for uid in units:
+            for j in self.jobs:
+                if j.get("unitResourceId") != uid or j.get("department") != "maintenance":
+                    continue
+                done, notes = j.get("finishedAt") or "", j.get("notes") or ""
+                if not done or done <= written:
+                    continue
+                for m in REPLACED.finditer(notes):
+                    if m.group(1).strip().lower() in body:
+                        new = m.group(2).split(". ")[0].strip()
+                        return f"repair on {done[:10]}: {m.group(1).strip()} replaced by {new}"
+            ssid = ((self.nodes[uid].get("profile") or {}).get("wifiDetails") or {}).get("ssid")
+            named = re.search(r"(?:wlan|wifi|network)\W+\**([\w-]{4,})", body)
+            if ssid and named and named.group(1).lower() != ssid.lower():
+                return f"unit data names network {ssid}, this entry {named.group(1)}"
+        return None
 
     # ---------- hierarchy ----------
     def chain(self, resource_id: str) -> list[dict]:

@@ -1,18 +1,24 @@
 """Neo4j knowledge graph: Arbio entities (L1), the ontology terms and playbook (L2), and the cases,
 events and facts the brain writes while it works (L3, with provenance).
 
+The graph keeps growing: every run adds its case, events, facts and decisions, each decision linked to
+the evidence it was based on (BASED_ON) and to the earlier cases it followed (FOLLOWS_PRECEDENT). New
+cases are linked to similar earlier ones (SIMILAR_TO), so later runs find more paths. Nodes can be tagged
+by the dev team and pruned (soft: hidden from retrieval, restorable; hard: deleted, L3 only).
+
 All data nodes carry the label :Entity and a unique `id`, so events can point at anything they
 touched. Only named, parameterised queries run here; no model-written Cypher.
 """
 
 import json
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
 from neo4j import Driver, GraphDatabase
 
 from .config import SETTINGS
 from .data import DataPack, _name
 from .events import Event
+from .memory import redact
 from .playbook import playbook
 
 SCHEMA = [
@@ -153,6 +159,32 @@ class Graph:
             "UNWIND $rows AS r MERGE (e:Entity:Email {id: r.id}) SET e.name = r.subject, e.receivedAt = r.at",
             rows=[{"id": e["id"], "subject": e["subject"], "at": e["receivedAt"]} for e in pack.emails],
         )
+        self.run(
+            "UNWIND $rows AS r MATCH (e:Email {id: r.email}) MATCH (u:Unit {id: r.unit}) MERGE (e)-[:CONCERNS]->(u)",
+            rows=[{"email": e["id"], "unit": u} for e in pack.emails for u in pack.email_units(e)],
+        )
+        self.run(
+            "UNWIND $rows AS r MATCH (k:Knowledge {id: r.id}) SET k.stale = r.stale",
+            rows=[
+                {"id": k["resourceId"], "stale": pack.stale_reason(k)} for k in pack.knowledge if pack.stale_reason(k)
+            ],
+        )
+        self.run(
+            "UNWIND $rows AS r MATCH (rv:Reservation {id: r.rsv}) MERGE (m:Entity:Message {id: r.id}) "
+            "SET m.name = r.who + ': ' + left(r.text, 40), m.who = r.who, m.text = r.text, m.at = r.at, "
+            "m.source = 'pack' MERGE (m)-[:IN_THREAD]->(rv)",
+            rows=[
+                {
+                    "id": f"msg:{m['id']}",
+                    "rsv": rid,
+                    "who": "guest" if m.get("isIncoming") else ("automation" if m.get("isAutomation") else "team"),
+                    "text": redact(m.get("body", ""))[:400],
+                    "at": m.get("date"),
+                }
+                for rid, conv in pack.conversations.items()
+                for m in conv.get("messages", [])
+            ],
+        )
         self.load_playbook()
         return {
             r["label"]: r["n"]
@@ -276,7 +308,27 @@ class Graph:
                 id=ev.id,
             )
         p = ev.payload
+        if ev.type == "message.received" and p.get("reservation_id"):
+            self.run(
+                "MATCH (e:Event {id: $id}) MATCH (rv:Reservation {id: $rsv}) "
+                "MERGE (m:Entity:Message {id: 'msg:' + $id}) SET m.name = 'guest: ' + left($text, 40), "
+                "m.who = 'guest', m.text = $text, m.at = $at, m.source = 'brain' "
+                "MERGE (m)-[:IN_THREAD]->(rv) MERGE (m)-[:RECORDED_BY]->(e)",
+                id=ev.id,
+                rsv=p["reservation_id"],
+                text=redact(str(p.get("text", "")))[:400],
+                at=ev.at,
+            )
         if ev.type == "case.opened":
+            self.run(
+                "MATCH (c:Case {id: $case}) SET c.unit_id = $unit, c.building_id = $bld, c.opened_at = $at "
+                "WITH c OPTIONAL MATCH (u:Unit {id: $unit}) "
+                "FOREACH (_ IN CASE WHEN u IS NULL THEN [] ELSE [1] END | MERGE (c)-[:IN_UNIT]->(u))",
+                case=ev.case_id,
+                unit=p.get("unit_id"),
+                bld=p.get("building_id"),
+                at=ev.at,
+            )
             self.run(
                 "MATCH (c:Case {id: $case}) SET c.status = 'open', c.case_type = $ct, c.priority = $prio "
                 "WITH c OPTIONAL MATCH (r:Reservation {id: $rsv}) "
@@ -314,6 +366,50 @@ class Graph:
                 eid=ev.id,
                 subjects=ev.refs,
             )
+        elif ev.type == "decision.recorded":
+            self.run(
+                "MATCH (c:Case {id: $case}) MERGE (d:Entity:Decision {id: $did}) "
+                "SET d.name = $step + ' (' + $outcome + ')', d.step = $step, d.outcome = $outcome, d.why = $why, "
+                "d.case_type = $ct, d.ref_source = $src, d.at = $at MERGE (c)-[:DECIDED]->(d) "
+                "WITH d UNWIND $refs AS rid MATCH (n:Entity {id: rid}) WHERE n <> d MERGE (d)-[:BASED_ON]->(n)",
+                case=ev.case_id,
+                did=f"dec:{ev.id}",
+                step=str(p.get("step")),
+                outcome=str(p.get("outcome")),
+                why=str(p.get("why", ""))[:300],
+                ct=str(p.get("case_type")),
+                src=str(p.get("ref_source")),
+                at=ev.at,
+                refs=list(p.get("refs", []))[:12],
+            )
+            self.run(
+                "MATCH (d:Decision {id: $did}) UNWIND $prec AS pid MATCH (pc:Entity {id: pid}) "
+                "MERGE (d)-[:FOLLOWS_PRECEDENT]->(pc)",
+                did=f"dec:{ev.id}",
+                prec=list(p.get("precedents", []))[:5],
+            )
+        elif ev.type == "case.similar":
+            self.run(
+                "MATCH (c:Case {id: $case}) UNWIND $items AS it MATCH (o:Entity {id: it.id}) WHERE o <> c "
+                "MERGE (c)-[r:SIMILAR_TO]->(o) SET r.score = it.score, r.why = it.why",
+                case=ev.case_id,
+                items=[
+                    {"id": i["id"], "score": i.get("score", 0), "why": i.get("why", "")} for i in p.get("items", [])
+                ],
+            )
+        elif ev.type == "case.updated":
+            self.run(
+                "MATCH (c:Case {id: $case}) SET c.followups = coalesce(c.followups, 0) + 1, c.last_at = $at",
+                case=ev.case_id,
+                at=ev.at,
+            )
+        elif ev.type in ("case.resolved", "case.reopened"):
+            self.run(
+                "MATCH (c:Case {id: $case}) SET c.status = $st, c.resolved_at = $at",
+                case=ev.case_id,
+                st="resolved" if ev.type == "case.resolved" else "open",
+                at=ev.at if ev.type == "case.resolved" else None,
+            )
         elif ev.type == "job.created":
             self.run(
                 "MERGE (j:Entity:Job {id: $jid}) SET j.name = $name, j.status = 'todo', j.department = $team "
@@ -331,7 +427,8 @@ class Graph:
             "OPTIONAL MATCH (c)-[r1]->(a) WHERE NOT a:Event "
             "OPTIONAL MATCH (c)-[:HAS_EVENT]->(e:Event)-[r2:TOUCHED]->(t) "
             "OPTIONAL MATCH (t)-[r3:PART_OF*1..3]->(up) "
-            "WITH c, collect(DISTINCT a) + collect(DISTINCT t) + collect(DISTINCT up) AS ns, "
+            "OPTIONAL MATCH (c)-[:DECIDED]->(:Decision)-[:BASED_ON|FOLLOWS_PRECEDENT]->(b) "
+            "WITH c, collect(DISTINCT a) + collect(DISTINCT t) + collect(DISTINCT up) + collect(DISTINCT b) AS ns, "
             "     collect(DISTINCT e) AS evs "
             "UNWIND ns + [c] AS n WITH DISTINCT n, evs WHERE n IS NOT NULL "
             "RETURN collect(DISTINCT n) AS nodes, evs",
@@ -368,7 +465,8 @@ class Graph:
         depth = max(1, min(depth, 2))
         rows = self.run(
             f"MATCH (n:Entity {{id: $id}}) OPTIONAL MATCH (n)-[*1..{depth}]-(m:Entity) "
-            "RETURN collect(DISTINCT m.id) + [n.id] AS ids",
+            "WHERE NOT coalesce(m.pruned, false) AND NOT m:Message "
+            "RETURN collect(DISTINCT m.id)[..60] + [n.id] AS ids",
             id=entity_id,
         )
         return self.subgraph(rows[0]["ids"] if rows else [])
@@ -385,14 +483,186 @@ class Graph:
     def past_cases(self, unit_id: str) -> list[dict]:
         return self.run(
             "MATCH (c:Case)-[:AFFECTS]->(:Reservation)-[:STAYS_IN]->(:Unit {id: $u}) "
-            "RETURN c.id AS case, c.case_type AS type, c.status AS status, c.priority AS priority",
+            "WHERE NOT coalesce(c.pruned, false) "
+            "OPTIONAL MATCH (c)-[:DECIDED]->(d:Decision {outcome: 'executed'}) "
+            "RETURN c.id AS case, c.case_type AS type, c.status AS status, c.priority AS priority, "
+            "collect(d.step) AS steps",
             u=unit_id,
         )
 
     def reset_cases(self) -> None:
         self.run(
-            "MATCH (n) WHERE n:Case OR n:Event OR n:Fact OR (n:Job AND n.id STARTS WITH 'job-sk-') DETACH DELETE n"
+            "MATCH (n) WHERE n:Case OR n:Event OR n:Fact OR n:Decision OR (n:Job AND n.id STARTS WITH 'job-sk-') "
+            "OR (n:Message AND n.source = 'brain') DETACH DELETE n"
         )
+        self.run(
+            "MATCH (n) WHERE n.pruned IS NOT NULL OR n.tags IS NOT NULL "
+            "REMOVE n.pruned, n.prune_reason, n.pruned_by, n.pruned_at, n.tags"
+        )
+
+    # ---------------- precedents: earlier cases that look like this one ----------------
+    def similar_cases(
+        self, case_type: str, unit_id: str | None, building_id: str | None, exclude: str = "", limit: int = 5
+    ) -> list[dict]:
+        """Earlier brain cases of the same type, closest first (same unit > same building > anywhere)."""
+        return self.run(
+            "MATCH (c:Case {case_type: $ct}) WHERE c.id <> $ex AND NOT coalesce(c.pruned, false) "
+            "WITH c, CASE WHEN c.unit_id = $unit THEN 3 WHEN c.building_id = $bld THEN 2 ELSE 1 END AS score "
+            "OPTIONAL MATCH (c)-[:DECIDED]->(d:Decision) "
+            "WITH c, score, collect(DISTINCT CASE WHEN d.outcome = 'executed' THEN d.step END) AS steps, "
+            "     collect(DISTINCT CASE WHEN d.outcome = 'blocked' THEN d.step END) AS blocked "
+            "RETURN c.id AS id, c.case_type AS case_type, c.status AS status, c.priority AS priority, score, "
+            "CASE score WHEN 3 THEN 'same unit' WHEN 2 THEN 'same building' ELSE 'same case type' END AS why, "
+            "steps, blocked, c.opened_at AS opened_at ORDER BY score DESC, c.opened_at DESC LIMIT $limit",
+            ct=case_type,
+            ex=exclude,
+            unit=unit_id,
+            bld=building_id,
+            limit=limit,
+        )
+
+    def decisions_for(self, case_id: str) -> list[dict]:
+        return self.run(
+            "MATCH (c:Case {id: $case})-[:DECIDED]->(d:Decision) "
+            "OPTIONAL MATCH (d)-[:BASED_ON]->(r) OPTIONAL MATCH (d)-[:FOLLOWS_PRECEDENT]->(p) "
+            "RETURN d.id AS id, d.step AS step, d.outcome AS outcome, d.why AS why, d.ref_source AS ref_source, "
+            "collect(DISTINCT {id: r.id, label: [l IN labels(r) WHERE l <> 'Entity'][0], name: r.name}) AS refs, "
+            "collect(DISTINCT p.id) AS precedents, d.at AS at ORDER BY at",
+            case=case_id,
+        )
+
+    # ---------------- hygiene: tag, prune, restore ----------------
+    PRUNABLE = ("Case", "Event", "Fact", "Decision", "Job", "Knowledge", "Email", "Message")
+    HARD_DELETABLE = ("Case", "Event", "Fact", "Decision", "Message")
+
+    def node_label(self, node_id: str) -> str | None:
+        rows = self.run(
+            "MATCH (n {id: $id}) RETURN [l IN labels(n) WHERE l <> 'Entity'][0] AS label, n.source AS source",
+            id=node_id,
+        )
+        return rows[0]["label"] if rows else None
+
+    def branch_ids(self, node_id: str) -> list[str]:
+        """The node plus what only exists because of it (a case's events, facts, decisions, jobs)."""
+        rows = self.run(
+            "MATCH (n {id: $id}) "
+            "OPTIONAL MATCH (n:Case)-[:HAS_EVENT]->(e:Event) "
+            "OPTIONAL MATCH (f:Fact)-[:RECORDED_BY]->(e) "
+            "OPTIONAL MATCH (n:Case)-[:DECIDED]->(d:Decision) "
+            "OPTIONAL MATCH (n:Case)-[:SPAWNED]->(j:Job) WHERE j.id STARTS WITH 'job-sk-' "
+            "WITH n.id AS root, collect(DISTINCT e.id) + collect(DISTINCT f.id) + collect(DISTINCT d.id) "
+            "+ collect(DISTINCT j.id) AS rest RETURN root, rest",
+            id=node_id,
+        )
+        if not rows:
+            return []
+        return [rows[0]["root"], *[i for i in rows[0]["rest"] if i]]
+
+    def tag(self, node_id: str, tag: str, by: str) -> dict:
+        rows = self.run(
+            "MATCH (n {id: $id}) SET n.tags = [t IN coalesce(n.tags, []) WHERE t <> $tag] + $tag, "
+            "n.tagged_by = $by RETURN n.id AS id, n.tags AS tags",
+            id=node_id,
+            tag=tag,
+            by=by,
+        )
+        return rows[0] if rows else {}
+
+    def prune(self, node_id: str, reason: str, by: str, mode: str) -> dict:
+        label = self.node_label(node_id)
+        if label is None:
+            return {"error": "node not found"}
+        if label not in self.PRUNABLE:
+            return {"error": f"{label} nodes are core data and cannot be pruned; tag them instead"}
+        if mode == "hard" and label not in self.HARD_DELETABLE:
+            return {"error": f"{label} nodes can only be soft-pruned (hidden, restorable)"}
+        ids = self.branch_ids(node_id)
+        if mode == "hard":
+            self.run("MATCH (n) WHERE n.id IN $ids DETACH DELETE n", ids=ids)
+        else:
+            self.run(
+                "MATCH (n) WHERE n.id IN $ids SET n.pruned = true, n.prune_reason = $reason, n.pruned_by = $by, "
+                "n.pruned_at = $at",
+                ids=ids,
+                reason=reason,
+                by=by,
+                at=datetime.now(UTC).isoformat(timespec="seconds"),
+            )
+        return {"id": node_id, "label": label, "mode": mode, "affected": len(ids), "ids": ids[:50]}
+
+    def restore(self, node_id: str) -> dict:
+        ids = self.branch_ids(node_id)
+        self.run("MATCH (n) WHERE n.id IN $ids REMOVE n.pruned, n.prune_reason, n.pruned_by, n.pruned_at", ids=ids)
+        return {"id": node_id, "restored": len(ids)}
+
+    def pruned_ids(self) -> set[str]:
+        return {r["id"] for r in self.run("MATCH (n) WHERE n.pruned = true RETURN n.id AS id")}
+
+    def prune_candidates(self, low_confidence: float, resolved_days: int, tags: list[str]) -> list[dict]:
+        cutoff = (datetime.now(UTC) - timedelta(days=resolved_days)).isoformat()
+        return self.run(
+            "CALL () { "
+            "  MATCH (n) WHERE NOT coalesce(n.pruned, false) AND any(t IN coalesce(n.tags, []) WHERE t IN $tags) "
+            "  RETURN n, 'tagged ' + reduce(s = '', t IN n.tags | s + t + ' ') AS reason, 'dev_tag' AS rule "
+            "  UNION "
+            "  MATCH (n:Fact) WHERE NOT coalesce(n.pruned, false) AND n.confidence < $low "
+            "  RETURN n, 'confidence ' + toString(n.confidence) + ' < ' + toString($low) AS reason, "
+            "  'low_confidence' AS rule "
+            "  UNION "
+            "  MATCH (e:Event {type: 'conflict.detected'})-[:TOUCHED]->(n:Knowledge) "
+            "  WHERE NOT coalesce(n.pruned, false) "
+            "  RETURN n, 'contradicted by unit data (' + e.summary + ')' AS reason, 'contradicted' AS rule "
+            "  UNION "
+            "  MATCH (n:Case {status: 'resolved'}) WHERE NOT coalesce(n.pruned, false) AND n.resolved_at < $cutoff "
+            "  RETURN n, 'resolved before ' + left($cutoff, 10) AS reason, 'stale_case' AS rule "
+            "  UNION "
+            "  MATCH (n:Fact) WHERE NOT coalesce(n.pruned, false) AND NOT (n)-[:ABOUT]->() "
+            "  RETURN n, 'fact about nothing' AS reason, 'orphan' AS rule "
+            "} "
+            "RETURN DISTINCT n.id AS id, [l IN labels(n) WHERE l <> 'Entity'][0] AS label, n.name AS name, "
+            "reason, rule LIMIT 200",
+            tags=tags,
+            low=low_confidence,
+            cutoff=cutoff,
+        )
+
+    def janitor_candidates(self, open_idle_days: int) -> list[dict]:
+        """Extra rules for the janitor agent on top of prune_candidates: superseded facts, unbacked decisions,
+        open cases that went quiet."""
+        cutoff = (datetime.now(UTC) - timedelta(days=open_idle_days)).isoformat()
+        return self.run(
+            "CALL () { "
+            "  MATCH (old:Fact)-[:ABOUT]->(s)<-[:ABOUT]-(new:Fact), (old)-[:RECORDED_BY]->(e1:Event), "
+            "        (new)-[:RECORDED_BY]->(e2:Event) "
+            "  WHERE old.predicate = new.predicate AND old.value <> new.value AND e1.at < e2.at "
+            "    AND NOT coalesce(old.pruned, false) AND NOT coalesce(new.pruned, false) "
+            "  RETURN old AS n, 'superseded by ' + new.name + ' (' + left(e2.at, 16) + ')' AS reason, "
+            "  'superseded_fact' AS rule "
+            "  UNION "
+            "  MATCH (n:Decision) WHERE NOT coalesce(n.pruned, false) AND n.ref_source = 'none' "
+            "  RETURN n, 'decision without evidence or precedent: ' + coalesce(n.step, '') AS reason, "
+            "  'unbacked_decision' AS rule "
+            "  UNION "
+            "  MATCH (n:Case)-[:HAS_EVENT]->(e:Event) WHERE NOT coalesce(n.pruned, false) "
+            "    AND coalesce(n.status, 'open') <> 'resolved' "
+            "  WITH n, max(e.at) AS last WHERE last < $cutoff "
+            "  RETURN n, 'open but quiet since ' + left(last, 10) AS reason, 'idle_open_case' AS rule "
+            "} "
+            "RETURN DISTINCT n.id AS id, [l IN labels(n) WHERE l <> 'Entity'][0] AS label, n.name AS name, "
+            "reason, rule LIMIT 200",
+            cutoff=cutoff,
+        )
+
+    def stats(self) -> dict:
+        rows = self.run(
+            "MATCH (n:Entity) UNWIND labels(n) AS l WITH l, n WHERE l <> 'Entity' "
+            "RETURN l AS label, count(n) AS n, sum(CASE WHEN n.pruned THEN 1 ELSE 0 END) AS pruned ORDER BY l"
+        )
+        rels = self.run(
+            "MATCH ()-[r]->() WHERE type(r) IN ['BASED_ON','FOLLOWS_PRECEDENT','SIMILAR_TO','DECIDED','IN_THREAD'] "
+            "RETURN type(r) AS type, count(r) AS n ORDER BY type"
+        )
+        return {"nodes": rows, "learning_edges": rels}
 
 
 _GRAPH: Graph | None = None
@@ -404,7 +674,11 @@ def graph() -> Graph:
         driver = None
         if SETTINGS.graph_enabled and SETTINGS.neo4j_password:
             try:
-                driver = GraphDatabase.driver(SETTINGS.neo4j_uri, auth=(SETTINGS.neo4j_user, SETTINGS.neo4j_password))
+                driver = GraphDatabase.driver(
+                    SETTINGS.neo4j_uri,
+                    auth=(SETTINGS.neo4j_user, SETTINGS.neo4j_password),
+                    notifications_min_severity="OFF",
+                )
                 driver.verify_connectivity()
             except Exception:  # noqa: BLE001 - the brain still works without the graph (no context, no view)
                 driver = None

@@ -4,7 +4,7 @@ COMPOSE := docker compose
 DATA ?= ../../arbio-bbh-2026/data
 export ARBIO_DATA_HOST_DIR := $(abspath $(DATA))
 
-.PHONY: help env up down logs seed ui traces ps test lint dev mcp ontology-sqlite ontology-bootstrap reset clean
+.PHONY: help env up down logs seed ui traces ps test lint dev mcp ontology-sqlite ontology-bootstrap reset clean eval eval-offline janitor
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-20s %s\n", $$1, $$2}'
@@ -44,6 +44,19 @@ traces: ## open Phoenix
 
 test: ## unit + end-to-end tests (no keys, no containers needed)
 	unset VIRTUAL_ENV; ARBIO_DATA_DIR=$(ARBIO_DATA_HOST_DIR) GRAPH_ENABLED=0 USE_LLM=0 CLASSIFIER_ENABLED=0 uv run pytest -q
+
+eval: ## golden eval against the running stack (LLM, graph); publishes to Phoenix; low score runs janitor + compaction
+	curl -s -m 1500 -X POST localhost:8000/api/eval/run -H 'content-type: application/json' -d '{"wait":true}' \
+	  | python3 -c "import json,sys;d=json.load(sys.stdin);print('score',d['score'],d['passed'],'/',d['cases'],'low',d['low']);[print(r['id'],r['score'],r['failed']) for r in d['results']]"
+
+eval-offline: ## golden eval without keys or containers (deterministic path, no Phoenix)
+	unset VIRTUAL_ENV; ARBIO_DATA_DIR=$(ARBIO_DATA_HOST_DIR) GRAPH_ENABLED=0 USE_LLM=0 CLASSIFIER_ENABLED=0 \
+	  PHOENIX_COLLECTOR_ENDPOINT= uv run python -c "import asyncio;from spare_key import evals;from spare_key.brain import Brain;\
+	d=asyncio.run(evals.run(lambda s: Brain(s, record_graph=False), publish=False));print('score',d['score']);\
+	[print(r['id'],r['score'],r['failed']) for r in d['results']]"
+
+janitor: ## graph janitor agent now (prunes); use JANITOR_DRY=true to preview
+	curl -s -X POST localhost:8000/api/graph/janitor -H 'content-type: application/json' -d '{"dry_run":$(or $(JANITOR_DRY),false)}'
 
 lint: ## ruff
 	unset VIRTUAL_ENV; uv run ruff check spare_key tests && uv run ruff format --check spare_key tests

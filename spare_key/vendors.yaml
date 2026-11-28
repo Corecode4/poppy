@@ -1,0 +1,133 @@
+# Who can take a job. Names, cities and availability come from the data pack (people.json, situations.json).
+# Prices: only the Kowalczyk weekend call-out (180 EUR) is in the pack (S01). Every other price is a TEAM
+# ASSUMPTION for the demo, marked `assumed: true`; set real rates before quoting costs to anyone.
+# Availability windows: day names Mon..Sun, local time Europe/Berlin. `travel_minutes` is added when the vendor is
+# available right now.
+estimated_hours: # hours of work per job category (assumption)
+  heating_hot_water: 2
+  broken_item: 1.5
+  safety: 1.5
+  wifi: 1
+  lock_battery: 0.5
+  access: 0.5
+  cleanliness: 2
+  noise_rules: 0.5
+  pests: 1
+  default: 1
+
+vendors:
+  - id: sophie-wendt
+    name: Sophie Wendt
+    kind: on_call_staff
+    team: property_management_de
+    city: Berlin
+    categories: [lock_battery, access, heater_delivery, inspection, noise_rules, safety]
+    source: "people.json: on call Sat 28.11. and Sun 29.11., has a car and the spare keys box"
+    windows: [{ days: [Sat, Sun], from: "08:00", to: "22:00" }]
+    travel_minutes: 40
+    call_out_eur: 0
+    hourly_eur: 0
+    assumed: false
+
+  - id: haustechnik-kowalczyk
+    name: Haustechnik Kowalczyk
+    kind: technician
+    team: property_management_de
+    city: Berlin
+    categories: [heating_hot_water, broken_item, safety]
+    source: "people.json + S01 phone call: weekend emergency 180 EUR call out plus hours; Monday 08:00 normal rate"
+    windows:
+      - { days: [Mon, Tue, Wed, Thu, Fri], from: "07:00", to: "16:00" }
+      - { days: [Sat], from: "16:00", to: "20:00", surcharge_call_out_eur: 180 }
+    travel_minutes: 45
+    call_out_eur: 60
+    hourly_eur: 75
+    assumed: true # weekday call-out and hourly rate; the 180 EUR weekend call-out is from the pack
+
+  - id: elektroblitz-berlin
+    name: ElektroBlitz Berlin
+    kind: technician
+    team: property_management_de
+    city: Berlin
+    categories: [broken_item, wifi, safety]
+    source: "people.json: Mon to Fri 08:00 to 17:00"
+    windows: [{ days: [Mon, Tue, Wed, Thu, Fri], from: "08:00", to: "17:00" }]
+    travel_minutes: 60
+    call_out_eur: 70
+    hourly_eur: 65
+    assumed: true
+
+  - id: notdienst-berlin
+    name: Heating emergency service (generic)
+    kind: technician
+    team: property_management_de
+    city: Berlin
+    categories: [heating_hot_water, broken_item]
+    source: "not in the pack: a placeholder for any 24/7 emergency plumber; the team must confirm one exists"
+    windows: [{ days: [Mon, Tue, Wed, Thu, Fri, Sat, Sun], from: "00:00", to: "23:59" }]
+    travel_minutes: 90
+    call_out_eur: 250
+    hourly_eur: 110
+    assumed: true
+
+  - id: cleancrew-berlin
+    name: CleanCrew Berlin
+    kind: cleaning_partner
+    team: cleaning_partner
+    city: Berlin
+    categories: [cleanliness]
+    source: "people.json: every day 10:00 to 18:00"
+    windows: [{ days: [Mon, Tue, Wed, Thu, Fri, Sat, Sun], from: "10:00", to: "18:00" }]
+    travel_minutes: 45
+    call_out_eur: 0
+    hourly_eur: 32
+    assumed: true
+
+  - id: installateur-wagner
+    name: Installateur Wagner
+    kind: technician
+    team: property_management_at
+    city: Wien
+    categories: [heating_hot_water, broken_item]
+    source: "people.json: Mon to Fri 07:30 to 16:30, Sat 08:00 to 12:00"
+    windows:
+      - { days: [Mon, Tue, Wed, Thu, Fri], from: "07:30", to: "16:30" }
+      - { days: [Sat], from: "08:00", to: "12:00" }
+    travel_minutes: 45
+    call_out_eur: 65
+    hourly_eur: 70
+    assumed: true
+
+  - id: schaedlingsfrei-wien
+    name: Schädlingsfrei Wien
+    kind: technician
+    team: property_management_at
+    city: Wien
+    categories: [pests, cleanliness]
+    source: "people.json: Mon to Fri, first visit usually within 2 to 3 working days"
+    windows: [{ days: [Mon, Tue, Wed, Thu, Fri], from: "09:00", to: "16:00" }]
+    travel_minutes: 60
+    call_out_eur: 120
+    hourly_eur: 60
+    assumed: true
+
+  - id: sauber-co-wien
+    name: Sauber & Co Wien
+    kind: cleaning_partner
+    team: cleaning_partner
+    city: Wien
+    categories: [cleanliness]
+    source: "people.json: every day 09:00 to 17:00"
+    windows: [{ days: [Mon, Tue, Wed, Thu, Fri, Sat, Sun], from: "09:00", to: "17:00" }]
+    travel_minutes: 45
+    call_out_eur: 0
+    hourly_eur: 30
+    assumed: true
+
+# Who is told when a job falls through (team -> supervisor from people.json).
+supervisors:
+  property_management_de: { name: Jonas Albrecht, on_call: Sophie Wendt }
+  property_management_at: { name: Katharina Gruber, on_call: Katharina Gruber }
+  cleaning_partner: { name: CleanCrew Berlin, on_call: Olena Shevchenko }
+  guest_comm_de_at: { name: Lena Hartmann, on_call: Marek Nowak }
+  default: { name: central_ops, on_call: central_ops }

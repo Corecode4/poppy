@@ -10,19 +10,26 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from neo4j.exceptions import Neo4jError
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from . import tracing
-from .brain import Brain
+from . import evals, janitor, memory, tracing
+from .brain import DISRUPTION_WORDS, Brain
 from .config import SETTINGS
 from .data import pack
 from .events import EventStore, current, project
 from .graph import graph
+from .graph_lite import lite_graph
+from .guardrails import guardrails, reset_guardrails, save_guardrails
+from .tickets import board
 
 log = logging.getLogger("spare_key")
 STATIC = Path(__file__).with_name("static")
 ID_PATTERN = r"^rsv-[0-9a-f]{12}$"
+NODE_ID = r"^[\w:.\-]{1,80}$"
+WHO = r"^[\w .@-]{1,40}$"
 
 
 @asynccontextmanager
@@ -32,11 +39,29 @@ async def lifespan(app: FastAPI):
     store.bind_loop(asyncio.get_running_loop())
     app.state.store = store
     app.state.brain = Brain(store)
+    app.state.eval_task = None
+    app.state.eval_last = None
+    cycle = asyncio.create_task(_janitor_cycle(app))
     yield
+    cycle.cancel()
     await app.state.brain.agents.close()
 
 
+async def _janitor_cycle(app: FastAPI) -> None:
+    """Graph janitor every janitor.interval_minutes (re-read each cycle, so the interval can change at runtime)."""
+    while True:
+        minutes = guardrails().janitor.interval_minutes
+        await asyncio.sleep(max(60, minutes * 60) if minutes else 300)
+        if not minutes or not graph().enabled:
+            continue
+        try:
+            await janitor.run(app.state.store, app.state.brain.agents, dry_run=False, trigger="cycle")
+        except (Neo4jError, OSError, RuntimeError, ValueError) as exc:  # a failed cycle must not stop the loop
+            log.warning(json.dumps({"event": "janitor.cycle_failed", "error": type(exc).__name__}))
+
+
 app = FastAPI(title="Spare Key case brain", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
 @app.middleware("http")
@@ -63,14 +88,58 @@ class Ask(BaseModel):
     text: str = Field(min_length=2, max_length=2000)
     role: Literal["guest", "operator"] = "guest"
     reservation_id: str | None = Field(default=None, pattern=ID_PATTERN)
+    budget_eur: float | None = Field(default=None, ge=0, le=10_000)
 
 
 @app.post("/api/ask")
 async def ask(body: Ask, request: Request) -> dict:
     if body.role == "guest" and not body.reservation_id:
         raise HTTPException(422, "a guest message needs a reservation_id")
-    result = await request.app.state.brain.handle(body.text, body.reservation_id, body.role)
+    result = await request.app.state.brain.handle(body.text, body.reservation_id, body.role, body.budget_eur)
     return result.__dict__
+
+
+class Disruption(BaseModel):
+    kind: Literal["cancelled", "sick", "no_show", "delayed"]
+    note: str = Field(default="", max_length=300)
+    by: str = Field(default="ops", pattern=WHO)
+
+
+@app.post("/api/jobs/{job_id}/disruption")
+async def job_disruption(job_id: str, body: Disruption, request: Request) -> dict:
+    """The booked vendor dropped out: find an alternative within budget, tell the supervisor, update the guest."""
+    if not job_id.startswith("job-sk-") or len(job_id) > 20:
+        raise HTTPException(422, "bad job id")
+    try:
+        result = await request.app.state.brain.handle_disruption(job_id, body.kind, body.note, body.by)
+    except KeyError as exc:
+        raise HTTPException(404, "job not found") from exc
+    return result.__dict__ | {"kinds": list(DISRUPTION_WORDS)}
+
+
+class Budget(BaseModel):
+    amount_eur: float = Field(ge=0, le=10_000)
+    note: str = Field(default="", max_length=300)
+    by: str = Field(default="ops", pattern=WHO)
+
+
+@app.post("/api/cases/{case_id}/budget")
+def case_budget(case_id: str, body: Budget, request: Request) -> dict:
+    store: EventStore = request.app.state.store
+    if not case_id.startswith("case-") or len(case_id) > 40:
+        raise HTTPException(422, "bad case id")
+    if not store.list(case_id=case_id):
+        raise HTTPException(404, "case not found")
+    store.append(
+        "budget.set",
+        run_id=f"human-{int(time.time())}",
+        actor=f"human:{body.by}",
+        summary=f"{body.by} set the ticket budget to {body.amount_eur:.0f} EUR"
+        + (f": {body.note}" if body.note else ""),
+        case_id=case_id,
+        payload={"budget_eur": body.amount_eur, "by": body.by, "note": body.note},
+    )
+    return current(case_id, store.list(case_id=case_id)).to_dict()
 
 
 @app.get("/api/stream")
@@ -111,7 +180,8 @@ def cases(request: Request) -> list[dict]:
     store: EventStore = request.app.state.store
     evs = store.list()
     ids = sorted({e.case_id for e in evs if e.case_id})
-    return [current(cid, [e for e in evs if e.case_id == cid]).to_dict() for cid in ids]
+    views = [current(cid, [e for e in evs if e.case_id == cid]) for cid in ids]
+    return [v.to_dict() for v in views if not v.pruned and v.opened_at]
 
 
 @app.get("/api/cases/{case_id}/evolution")
@@ -124,10 +194,23 @@ def graph_view(
     request: Request,
     run_id: str | None = Query(None, max_length=40),
     case_id: str | None = Query(None, max_length=40),
+    scope: Literal["run", "all"] = "run",
 ) -> dict:
     g = graph()
-    if not g.enabled:
-        return {"nodes": [], "edges": [], "disabled": True}
+    if not g.enabled:  # same answers from the in-memory graph when Neo4j is not running
+        lite, evs_all = lite_graph(), request.app.state.store.list()
+        if scope == "all":
+            return lite.overview(evs_all)
+        if case_id:
+            return lite.case_subgraph(case_id, evs_all)
+        evs = [e for e in evs_all if e.run_id == run_id] if run_id else []
+        ids = sorted({r for e in evs for r in e.refs} | {e.case_id for e in evs if e.case_id})
+        return lite.subgraph(ids, evs)
+    if scope == "all":
+        ids = g.run(
+            "MATCH (n:Entity) WHERE NOT n:Event AND NOT n:Message AND NOT coalesce(n.pruned, false) RETURN n.id AS id"
+        )
+        return g.subgraph([r["id"] for r in ids]) | {"backend": "neo4j"}
     if case_id:
         return g.case_subgraph(case_id)
     evs = request.app.state.store.list(run_id=run_id) if run_id else []
@@ -189,3 +272,474 @@ def reset(request: Request) -> dict:
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/trace")
+def trace_page() -> FileResponse:
+    return FileResponse(STATIC / "trace.html")
+
+
+@app.get("/tickets")
+def tickets_page() -> FileResponse:
+    return FileResponse(STATIC / "tickets.html")
+
+
+# ---------------- runs and traces ----------------
+@app.get("/api/runs")
+def runs(request: Request, limit: int = Query(30, ge=1, le=200)) -> list[dict]:
+    """Recent runs with their first message, case, meter and duration (newest first)."""
+    out: dict[str, dict] = {}
+    for e in request.app.state.store.list():
+        r = out.setdefault(e.run_id, {"run_id": e.run_id, "at": e.at, "events": 0, "case_id": None})
+        r["events"] += 1
+        r["case_id"] = r["case_id"] or e.case_id
+        if e.type == "message.received":
+            r["actor"], r["text"] = e.actor, str(e.payload.get("text", ""))[:140]
+        elif e.type == "budget.status":
+            r["meter"] = {k: e.payload.get(k) for k in ("tokens", "cost_usd", "seconds", "tripped")}
+        elif e.type == "run.completed":
+            r["mode"] = e.payload.get("mode")
+    return list(out.values())[::-1][:limit]
+
+
+# ---------------- guardrails ----------------
+@app.get("/api/guardrails")
+def get_guardrails() -> dict:
+    return guardrails().model_dump()
+
+
+class GuardrailPatch(BaseModel):
+    ticket_budget_eur: dict[str, float] | None = None
+    janitor: dict | None = None
+    eval: dict | None = None
+    memory: dict | None = None
+    run: dict | None = None
+    on_breach: Literal["fallback", "stop"] | None = None
+    agent_timeout_seconds: dict[str, float] | None = None
+    prices_usd_per_million: dict[str, dict[str, float]] | None = None
+    tickets: dict | None = None
+    graph_policy: dict | None = None
+
+
+@app.put("/api/guardrails")
+def put_guardrails(body: GuardrailPatch) -> dict:
+    try:
+        return save_guardrails(body.model_dump(exclude_none=True)).model_dump()
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)[:400]) from exc
+
+
+@app.post("/api/guardrails/reset")
+def post_guardrails_reset() -> dict:
+    return reset_guardrails().model_dump()
+
+
+# ---------------- tickets ----------------
+@app.get("/api/tickets")
+def tickets(request: Request, include_pruned: bool = False) -> dict:
+    return board(request.app.state.store, include_pruned=include_pruned)
+
+
+class CaseAction(BaseModel):
+    action: Literal["approve", "resolve", "reopen", "wait_guest"]
+    step: str | None = Field(default=None, pattern=r"^[a-z_]{2,40}$")
+    note: str = Field(default="", max_length=300)
+    by: str = Field(default="ops", pattern=WHO)
+
+
+@app.post("/api/cases/{case_id}/action")
+def case_action(case_id: str, body: CaseAction, request: Request) -> dict:
+    """Human actions on a ticket. Each one is an event (actor human:<by>), so the board and graph follow."""
+    store: EventStore = request.app.state.store
+    if not case_id.startswith("case-") or len(case_id) > 40:
+        raise HTTPException(422, "bad case id")
+    evs = store.list(case_id=case_id)
+    if not evs:
+        raise HTTPException(404, "case not found")
+    view = current(case_id, evs)
+    run_id = f"human-{int(time.time())}"
+    actor = f"human:{body.by}"
+
+    def put(type_: str, summary: str, payload: dict) -> None:
+        ev = store.append(type_, run_id=run_id, actor=actor, summary=summary, case_id=case_id, payload=payload)
+        graph().record_event(ev)
+
+    if body.action == "approve":
+        blocked = [s["step"] for s in view.steps if s.get("status") == "blocked"]
+        step = body.step or (blocked[0] if blocked else None)
+        if not step or step not in blocked:
+            raise HTTPException(409, f"no blocked step to approve; blocked: {blocked}")
+        put(
+            "human.approved",
+            f"{body.by} approved {step}" + (f": {body.note}" if body.note else ""),
+            {"step": step, "note": body.note},
+        )
+        put("step.executed", f"Executed {step} after human approval", {"step": step, "status_after": "in_progress"})
+        put(
+            "decision.recorded",
+            f"{step} executed · approved by {body.by}",
+            {
+                "step": step,
+                "outcome": "executed",
+                "why": body.note or "human approval",
+                "refs": [],
+                "precedents": [],
+                "ref_source": "human",
+                "case_type": view.case_type,
+            },
+        )
+    elif body.action == "resolve":
+        put("case.resolved", f"Resolved by {body.by}" + (f": {body.note}" if body.note else ""), {"note": body.note})
+    elif body.action == "reopen":
+        put("case.reopened", f"Reopened by {body.by}" + (f": {body.note}" if body.note else ""), {"note": body.note})
+    else:
+        put("case.waiting", f"Waiting for the guest ({body.by})", {"waiting": "waiting_guest", "note": body.note})
+    return current(case_id, store.list(case_id=case_id)).to_dict()
+
+
+# ---------------- knowledge graph hygiene ----------------
+class Tag(BaseModel):
+    node_id: str = Field(pattern=NODE_ID)
+    tag: str = Field(pattern=r"^[a-z_]{2,20}$")
+    by: str = Field(default="dev", pattern=WHO)
+
+
+class Prune(BaseModel):
+    node_id: str = Field(pattern=NODE_ID)
+    reason: str = Field(min_length=3, max_length=200)
+    mode: Literal["soft", "hard"] = "soft"
+    by: str = Field(default="dev", pattern=WHO)
+
+
+class AutoPrune(BaseModel):
+    dry_run: bool = True
+    by: str = Field(default="policy", pattern=WHO)
+
+
+def _graph_or_503():
+    g = graph()
+    if not g.enabled:
+        raise HTTPException(503, "Neo4j is not connected")
+    return g
+
+
+def _audit(request: Request, type_: str, actor: str, summary: str, payload: dict) -> None:
+    node = payload.get("node_id", "")
+    request.app.state.store.append(
+        type_,
+        run_id=f"graph-{int(time.time())}",
+        actor=actor,
+        summary=summary,
+        case_id=node if str(node).startswith("case-") else None,
+        payload=payload,
+        refs=[node] if node else [],
+    )
+
+
+@app.get("/api/graph/stats")
+def graph_stats() -> dict:
+    return _graph_or_503().stats()
+
+
+@app.get("/api/graph/node/{node_id}")
+def graph_node(node_id: str) -> dict:
+    g = _graph_or_503()
+    rows = g.run(
+        "MATCH (n {id: $id}) OPTIONAL MATCH (n)-[r]-(m) "
+        "RETURN [l IN labels(n) WHERE l <> 'Entity'][0] AS label, properties(n) AS props, "
+        "collect(DISTINCT {rel: type(r), id: m.id, name: m.name, out: startNode(r) = n})[..40] AS links",
+        id=node_id[:80],
+    )
+    if not rows:
+        raise HTTPException(404, "node not found")
+    r = rows[0]
+    return {
+        "id": node_id,
+        "label": r["label"],
+        "props": {k: str(v) for k, v in r["props"].items()},
+        "links": r["links"],
+        "prunable": r["label"] in g.PRUNABLE,
+        "hard_deletable": r["label"] in g.HARD_DELETABLE,
+    }
+
+
+@app.get("/api/cases/{case_id}/decisions")
+def case_decisions(case_id: str, request: Request) -> list[dict]:
+    g = graph()
+    if g.enabled:
+        return g.decisions_for(case_id[:40])
+    return current(case_id, request.app.state.store.list(case_id=case_id[:40])).decisions
+
+
+@app.post("/api/graph/tag")
+def graph_tag(body: Tag, request: Request) -> dict:
+    out = _graph_or_503().tag(body.node_id, body.tag, body.by)
+    if not out:
+        raise HTTPException(404, "node not found")
+    _audit(request, "graph.tagged", f"dev:{body.by}", f"{body.node_id} tagged {body.tag}", body.model_dump())
+    return out
+
+
+@app.post("/api/graph/prune")
+def graph_prune(body: Prune, request: Request) -> dict:
+    out = _graph_or_503().prune(body.node_id, body.reason, body.by, body.mode)
+    if "error" in out:
+        raise HTTPException(409, out["error"])
+    _audit(
+        request,
+        "graph.pruned",
+        f"dev:{body.by}",
+        f"{body.mode} prune of {body.node_id} ({out['affected']} nodes): {body.reason}",
+        body.model_dump() | {"affected": out["affected"]},
+    )
+    return out
+
+
+@app.post("/api/graph/restore")
+def graph_restore(body: Tag, request: Request) -> dict:
+    out = _graph_or_503().restore(body.node_id)
+    _audit(request, "graph.restored", f"dev:{body.by}", f"Restored {body.node_id}", {"node_id": body.node_id})
+    return out
+
+
+@app.get("/api/graph/candidates")
+def graph_candidates() -> list[dict]:
+    pol = guardrails().graph_policy
+    return _graph_or_503().prune_candidates(pol.low_confidence_fact, pol.resolved_case_days, pol.prune_tags)
+
+
+@app.post("/api/graph/prune/auto")
+def graph_prune_auto(body: AutoPrune, request: Request) -> dict:
+    g = _graph_or_503()
+    pol = guardrails().graph_policy
+    cands = g.prune_candidates(pol.low_confidence_fact, pol.resolved_case_days, pol.prune_tags)
+    if body.dry_run:
+        return {"dry_run": True, "candidates": cands}
+    done = []
+    for c in cands:
+        out = g.prune(c["id"], f"policy {c['rule']}: {c['reason']}"[:200], body.by, "soft")
+        if "error" not in out:
+            done.append(c | {"affected": out["affected"]})
+            _audit(
+                request,
+                "graph.pruned",
+                body.by,
+                f"soft prune of {c['id']} by policy {c['rule']}",
+                {"node_id": c["id"], "mode": "soft", "reason": c["reason"][:200], "rule": c["rule"]},
+            )
+    return {"dry_run": False, "pruned": done}
+
+
+# ---------------- graph janitor, memory compaction, golden eval ----------------
+class JanitorRun(BaseModel):
+    dry_run: bool = False
+
+
+@app.post("/api/graph/janitor")
+async def graph_janitor(body: JanitorRun, request: Request) -> dict:
+    _graph_or_503()
+    return await janitor.run(request.app.state.store, request.app.state.brain.agents, dry_run=body.dry_run)
+
+
+@app.post("/api/memory/compact")
+def memory_compact(request: Request) -> dict:
+    m = guardrails().memory
+    done = memory.compact(request.app.state.store, after=m.compact_after_lines, keep=m.keep_recent_lines)
+    return {"compacted": len(done), "threads": done}
+
+
+class EvalRun(BaseModel):
+    case_ids: list[str] | None = Field(default=None, max_length=50)
+    publish: bool = True
+    maintain: bool = True
+    wait: bool = False
+
+
+async def _eval_job(app: FastAPI, body: EvalRun) -> dict:
+    out = await evals.run(lambda s: Brain(s, record_graph=False), case_ids=body.case_ids, publish=body.publish)
+    store: EventStore = app.state.store
+    store.append(
+        "eval.completed",
+        run_id=f"eval-{int(time.time())}",
+        actor="evaluator",
+        summary=f"Golden eval score {out['score']} ({out['passed']}/{out['cases']} fully passed)",
+        payload={k: out[k] for k in ("score", "previous", "drop", "low", "passed", "cases", "cost_usd", "metrics")},
+    )
+    if out["low"] and body.maintain:
+        reason = (
+            f"score {out['score']} below {out['min_score']}"
+            if out["score"] < out["min_score"]
+            else f"score dropped by {out['drop']}"
+        )
+        out["maintenance"] = await evals.maintain(store, app.state.brain.agents, guardrails().eval.on_low, reason)
+    app.state.eval_last = out
+    return out
+
+
+@app.post("/api/eval/run")
+async def eval_run(body: EvalRun, request: Request) -> dict:
+    known = {c["id"] for c in evals.golden()}
+    if body.case_ids and not set(body.case_ids) <= known:
+        raise HTTPException(422, f"unknown case ids; known: {sorted(known)}")
+    task = request.app.state.eval_task
+    if task and not task.done():
+        raise HTTPException(409, "an eval is already running")
+    if body.wait:
+        return await _eval_job(request.app, body)
+    request.app.state.eval_task = asyncio.create_task(_eval_job(request.app, body))
+    return {"started": True, "cases": body.case_ids or sorted(known)}
+
+
+@app.get("/api/eval/latest")
+def eval_latest(request: Request) -> dict:
+    task = request.app.state.eval_task
+    hist = evals.history()
+    return {
+        "running": bool(task and not task.done()),
+        "latest": request.app.state.eval_last or (hist[-1] if hist else None),
+        "history": [{k: h.get(k) for k in ("at", "score", "passed", "cases", "low", "llm")} for h in hist],
+    }
+
+
+@app.get("/api/eval/golden")
+def eval_golden() -> list[dict]:
+    return evals.golden()
+
+
+# ---------------- decision branches: every decision with the evidence behind it, verified ----------------
+def _resolve(ids: list[str], store: EventStore) -> dict[str, dict]:
+    """Look each referenced id up in the knowledge graph (Neo4j, or the in-memory graph)."""
+    if not ids:
+        return {}
+    g = graph()
+    if g.enabled:
+        rows = g.run(
+            "MATCH (n) WHERE n.id IN $ids RETURN n.id AS id, [l IN labels(n) WHERE l <> 'Entity'][0] AS label, "
+            "n.name AS name, coalesce(n.pruned, false) AS pruned, n.stale AS stale",
+            ids=ids,
+        )
+        return {r["id"]: r for r in rows}
+    nodes, _ = lite_graph().with_events(store.list())
+    return {
+        i: {
+            "id": i,
+            "label": nodes[i]["label"],
+            "name": nodes[i]["name"],
+            "pruned": False,
+            "stale": nodes[i]["props"].get("stale"),
+        }
+        for i in ids
+        if i in nodes
+    }
+
+
+@app.get("/api/cases/{case_id}/branches")
+def case_branches(case_id: str, request: Request) -> dict:
+    store: EventStore = request.app.state.store
+    if not case_id.startswith("case-") or len(case_id) > 40:
+        raise HTTPException(422, "bad case id")
+    evs = store.list(case_id=case_id)
+    if not evs:
+        raise HTTPException(404, "case not found")
+    run_ids = {e.run_id for e in evs}
+    run_evs = [e for e in store.list() if e.run_id in run_ids]
+    decisions = [e for e in evs if e.type == "decision.recorded"]
+    all_ids = sorted({r for d in decisions for r in d.payload.get("refs") or []})
+    found = _resolve(all_ids, store)
+    out = []
+    for d in decisions:
+        p = d.payload
+        precedents = set(p.get("precedents") or [])
+        refs = []
+        for r in p.get("refs") or []:
+            n = found.get(r)
+            refs.append(
+                {
+                    "id": r,
+                    "kind": "precedent" if r in precedents else "evidence",
+                    "label": n["label"] if n else None,
+                    "name": (n.get("name") or r) if n else r,
+                    "verified": bool(n) and not n.get("pruned"),
+                    "why_not": ""
+                    if n and not n.get("pruned")
+                    else ("pruned from the graph" if n else "not in the graph"),
+                    "stale": (n or {}).get("stale"),
+                }
+            )
+        same_run = [e for e in run_evs if e.run_id == d.run_id]
+        branch = {
+            "seq": d.seq,
+            "run_id": d.run_id,
+            "step": p.get("step"),
+            "outcome": p.get("outcome"),
+            "why": p.get("why"),
+            "ref_source": p.get("ref_source"),
+            "refs": refs,
+            "checks": [],
+        }
+        if p.get("step") == "reply_guest":
+            review = next((e.payload for e in same_run if e.type == "reply.reviewed"), None)
+            if review:
+                branch["checks"] = [
+                    {"text": c["text"], "kind": c["kind"], "ok": c["grounded"], "source": c.get("source", "")}
+                    for c in review.get("claims", [])
+                ]
+                branch["review_final"] = review.get("final")
+        if p.get("step") == "create_job":
+            vs = next((e.payload for e in same_run if e.type == "vendor.search"), None)
+            if vs:
+                branch["checks"] = [
+                    {
+                        "text": f"{o['name']}: {o['why']}",
+                        "kind": "vendor",
+                        "ok": o["vendor_id"] == vs.get("chosen"),
+                        "source": "chosen" if o["vendor_id"] == vs.get("chosen") else "not chosen",
+                    }
+                    for o in vs.get("options", [])
+                ]
+        out.append(branch)
+    total = sum(len(b["refs"]) for b in out)
+    verified = sum(1 for b in out for r in b["refs"] if r["verified"])
+    view = current(case_id, evs)
+    return {
+        "case_id": case_id,
+        "case_type": view.case_type,
+        "priority": view.priority,
+        "status": view.status,
+        "decisions": out,
+        "summary": {
+            "decisions": len(out),
+            "backed": sum(1 for b in out if b["refs"]),
+            "refs": total,
+            "verified": verified,
+            "stale": sum(1 for b in out for r in b["refs"] if r["stale"]),
+            "flagged": len(view.flags),
+        },
+    }
+
+
+class GoldenCheck(BaseModel):
+    golden_id: str = Field(pattern=r"^G\d{2}$")
+    run_ids: list[str] = Field(min_length=1, max_length=10)
+
+
+@app.post("/api/eval/check")
+def eval_check(body: GoldenCheck, request: Request) -> dict:
+    """Score runs made from the dashboard against one golden scenario's expectations."""
+    case = next((c for c in evals.golden() if c["id"] == body.golden_id), None)
+    if not case:
+        raise HTTPException(404, "unknown golden scenario")
+    store: EventStore = request.app.state.store
+    every = store.list()
+    runs = [[e for e in every if e.run_id == r] for r in body.run_ids]
+    case_ids = [next((e.case_id for e in r if e.case_id), None) for r in runs]
+    cases = {c for c in case_ids if c}
+    events = [e for e in every if e.case_id in cases or e.run_id in body.run_ids]
+    replies = [next((e.payload.get("text", "") for e in reversed(r) if e.type == "reply.sent"), "") for r in runs]
+    checks = evals.score_case(case, events, [c for c in case_ids if c], replies)
+    return {
+        "golden_id": case["id"],
+        "score": round(sum(checks.values()) / len(checks), 3) if checks else 0.0,
+        "checks": checks,
+        "best_answer": case.get("best_answer", ""),
+    }

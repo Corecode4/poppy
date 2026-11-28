@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Spare Key · decision trace</title>
+    <style>
+      :root {
+        --bg: #f4f4f1;
+        --card: #fff;
+        --ink: #121212;
+        --mut: #6b6b6b;
+        --line: #e2e2dc;
+        --brand: #ddf299;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          13px/1.45 Inter,
+          system-ui,
+          sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+      }
+      header {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--line);
+        background: var(--card);
+        flex-wrap: wrap;
+      }
+      header h1 {
+        font-size: 17px;
+        margin: 0;
+      }
+      header h1 span {
+        background: var(--brand);
+        border-radius: 6px;
+        padding: 0 6px;
+      }
+      main {
+        display: grid;
+        grid-template-columns: 290px minmax(0, 1fr) 380px;
+        gap: 12px;
+        padding: 12px;
+        align-items: start;
+      }
+      @media (max-width: 1200px) {
+        main {
+          grid-template-columns: 1fr;
+        }
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 12px;
+        display: grid;
+        gap: 8px;
+        min-width: 0;
+      }
+      h2 {
+        font-size: 14px;
+        margin: 0;
+      }
+      .small {
+        font-size: 12px;
+        color: var(--mut);
+      }
+      .runs {
+        display: grid;
+        gap: 4px;
+        max-height: 46vh;
+        overflow: auto;
+      }
+      .run {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 6px 8px;
+        cursor: pointer;
+        background: #fff;
+        text-align: left;
+        font: inherit;
+      }
+      .run.cur {
+        border-color: var(--ink);
+        box-shadow: 0 0 0 1px var(--ink);
+      }
+      .run b {
+        font-size: 12px;
+      }
+      .scroll {
+        overflow: auto;
+        max-height: 70vh;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      svg text {
+        font-family: Inter, system-ui, sans-serif;
+      }
+      .row-hit {
+        cursor: pointer;
+      }
+      .row-hit:hover rect.bg {
+        fill: #f3f6e8;
+      }
+      .row-hit.sel rect.bg {
+        fill: #e9f4c4;
+      }
+      form.rails {
+        display: grid;
+        grid-template-columns: 1fr 100px;
+        gap: 6px 8px;
+        align-items: center;
+      }
+      form.rails label {
+        font-size: 12px;
+      }
+      form.rails input,
+      form.rails select {
+        font: inherit;
+        padding: 3px 6px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        width: 100%;
+      }
+      form.rails h3 {
+        grid-column: 1 / -1;
+        font-size: 12px;
+        margin: 6px 0 0;
+        color: var(--mut);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      button {
+        font: inherit;
+        border: 1px solid var(--line);
+        background: #fff;
+        border-radius: 7px;
+        padding: 4px 10px;
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--ink);
+        color: #fff;
+        border-color: var(--ink);
+      }
+      .controls {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        align-items: center;
+        font-size: 12px;
+      }
+      table.dec {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 12px;
+      }
+      table.dec th,
+      table.dec td {
+        border-bottom: 1px solid var(--line);
+        padding: 5px 6px;
+        text-align: left;
+        vertical-align: top;
+      }
+      .ok {
+        color: #16794f;
+      }
+      button:focus-visible,
+      .run:focus-visible {
+        outline: 2px solid #5a7a00;
+        outline-offset: 2px;
+      }
+    </style>
+    <link rel="stylesheet" href="/static/common.css" />
+    <script src="/static/common.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1><span>Spare Key</span> decision trace</h1>
+      <span id="nav"></span>
+      <a class="nav" href="http://localhost:6006" target="_blank" rel="noopener">Phoenix spans ↗</a>
+    </header>
+    <main>
+      <div style="display: grid; gap: 12px">
+        <section class="card">
+          <h2>Runs</h2>
+          <div class="small">Newest first. Pick one to see its decision path.</div>
+          <div class="runs" id="runs"></div>
+        </section>
+        <section class="card">
+          <h2>Guardrails</h2>
+          <div class="small">
+            Boundaries for every run. When one is reached the step falls back to its rule and the
+            trace shows <b>guardrail.tripped</b>.
+          </div>
+          <form class="rails" id="rails"></form>
+          <div class="controls">
+            <button class="primary" id="saveRails" type="button">Save</button>
+            <button id="resetRails" type="button">Back to defaults</button>
+            <span class="small" id="railsMsg"></span>
+          </div>
+        </section>
+      </div>
+
+      <div style="display: grid; gap: 12px; min-width: 0">
+        <section class="card">
+          <h2 id="runTitle">Token and cost meter</h2>
+          <div id="meter" class="small">Pick a run.</div>
+        </section>
+        <section class="card">
+          <h2>Decision path</h2>
+          <div class="small">
+            One row per event, one column per component. An arrow is a handoff: what one agent or
+            rule passed to the next. Click a row for the readable payload.
+          </div>
+          <div class="controls">
+            <label><input type="checkbox" id="showMeter" /> meter events</label>
+            <label><input type="checkbox" id="showTools" checked /> tool calls</label>
+            <span id="laneLegend"></span>
+          </div>
+          <div class="scroll" id="pathBox"></div>
+        </section>
+        <section class="card">
+          <h2>Decisions and what backs them</h2>
+          <div id="decisions" class="small">–</div>
+        </section>
+      </div>
+
+      <section class="card" style="position: sticky; top: 12px">
+        <h2 id="detTitle">Event details</h2>
+        <div id="detail" class="small">Click a row in the decision path.</div>
+      </section>
+    </main>
+    <script>
+      let current = null,
+        events = [];
+      const params = new URLSearchParams(location.search);
+
+      async function loadRuns() {
+        const runs = await api("/api/runs?limit=60");
+        $("runs").innerHTML =
+          runs
+            .filter((r) => r.text)
+            .map(
+              (
+                r,
+              ) => `<button type="button" class="run ${r.run_id === current ? "cur" : ""}" data-run="${esc(r.run_id)}">
+              <b>${esc(r.actor || "")}</b> · ${esc(r.mode || "")}${r.case_id ? " · " + esc(r.case_id) : ""}
+              <div>${esc((r.text || "").slice(0, 90))}</div>
+              <div class="small">${r.events} events${r.meter ? ` · ${r.meter.tokens} tokens · ${money(r.meter.cost_usd)} · ${r.meter.seconds}s` : ""}${r.meter && r.meter.tripped && r.meter.tripped.length ? ' · <span class="bad">guardrail</span>' : ""}</div>
+            </button>`,
+            )
+            .join("") || '<div class="small">No runs yet. Send a message on the Ask page.</div>';
+        if (!current && runs.length) {
+          const first = params.get("run") || (runs.find((r) => r.text) || {}).run_id;
+          if (first) pick(first);
+        }
+      }
+      $("runs").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-run]");
+        if (b) pick(b.dataset.run);
+      });
+
+      async function pick(runId) {
+        current = runId;
+        history.replaceState(null, "", "/trace?run=" + encodeURIComponent(runId));
+        document
+          .querySelectorAll(".run")
+          .forEach((x) => x.classList.toggle("cur", x.dataset.run === runId));
+        events = await api(`/api/events?run_id=${encodeURIComponent(runId)}`);
+        const msg = events.find((e) => e.type === "message.received");
+        const budget = events.find((e) => e.type === "budget.status");
+        $("runTitle").textContent =
+          "Token and cost meter" + (msg ? ` · “${(msg.payload.text || "").slice(0, 60)}”` : "");
+        $("meter").innerHTML = budget
+          ? meterHtml(budget.payload)
+          : '<span class="mut">This run has no meter (made before metering).</span>';
+        drawPath();
+        drawDecisions();
+      }
+
+      function visible() {
+        return events.filter(
+          (e) =>
+            e.type !== "agent.started" &&
+            ($("showMeter").checked || !["usage.recorded", "budget.status"].includes(e.type)) &&
+            ($("showTools").checked || !["tool.called", "tool.result"].includes(e.type)),
+        );
+      }
+      $("showMeter").onchange = drawPath;
+      $("showTools").onchange = drawPath;
+
+      function shortLabel(e) {
+        const p = e.payload || {};
+        switch (e.type) {
+          case "classified":
+            return `${p.case_type} ${Math.round((p.confidence || 0) * 100)}%`;
+          case "case.opened":
+            return `${p.case_type} ${p.priority}`;
+          case "tool.called":
+            return p.tool;
+          case "tool.result":
+            return e.summary.split("→ ").pop();
+          case "step.proposed":
+            return p.step;
+          case "decision.recorded":
+            return `${p.step} ${p.outcome}`;
+          case "vendor.search":
+            return p.chosen || "no vendor";
+          case "reply.reviewed":
+            return `${(p.unsupported || []).length} unsupported`;
+          case "job.disrupted":
+            return p.kind;
+          case "supervisor.notified":
+            return p.supervisor;
+          case "agent.output":
+            return p.triage
+              ? `${p.triage.case_type} ${p.triage.urgency}`
+              : p.plan
+                ? `${(p.plan.steps || []).length} steps`
+                : "evidence";
+          default:
+            return e.type.split(".").pop();
+        }
+      }
+
+      function drawPath() {
+        const evs = visible();
+        const used = LANES.filter(([k]) => evs.some((e) => laneOf(e) === k));
+        const W = 112,
+          RH = 28,
+          TOP = 46,
+          LEFT = 150;
+        const textX = LEFT + used.length * W + 12;
+        const width = textX + 520,
+          height = TOP + evs.length * RH + 16;
+        const x = (lane) => LEFT + used.findIndex((l) => l[0] === lane) * W + W / 2;
+        let svg = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Decision path: ${evs.length} events across ${used.length} components">
+          <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#555"/></marker></defs>`;
+        used.forEach(([k, label, color]) => {
+          const cx = x(k);
+          svg += `<line x1="${cx}" y1="${TOP - 6}" x2="${cx}" y2="${height - 8}" stroke="${color}" stroke-opacity=".25" stroke-width="2"/>
+            <rect x="${cx - W / 2 + 4}" y="6" width="${W - 8}" height="28" rx="6" fill="${color}" fill-opacity=".12" stroke="${color}"/>
+            <text x="${cx}" y="24" text-anchor="middle" font-size="10.5" font-weight="600" fill="${color}">${esc(label)}</text>`;
+        });
+        let prev = null;
+        evs.forEach((e, i) => {
+          const y = TOP + i * RH + RH / 2;
+          const lane = laneOf(e);
+          const cx = x(lane);
+          const color = laneColor(lane);
+          const bad = ["guard.blocked", "guardrail.tripped", "decision.flagged"].includes(e.type);
+          svg += `<g class="row-hit" data-i="${i}"><rect class="bg" x="0" y="${y - RH / 2}" width="${width}" height="${RH}" fill="transparent"/>
+            <text x="8" y="${y + 4}" font-size="10.5" fill="#6b6b6b">#${e.seq} ${esc(e.type)}</text>`;
+          if (prev && prev.lane !== lane) {
+            const px = prev.x;
+            const dir = cx > px ? -1 : 1;
+            svg += `<line x1="${px}" y1="${prev.y}" x2="${cx + dir * 7}" y2="${y}" stroke="#555" stroke-width="1.2" marker-end="url(#ah)"/>`;
+            const mx = (px + cx) / 2;
+            svg += `<text x="${mx}" y="${(prev.y + y) / 2 - 3}" text-anchor="middle" font-size="9.5" fill="#333" paint-order="stroke" stroke="#fff" stroke-width="3">${esc(shortLabel(e).slice(0, 22))}</text>`;
+          }
+          svg += `<circle cx="${cx}" cy="${y}" r="${bad ? 6.5 : 5}" fill="${bad ? "#c8372d" : color}" stroke="#fff" stroke-width="1.5"/>
+            <text x="${textX}" y="${y + 4}" font-size="11" fill="${bad ? "#b3261e" : "#121212"}">${esc(e.summary.slice(0, 84))}</text></g>`;
+          prev = { lane, x: cx, y };
+        });
+        svg += "</svg>";
+        $("pathBox").innerHTML = svg;
+        $("laneLegend").textContent =
+          `${evs.length} events · ${used.length} components · ${evs.filter((e, i) => i && laneOf(e) !== laneOf(evs[i - 1])).length} handoffs`;
+        $("pathBox")
+          .querySelectorAll(".row-hit")
+          .forEach((g) =>
+            g.addEventListener("click", () => {
+              $("pathBox")
+                .querySelectorAll(".row-hit.sel")
+                .forEach((x) => x.classList.remove("sel"));
+              g.classList.add("sel");
+              showDetail(evs[+g.dataset.i]);
+            }),
+          );
+      }
+
+      function showDetail(e) {
+        const r = readable(e);
+        $("detTitle").innerHTML =
+          `#${e.seq} ${esc(e.type)} <span class="small">by ${esc(e.actor)}</span>`;
+        $("detail").innerHTML =
+          `<div style="color:var(--ink)">${r.line}</div>${r.detail ? `<div>${r.detail}</div>` : ""}
+          ${e.refs && e.refs.length ? `<div>touched: ${e.refs.map((x) => `<span class="tag">${esc(x)}</span>`).join(" ")}</div>` : ""}
+          <div class="small">${esc(e.at)}${e.case_id ? " · " + esc(e.case_id) : ""}</div>
+          <details><summary class="small">all fields</summary>${kvTree(e.payload)}</details>`;
+      }
+
+      function drawDecisions() {
+        const ds = events.filter((e) => e.type === "decision.recorded");
+        const flagged = events
+          .filter((e) => e.type === "decision.flagged")
+          .map((e) => e.payload.step);
+        if (!ds.length)
+          return ($("decisions").textContent =
+            "This run made no case decisions (operator question or older run).");
+        $("decisions").innerHTML =
+          `<table class="dec"><tr><th>step</th><th>outcome</th><th>why</th><th>backed by</th></tr>${ds
+            .map((e) => {
+              const p = e.payload;
+              return `<tr><td><b>${esc(p.step)}</b></td><td class="${p.outcome === "executed" ? "ok" : "bad"}">${esc(p.outcome)}</td><td>${esc(p.why)}</td><td>${(p.refs || []).map((r) => `<span class="tag">${esc(r)}</span>`).join(" ") || '<span class="bad">nothing</span>'}<div class="small">source: ${esc(p.ref_source)}${flagged.includes(p.step) ? ' · <span class="bad">flagged</span>' : ""}</div></td></tr>`;
+            })
+            .join("")}</table>`;
+      }
+
+      // guardrails editor
+      let rails = null;
+      async function loadRails() {
+        rails = await api("/api/guardrails");
+        const f = (label, key, val, step) =>
+          `<label for="${key}">${label}</label><input id="${key}" type="number" step="${step}" min="0" value="${val}">`;
+        $("rails").innerHTML =
+          `<h3>Per run</h3>` +
+          f("Max time (s)", "r_max_seconds", rails.run.max_seconds, 1) +
+          f("Max tokens", "r_max_tokens", rails.run.max_tokens, 1000) +
+          f("Max cost (USD)", "r_max_cost_usd", rails.run.max_cost_usd, 0.005) +
+          f("Max tool calls / agent", "r_max_tool_calls", rails.run.max_tool_calls, 1) +
+          `<label for="on_breach">On breach</label><select id="on_breach"><option value="fallback" ${rails.on_breach === "fallback" ? "selected" : ""}>fallback</option><option value="stop" ${rails.on_breach === "stop" ? "selected" : ""}>stop models</option></select>` +
+          `<h3>Agent timeouts (s)</h3>` +
+          Object.entries(rails.agent_timeout_seconds)
+            .map(([k, v]) => f(k.replace("_agent", ""), "t_" + k, v, 1))
+            .join("") +
+          `<h3>Tickets</h3>` +
+          f("Stuck after (min)", "k_stuck_after_minutes", rails.tickets.stuck_after_minutes, 1) +
+          f(
+            "First reply target (min)",
+            "k_first_reply_target_minutes",
+            rails.tickets.first_reply_target_minutes,
+            1,
+          );
+      }
+      $("saveRails").onclick = async () => {
+        const num = (id) => Number($(id).value);
+        const body = {
+          run: {
+            max_seconds: num("r_max_seconds"),
+            max_tokens: num("r_max_tokens"),
+            max_cost_usd: num("r_max_cost_usd"),
+            max_tool_calls: num("r_max_tool_calls"),
+          },
+          on_breach: $("on_breach").value,
+          agent_timeout_seconds: Object.fromEntries(
+            Object.keys(rails.agent_timeout_seconds).map((k) => [k, num("t_" + k)]),
+          ),
+          tickets: {
+            stuck_after_minutes: num("k_stuck_after_minutes"),
+            first_reply_target_minutes: num("k_first_reply_target_minutes"),
+          },
+        };
+        try {
+          await api("/api/guardrails", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          $("railsMsg").textContent = "Saved. Applies to the next run.";
+          loadRails();
+        } catch (err) {
+          $("railsMsg").textContent = "Not saved: " + err.message;
+        }
+      };
+      $("resetRails").onclick = async () => {
+        await api("/api/guardrails/reset", { method: "POST" });
+        $("railsMsg").textContent = "Defaults restored.";
+        loadRails();
+      };
+
+      $("nav").innerHTML = nav("/trace");
+      loadRuns();
+      loadRails();
+      new EventSource("/api/stream?after=999999999999").addEventListener("brain", (m) => {
+        const ev = JSON.parse(m.data);
+        if (ev.type === "run.completed") loadRuns();
+      });
+    </script>
+  </body>
+</html>

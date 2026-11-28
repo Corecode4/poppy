@@ -102,7 +102,8 @@ class EventStore:
         if run_id:
             sql += " AND run_id = ?"
             args.append(run_id)
-        rows = self._db.execute(sql + " ORDER BY seq", args).fetchall()
+        with self._lock:  # one sqlite connection is shared by the event loop and the threadpool
+            rows = self._db.execute(sql + " ORDER BY seq", args).fetchall()
         return [Event(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], json.loads(r[8]), json.loads(r[9])) for r in rows]
 
     def reset(self) -> None:
@@ -131,6 +132,19 @@ class CaseView:
     replies: list[str] = field(default_factory=list)
     because: list[str] = field(default_factory=list)
     linked_cases: list[str] = field(default_factory=list)
+    decisions: list[dict] = field(default_factory=list)
+    flags: list[str] = field(default_factory=list)
+    followups: int = 0
+    pending: str | None = None  # needs_human | waiting_guest | waiting_team
+    opened_at: str | None = None
+    first_reply_at: str | None = None
+    last_event_at: str | None = None
+    resolved_at: str | None = None
+    pruned: bool = False
+    budget_eur: float | None = None
+    committed_eur: float = 0.0
+    disruptions: list[dict] = field(default_factory=list)
+    reviews: list[dict] = field(default_factory=list)
     last_seq: int = 0
 
     def to_dict(self) -> dict:
@@ -141,8 +155,11 @@ def apply(view: CaseView, ev: Event) -> CaseView:
     """Fold one event into the case view. Pure: no I/O."""
     p = ev.payload
     view.last_seq = ev.seq
+    if ev.type not in ("usage.recorded", "budget.status", "case.state"):
+        view.last_event_at = ev.at
     match ev.type:
         case "case.opened":
+            view.opened_at = ev.at
             view.status = "triaged"
             view.case_type = p.get("case_type")
             view.priority = p.get("priority")
@@ -170,16 +187,68 @@ def apply(view: CaseView, ev: Event) -> CaseView:
             view.because.append(ev.summary)
         case "step.executed":
             view.steps.append({"step": p.get("step"), "status": "done", "args": p.get("args", {})})
-            if p.get("status_after"):
+            if p.get("status_after") and view.status != "needs_human":
                 view.status = p["status_after"]
+            if p.get("step") in ("ask_for_photos", "ask_clarifying_question"):
+                view.pending = "waiting_guest"
         case "guard.blocked":
             view.steps.append({"step": p.get("step"), "status": "blocked", "reason": p.get("reason")})
-            view.status = "needs_human"
+            if "human" in str(p.get("reason", "")):
+                view.status, view.pending = "needs_human", "needs_human"
             view.because.append(ev.summary)
         case "job.created":
             view.jobs.append(p)
+            view.pending = view.pending or "waiting_team"
         case "reply.sent":
             view.replies.append(p.get("text", ""))
+            view.first_reply_at = view.first_reply_at or ev.at
+        case "case.updated":
+            view.followups += 1
+            if view.status == "resolved":
+                view.status = "in_progress"
+            view.because.append(ev.summary)
+        case "decision.recorded":
+            view.decisions.append({k: p.get(k) for k in ("step", "outcome", "why", "refs", "precedents", "ref_source")})
+        case "decision.flagged":
+            view.flags.append(ev.summary)
+        case "human.approved":
+            view.steps.append({"step": p.get("step"), "status": "approved", "by": ev.actor})
+            view.status, view.pending = "in_progress", None
+            view.because.append(ev.summary)
+        case "case.waiting":
+            view.pending = p.get("waiting")
+            view.because.append(ev.summary)
+        case "case.resolved":
+            view.status, view.pending, view.resolved_at = "resolved", None, ev.at
+            view.because.append(ev.summary)
+        case "case.reopened":
+            view.status, view.resolved_at = "in_progress", None
+            view.because.append(ev.summary)
+        case "graph.pruned":
+            view.pruned = p.get("mode") in ("soft", "hard") and p.get("node_id") == view.id
+        case "graph.restored":
+            if p.get("node_id") == view.id:
+                view.pruned = False
+        case "budget.set":
+            view.budget_eur = p.get("budget_eur")
+            view.because.append(ev.summary)
+        case "budget.checked":
+            view.budget_eur = p.get("budget_eur", view.budget_eur)
+            view.committed_eur = p.get("committed_eur", view.committed_eur)
+        case "job.disrupted":
+            for j in view.jobs:
+                if j.get("job_id") == p.get("job_id"):
+                    j["status"] = p.get("kind")
+            view.disruptions.append({"job_id": p.get("job_id"), "kind": p.get("kind"), "at": ev.at})
+            view.because.append(ev.summary)
+        case "supervisor.notified":
+            view.because.append(ev.summary)
+            if p.get("needs_decision"):
+                view.status, view.pending = "needs_human", "needs_human"
+        case "reply.reviewed":
+            view.reviews.append({"final": p.get("final"), "unsupported": len(p.get("unsupported", []))})
+            if p.get("unsupported_after"):
+                view.flags.append(ev.summary)
         case "priority.changed":
             view.priority = p.get("to")
             view.because.append(ev.summary)

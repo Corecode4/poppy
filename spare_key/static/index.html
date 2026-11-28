@@ -3,8 +3,38 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
     <title>Spare Key · case brain</title>
     <script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+    <script type="module">
+      // 3D view (from feat/case-brain-ops): three is the exact build 3d-force-graph imports, so labels and graph
+      // share one Three.js instance
+      import ForceGraph3D from "https://cdn.jsdelivr.net/npm/3d-force-graph@1.80.2/+esm";
+      import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.186.1/+esm";
+      window.ForceGraph3D = ForceGraph3D;
+      window.makeLabel = (text, color, height) => {
+        const c = document.createElement("canvas");
+        const ctx = c.getContext("2d");
+        const font = "600 44px system-ui, sans-serif";
+        ctx.font = font;
+        c.width = Math.ceil(ctx.measureText(text).width) + 16;
+        c.height = 60;
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, 8, 30);
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const sprite = new THREE.Sprite(
+          new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }),
+        );
+        sprite.scale.set((height * c.width) / c.height, height, 1);
+        return sprite;
+      };
+      window.dispatchEvent(new Event("graph3d-ready"));
+    </script>
+    <link rel="stylesheet" href="/static/common.css" />
+    <script src="/static/common.js"></script>
     <style>
       :root {
         --bg: #f4f4f1;
@@ -13,6 +43,9 @@
         --mut: #6b6b6b;
         --line: #e2e2dc;
         --brand: #ddf299;
+        --ok: #1f8a5b;
+        --no: #c8372d;
+        --warn: #c98a12;
         --r: 12px;
       }
       * {
@@ -35,6 +68,9 @@
         border-bottom: 1px solid var(--line);
         background: var(--card);
         flex-wrap: wrap;
+        position: sticky;
+        top: 0;
+        z-index: 5;
       }
       header h1 {
         font-size: 17px;
@@ -61,31 +97,50 @@
       }
       main {
         display: grid;
-        grid-template-columns: 330px 1fr 1fr;
-        gap: 10px;
-        padding: 10px;
-        height: calc(100vh - 54px);
+        gap: 12px;
+        padding: 12px;
+        max-width: 1900px;
+        margin: 0 auto;
+      }
+      .row-main,
+      .row-low {
+        display: grid;
+        grid-template-columns: 380px minmax(0, 1.25fr) minmax(0, 1fr);
+        gap: 12px;
+      }
+      .row-main {
+        height: 760px;
+      }
+      .row-low {
+        height: 520px;
       }
       .card {
         background: var(--card);
         border: 1px solid var(--line);
         border-radius: var(--r);
-        padding: 10px;
+        padding: 12px;
         overflow: auto;
         min-height: 0;
       }
       .col {
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 12px;
         min-height: 0;
       }
       h2 {
         font-size: 13px;
-        margin: 0 0 6px;
+        margin: 0 0 8px;
         text-transform: uppercase;
         letter-spacing: 0.04em;
         color: var(--mut);
+      }
+      .head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
       }
       textarea,
       select,
@@ -99,13 +154,17 @@
       }
       textarea {
         width: 100%;
-        min-height: 80px;
+        min-height: 64px;
       }
       select {
         width: 100%;
       }
       button {
         cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
       }
       button.primary {
         background: var(--ink);
@@ -115,27 +174,167 @@
       .seg {
         display: flex;
         gap: 4px;
-        margin-bottom: 6px;
       }
       .seg button.sel {
         background: var(--brand);
         border-color: #b9d36a;
       }
-      .prompt {
-        display: block;
-        width: 100%;
-        text-align: left;
-        margin: 3px 0;
-        font-size: 12px;
-        background: #fafaf7;
+      .small {
+        font-size: 11px;
+        color: var(--mut);
       }
-      #answer {
+      /* golden scenario strip */
+      .gold {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        gap: 8px;
+      }
+      .gcard {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 8px 10px;
+        cursor: pointer;
+        background: #fafaf7;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        text-align: left;
+      }
+      .gcard:hover {
+        border-color: #b9d36a;
+      }
+      .gcard.sel {
+        background: #f3fadf;
+        border-color: #9fb94d;
+        box-shadow: 0 0 0 2px #ddf299;
+      }
+      .gcard .gid {
+        font-weight: 700;
+      }
+      .gcard .gtitle {
+        font-size: 12px;
+      }
+      .gscore {
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .gscore.ok {
+        color: var(--ok);
+      }
+      .gscore.no {
+        color: var(--no);
+      }
+      /* run panel */
+      .turn {
+        display: grid;
+        grid-template-columns: 20px 1fr;
+        gap: 6px;
+        padding: 5px 0;
+        border-bottom: 1px solid var(--line);
+        font-size: 12px;
+      }
+      .dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: #ddd;
+        margin-top: 3px;
+      }
+      .dot.run {
+        background: var(--warn);
+      }
+      .dot.done {
+        background: var(--ok);
+      }
+      .dot.err {
+        background: var(--no);
+      }
+      .reply {
         white-space: pre-wrap;
         background: #fafaf7;
         border-radius: 8px;
         padding: 8px;
-        min-height: 40px;
+        font-size: 12px;
+        margin: 4px 0;
       }
+      .best {
+        border-left: 3px solid #9fb94d;
+        padding: 4px 8px;
+        font-size: 12px;
+        background: #fbfdf4;
+      }
+      .checks {
+        list-style: none;
+        padding: 0;
+        margin: 4px 0;
+        font-size: 12px;
+      }
+      .checks li {
+        padding: 1px 0;
+      }
+      .ok {
+        color: var(--ok);
+      }
+      .no {
+        color: var(--no);
+      }
+      /* decision branches */
+      #branches svg {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      #branches .node {
+        cursor: pointer;
+      }
+      #branches text {
+        font-family: inherit;
+      }
+      .sum {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 8px;
+      }
+      .sum span {
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 1px 8px;
+        font-size: 11px;
+        background: #fafaf7;
+      }
+      /* graph */
+      #cy,
+      #g3dbox {
+        width: 100%;
+        flex: 1;
+        min-height: 360px;
+      }
+      #g3dbox {
+        position: relative;
+        border-radius: 6px;
+        overflow: hidden;
+      }
+      #g3dbox > * {
+        position: absolute;
+        inset: 0;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        font-size: 11px;
+        margin-bottom: 4px;
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 3px;
+        vertical-align: -1px;
+      }
+      /* events */
       #route {
         display: flex;
         flex-wrap: wrap;
@@ -155,7 +354,7 @@
       }
       .ev {
         display: grid;
-        grid-template-columns: 34px 140px 1fr;
+        grid-template-columns: 38px 150px 1fr;
         gap: 6px;
         padding: 5px 4px;
         border-bottom: 1px solid var(--line);
@@ -174,39 +373,6 @@
         font-family: ui-monospace, monospace;
         font-size: 11px;
       }
-      .ev details {
-        grid-column: 2/4;
-      }
-      .ev pre {
-        white-space: pre-wrap;
-        font-size: 11px;
-        margin: 4px 0;
-        max-height: 200px;
-        overflow: auto;
-        background: #f6f6f3;
-        padding: 6px;
-        border-radius: 6px;
-      }
-      #cy {
-        width: 100%;
-        height: 100%;
-        min-height: 300px;
-      }
-      .legend {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        font-size: 11px;
-        margin-bottom: 4px;
-      }
-      .legend i {
-        display: inline-block;
-        width: 10px;
-        height: 10px;
-        border-radius: 50%;
-        margin-right: 3px;
-        vertical-align: -1px;
-      }
       #evo table {
         width: 100%;
         border-collapse: collapse;
@@ -222,21 +388,32 @@
       #evo tr.cur {
         background: #f7fbe9;
       }
-      .small {
-        font-size: 11px;
-        color: var(--mut);
-      }
       input[type="range"] {
         width: 100%;
+      }
+      .row {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-top: 6px;
+      }
+      @media (max-width: 1250px) {
+        .row-main,
+        .row-low {
+          grid-template-columns: 1fr;
+          height: auto;
+        }
+        .row-main > *,
+        .row-low > * {
+          min-height: 420px;
+        }
       }
     </style>
   </head>
   <body>
     <header>
-      <h1><span>🔑 Spare Key</span> case brain</h1>
-      <span class="small"
-        >event-sourced cases · Neo4j knowledge graph · ADK agents · MCP tools</span
-      >
+      <h1><span>Spare Key</span> case brain</h1>
+      <span id="nav"></span>
       <span id="status"></span>
       <a class="pill" href="http://localhost:6006" target="_blank" rel="noopener"
         >Traces (Phoenix) ↗</a
@@ -246,117 +423,107 @@
       >
     </header>
     <main>
-      <div class="col">
-        <section class="card">
-          <h2>Ask</h2>
-          <div class="seg">
-            <button id="rGuest" class="sel">Guest message</button
-            ><button id="rOp">Operator question</button>
+      <section class="card">
+        <div class="head">
+          <h2>Golden scenarios</h2>
+          <span class="small"
+            >The reference set the brain is evaluated on (docs/GOLDEN.md). Pick one to run it live
+            and check the result against the expected behaviour.</span
+          >
+        </div>
+        <div class="gold" id="gold"></div>
+      </section>
+
+      <div class="row-main">
+        <section class="card" id="runCard">
+          <h2>Scenario run</h2>
+          <div id="scenario" class="small">Pick a golden scenario above.</div>
+          <div class="row">
+            <button class="primary" id="runBtn" disabled>Run scenario</button>
+            <label class="small"
+              ><input type="checkbox" id="clean" /> start from an empty board (deletes current
+              cases)</label
+            >
           </div>
-          <div id="guestBox">
-            <select id="rsv"></select>
-            <div class="small" style="margin: 4px 0">
-              Situation prompts (from Arbio's data pack):
+          <div id="busy" class="small"></div>
+          <div id="replies"></div>
+          <div id="check"></div>
+          <div id="meter" style="margin-top: 8px"></div>
+          <details style="margin-top: 10px">
+            <summary class="small">Custom message (outside the golden set)</summary>
+            <div class="seg" style="margin: 6px 0">
+              <button id="rGuest" class="sel">Guest</button><button id="rOp">Operator</button>
             </div>
-            <div id="prompts"></div>
+            <select id="rsv"></select>
+            <textarea
+              id="text"
+              placeholder="Type a guest message or an operator question…"
+            ></textarea>
+            <div class="row">
+              <button id="send">Send</button
+              ><button id="reset" title="Delete all cases and events">Reset board</button>
+            </div>
+          </details>
+        </section>
+
+        <section class="card" style="display: flex; flex-direction: column">
+          <div class="head">
+            <h2>Decision branches</h2>
+            <span class="small"
+              >✔ reference found in the knowledge graph · ! found but outdated · ✖ missing or
+              pruned</span
+            >
           </div>
-          <div id="opBox" style="display: none">
-            <button
-              class="prompt"
-              data-q="Which guests are in the Lindenhof front building today, and is anything wrong with their locks?"
-            >
-              Which guests are in the Lindenhof front building today…
-            </button>
-            <button
-              class="prompt"
-              data-q="Is the washing machine in Kanalblick Loft working? Compare the unit data with the knowledge entries."
-            >
-              Is the washing machine in Kanalblick Loft working?
-            </button>
-            <button class="prompt" data-q="Is there an internet outage in Berlin 12047 today?">
-              Is there an internet outage in Berlin 12047 today? (web)
-            </button>
-            <button
-              class="prompt"
-              data-q="What does Building mean in our ontology and how does it relate to Unit?"
-            >
-              What does Building mean in our ontology?
-            </button>
+          <div class="sum" id="bsum"></div>
+          <div id="branches" class="small">
+            Run a scenario or pick a case to see each decision and what backs it.
           </div>
-          <textarea
-            id="text"
-            placeholder="Type a guest message or an operator question…"
-          ></textarea>
-          <div style="display: flex; gap: 6px; margin-top: 6px">
-            <button class="primary" id="send">Send</button
-            ><button id="reset" title="Delete all cases and events">Reset</button
-            ><span id="busy" class="small"></span>
+          <div id="bsel" class="small"></div>
+        </section>
+
+        <section class="card" style="display: flex; flex-direction: column">
+          <div class="head">
+            <h2>Knowledge graph</h2>
+            <div class="seg">
+              <button id="g2dBtn" class="sel">2D</button><button id="g3dBtn">3D</button
+              ><button id="gAllBtn" title="Every flat, booking, job, note and case">All</button>
+            </div>
+          </div>
+          <div class="legend" id="legend"></div>
+          <div id="cy"></div>
+          <div id="g3dbox" style="display: none"></div>
+          <div class="small" id="gsel">
+            Click a reference in the branches or an event to highlight it. Click a node to tag or
+            prune it.
           </div>
         </section>
+      </div>
+
+      <div class="row-low">
         <section class="card">
-          <h2>Reply / answer</h2>
-          <div id="answer" class="small">—</div>
-          <div id="runinfo" class="small"></div>
-        </section>
-        <section class="card" style="flex: 1">
           <h2>Cases</h2>
           <div id="cases" class="small">No cases yet.</div>
         </section>
-      </div>
-      <div class="col">
-        <section class="card" style="flex: 1.4">
-          <h2>Route of events (this run)</h2>
+        <section class="card">
+          <h2>Route of events</h2>
           <div id="route"></div>
           <div id="events"></div>
         </section>
-        <section class="card" style="flex: 1" id="evo">
-          <h2>Decision evolution (case projection after each event)</h2>
-          <div class="small">Send a guest message to open a case.</div>
-        </section>
-      </div>
-      <div class="col">
-        <section class="card" style="flex: 1; display: flex; flex-direction: column">
-          <h2>Knowledge graph (Neo4j): what this run touched</h2>
-          <div class="legend" id="legend"></div>
-          <div id="cy"></div>
-          <div class="small" id="gsel">
-            Click an event to highlight what it touched. Drag to explore.
-          </div>
-        </section>
+        <div class="col">
+          <section class="card" style="flex: 1" id="evo">
+            <h2>Decision evolution</h2>
+            <div class="small">Run a scenario to open a case.</div>
+          </section>
+          <section class="card">
+            <h2>Graph growth and hygiene</h2>
+            <div class="small" id="gstats"></div>
+            <div class="row"><button id="cands">Prune candidates</button></div>
+            <div class="small" id="candbox"></div>
+          </section>
+        </div>
       </div>
     </main>
     <script>
-      const $ = (id) => document.getElementById(id);
-      const esc = (s) =>
-        String(s ?? "").replace(
-          /[&<>"]/g,
-          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
-        );
-      const ACTOR_COLORS = {
-        guest: "#2f6fed",
-        operator: "#2f6fed",
-        resolver: "#6c757d",
-        classifier: "#0f9d76",
-        case_manager: "#8e44ad",
-        guards: "#c0392b",
-        leak_filter: "#c0392b",
-        actuator: "#d35400",
-        projection: "#555",
-        brain: "#121212",
-      };
-      const actorColor = (a) =>
-        ACTOR_COLORS[a] ||
-        (a.includes("triage")
-          ? "#16a085"
-          : a.includes("investigator")
-            ? "#2c3e50"
-            : a.includes("planner")
-              ? "#b9770e"
-              : a.includes("writer")
-                ? "#7d3c98"
-                : a.startsWith("detector")
-                  ? "#a93226"
-                  : "#3a7ca5");
       const LABEL_COLORS = {
         Case: "#121212",
         Event: "#bbb",
@@ -375,19 +542,25 @@
         Fact: "#e67e22",
         Email: "#e84393",
         Term: "#00a8a8",
+        Decision: "#c0392b",
+        Message: "#7f8c8d",
       };
       let role = "guest",
         runId = null,
         caseId = null,
         runEvents = [],
         cy = null,
-        reservations = [];
+        golden = [],
+        selected = null,
+        scenarioRuns = [];
+      const post = (path, body) =>
+        api(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
 
-      async function api(path, opt) {
-        const r = await fetch(path, opt);
-        if (!r.ok) throw new Error(await r.text());
-        return r.json();
-      }
+      // ---------------- status ----------------
       async function status() {
         const s = await api("/api/status");
         $("status").innerHTML = [
@@ -400,50 +573,153 @@
           .map(([t, on]) => `<span class="pill ${on ? "on" : "off"}">${esc(t)}</span>`)
           .join(" ");
       }
-      async function loadRes() {
-        const d = await api("/api/reservations");
-        reservations = d.reservations;
-        $("rsv").innerHTML = reservations
+
+      // ---------------- golden scenarios ----------------
+      const lastScores = {};
+      async function loadGolden() {
+        golden = await api("/api/eval/golden");
+        const latest = (await api("/api/eval/latest").catch(() => ({}))).latest;
+        for (const r of latest?.results || []) lastScores[r.id] = r.score;
+        renderGolden();
+      }
+      function renderGolden() {
+        $("gold").innerHTML = golden
+          .map((c) => {
+            const s = lastScores[c.id];
+            return `<button type="button" class="gcard ${selected?.id === c.id ? "sel" : ""}" data-g="${esc(c.id)}">
+              <span><span class="gid">${esc(c.id)}</span> <span class="small">${c.turns.length} turn(s)</span></span>
+              <span class="gtitle">${esc(c.title)}</span>
+              <span class="small">${(c.tags || []).map(esc).join(" · ")}</span>
+              ${s == null ? "" : `<span class="gscore ${s >= 1 ? "ok" : "no"}">last eval ${Math.round(s * 100)}%</span>`}
+            </button>`;
+          })
+          .join("");
+      }
+      $("gold").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-g]");
+        if (!b) return;
+        selected = golden.find((c) => c.id === b.dataset.g);
+        scenarioRuns = [];
+        renderGolden();
+        renderScenario();
+        $("runBtn").disabled = false;
+        $("replies").innerHTML = "";
+        $("check").innerHTML = "";
+      });
+      function turnText(t) {
+        if (t.ask)
+          return `<b>Guest</b> <span class="tag">${esc(t.ask.reservation_id)}</span>${t.ask.budget_eur != null ? ` <span class="tag">budget ${esc(t.ask.budget_eur)} EUR</span>` : ""}<div>“${esc(t.ask.text.trim())}”</div>`;
+        return `<b>Ops</b>: the ${esc(t.disrupt.job || "first")} booked vendor is <b>${esc(t.disrupt.kind)}</b> <span class="small">${esc(t.disrupt.note || "")}</span>`;
+      }
+      function renderScenario(state = []) {
+        if (!selected) return;
+        const exp = Object.entries(selected.expect || {})
           .map(
-            (r) =>
-              `<option value="${r.id}">${r.situations.length ? "[" + r.situations.map((s) => s.id).join(",") + "] " : ""}${esc(r.guestFirstName)} · ${esc(r.unitName)} · ${esc(r.state)} · ${r.arrival.slice(0, 10)}</option>`,
+            ([k, v]) =>
+              `<li><span class="mut">${esc(k.replaceAll("_", " "))}</span>: ${esc(Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v))}</li>`,
           )
           .join("");
-        renderPrompts();
+        $("scenario").innerHTML = `<div><b>${esc(selected.id)}</b> ${esc(selected.title)}</div>
+          ${selected.turns.map((t, i) => `<div class="turn"><span class="dot ${state[i] || ""}"></span><span>${turnText(t)}</span></div>`).join("")}
+          <details><summary class="small">Expected behaviour</summary><ul class="small">${exp}</ul></details>
+          <details><summary class="small">Best possible answer</summary><div class="best">${esc(selected.best_answer || "")}</div></details>`;
       }
-      function renderPrompts() {
-        const r = reservations.find((x) => x.id === $("rsv").value);
-        $("prompts").innerHTML =
-          (r?.situations || [])
-            .filter((s) => s.prompt)
-            .map(
-              (s) =>
-                `<button class="prompt" data-q="${esc(s.prompt)}">${esc(s.id)} · ${esc(s.prompt.slice(0, 110))}</button>`,
-            )
-            .join("") || '<span class="small">No scripted message for this stay; type one.</span>';
-      }
-      $("rsv").onchange = renderPrompts;
-      document.addEventListener("click", (e) => {
-        const b = e.target.closest(".prompt");
-        if (b) {
-          $("text").value = b.dataset.q;
+      $("runBtn").onclick = async () => {
+        if (!selected) return;
+        $("runBtn").disabled = true;
+        $("check").innerHTML = "";
+        $("replies").innerHTML = "";
+        scenarioRuns = [];
+        const state = selected.turns.map(() => "");
+        try {
+          if ($("clean").checked) {
+            await post("/api/reset", {});
+            caseId = null;
+          }
+          for (let i = 0; i < selected.turns.length; i++) {
+            const t = selected.turns[i];
+            state[i] = "run";
+            renderScenario(state);
+            $("busy").textContent =
+              `turn ${i + 1} of ${selected.turns.length}: the brain is working…`;
+            runEvents = [];
+            runId = "pending";
+            let res;
+            if (t.ask) {
+              res = await post("/api/ask", {
+                role: "guest",
+                reservation_id: t.ask.reservation_id,
+                text: t.ask.text.trim(),
+                budget_eur: t.ask.budget_eur ?? null,
+              });
+            } else {
+              const jobs = [];
+              for (const r of scenarioRuns) {
+                const evs = await api(`/api/events?run_id=${r}`);
+                evs
+                  .filter((e) => e.type === "job.created")
+                  .forEach((e) => jobs.push(e.payload.job_id));
+              }
+              if (!jobs.length) throw new Error("no booked job to disrupt");
+              const job = t.disrupt.job === "last" ? jobs[jobs.length - 1] : jobs[0];
+              res = await post(`/api/jobs/${encodeURIComponent(job)}/disruption`, {
+                kind: t.disrupt.kind,
+                note: t.disrupt.note || "",
+                by: "ops",
+              });
+            }
+            scenarioRuns.push(res.run_id);
+            state[i] = "done";
+            await showRun(res);
+            $("replies").innerHTML +=
+              `<div class="small">reply ${i + 1} (${esc(res.mode)})</div><div class="reply">${esc(res.answer)}</div>`;
+          }
+          const chk = await post("/api/eval/check", {
+            golden_id: selected.id,
+            run_ids: scenarioRuns,
+          });
+          lastScores[selected.id] = chk.score;
+          renderGolden();
+          $("check").innerHTML =
+            `<h2 style="margin-top:8px">Check against the golden scenario: <span class="${chk.score >= 1 ? "ok" : "no"}">${Math.round(chk.score * 100)}%</span></h2>
+            <ul class="checks">${Object.entries(chk.checks)
+              .map(
+                ([k, v]) =>
+                  `<li class="${v ? "ok" : "no"}">${v ? "✔" : "✖"} ${esc(k.replaceAll("_", " "))}</li>`,
+              )
+              .join("")}</ul>`;
+        } catch (err) {
+          const i = state.indexOf("run");
+          if (i >= 0) state[i] = "err";
+          $("check").innerHTML = `<div class="no">Stopped: ${esc(err.message)}</div>`;
         }
-      });
+        renderScenario(state);
+        $("busy").textContent = "";
+        $("runBtn").disabled = false;
+      };
+
+      // ---------------- custom message ----------------
+      async function loadRes() {
+        const d = await api("/api/reservations");
+        $("rsv").innerHTML = d.reservations
+          .map(
+            (r) =>
+              `<option value="${r.id}">${esc(r.guestFirstName)} · ${esc(r.unitName)} · ${esc(r.state)} · ${r.arrival.slice(0, 10)}</option>`,
+          )
+          .join("");
+      }
       $("rGuest").onclick = () => {
         role = "guest";
         $("rGuest").classList.add("sel");
         $("rOp").classList.remove("sel");
-        $("guestBox").style.display = "";
-        $("opBox").style.display = "none";
+        $("rsv").style.display = "";
       };
       $("rOp").onclick = () => {
         role = "operator";
         $("rOp").classList.add("sel");
         $("rGuest").classList.remove("sel");
-        $("guestBox").style.display = "none";
-        $("opBox").style.display = "";
+        $("rsv").style.display = "none";
       };
-
       $("send").onclick = async () => {
         const text = $("text").value.trim();
         if (!text) return;
@@ -451,56 +727,184 @@
         $("send").disabled = true;
         runEvents = [];
         runId = "pending";
-        renderEvents();
-        $("answer").textContent = "…";
         try {
-          const res = await api("/api/ask", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              text,
-              role,
-              reservation_id: role === "guest" ? $("rsv").value : null,
-            }),
+          const res = await post("/api/ask", {
+            text,
+            role,
+            reservation_id: role === "guest" ? $("rsv").value : null,
           });
-          runId = res.run_id;
-          caseId = res.case_id;
-          $("answer").textContent = res.answer;
-          $("runinfo").innerHTML =
-            `run ${esc(res.run_id)} · ${res.events} events · ${res.llm ? "Gemini agents" : "deterministic fallback"}${res.trace_id ? ` · trace <code>${esc(res.trace_id.slice(0, 12))}</code>` : ""}`;
-          runEvents = await api(`/api/events?run_id=${res.run_id}`);
-          renderEvents();
-          await renderGraph();
-          await renderEvolution();
-          await renderCases();
+          $("replies").innerHTML = `<div class="reply">${esc(res.answer)}</div>`;
+          $("check").innerHTML = "";
+          await showRun(res);
         } catch (err) {
-          $("answer").textContent = "Error: " + err.message;
+          $("replies").innerHTML = `<div class="no">Error: ${esc(err.message)}</div>`;
         }
         $("busy").textContent = "";
         $("send").disabled = false;
       };
       $("reset").onclick = async () => {
-        await api("/api/reset", { method: "POST" });
+        await post("/api/reset", {});
         runEvents = [];
         caseId = null;
         renderEvents();
         renderCases();
+        renderBranches();
         if (cy) cy.elements().remove();
         $("evo").innerHTML = "<h2>Decision evolution</h2>";
       };
 
+      async function showRun(res) {
+        runId = res.run_id;
+        caseId = res.case_id || caseId;
+        runEvents = await api(`/api/events?run_id=${res.run_id}`);
+        $("meter").innerHTML =
+          meterHtml(res.meter) +
+          `<div class="small"><a href="/trace?run=${res.run_id}">Decision trace for this run →</a></div>`;
+        renderEvents();
+        await Promise.all([renderBranches(), renderGraph(), renderEvolution(), renderCases()]);
+        renderStats();
+      }
+
       // live stream: events of the running request appear as they happen
-      let pendingStart = null;
-      const es = new EventSource("/api/stream?after=999999999999");
-      es.addEventListener("brain", (m) => {
+      new EventSource("/api/stream?after=999999999999").addEventListener("brain", (m) => {
         const ev = JSON.parse(m.data);
-        if (runId === "pending" && ev.type === "message.received") runId = ev.run_id;
+        if (runId === "pending" && (ev.type === "message.received" || ev.type === "job.disrupted"))
+          runId = ev.run_id;
         if (ev.run_id === runId && !runEvents.some((x) => x.id === ev.id)) {
           runEvents.push(ev);
           renderEvents();
         }
       });
 
+      // ---------------- decision branches (SVG tree) ----------------
+      const ROW = 24;
+      const trunc = (s, n) => (String(s).length > n ? String(s).slice(0, n - 1) + "…" : String(s));
+      async function renderBranches() {
+        if (!caseId) {
+          $("bsum").innerHTML = "";
+          $("branches").innerHTML =
+            '<span class="small">Operator questions do not make decisions.</span>';
+          return;
+        }
+        const b = await api(`/api/cases/${encodeURIComponent(caseId)}/branches`).catch(() => null);
+        if (!b) return;
+        const s = b.summary;
+        $("bsum").innerHTML = [
+          `${esc(b.case_id)} · ${esc(b.case_type || "")} · ${esc(b.priority || "")} · ${esc(b.status)}`,
+          `${s.backed}/${s.decisions} decisions backed`,
+          `${s.verified}/${s.refs} references verified`,
+          s.stale ? `<b style="color:var(--warn)">${s.stale} outdated</b>` : "0 outdated",
+          s.flagged ? `<b class="no">${s.flagged} flagged</b>` : "0 flagged",
+        ]
+          .map((x) => `<span>${x}</span>`)
+          .join("");
+        if (!b.decisions.length) {
+          $("branches").innerHTML = '<span class="small">No decisions yet.</span>';
+          return;
+        }
+        // layout: case | decisions | references + checks
+        const X0 = 8,
+          X1 = 190,
+          X2 = 430,
+          W = 840;
+        let y = 14;
+        const parts = [],
+          links = [];
+        const placed = b.decisions.map((d) => {
+          const kids = [
+            ...d.refs.map((r) => ({ type: "ref", r })),
+            ...d.checks.map((c) => ({ type: "check", c })),
+          ];
+          if (!kids.length) kids.push({ type: "none" });
+          const top = y;
+          const rows = kids.map((k) => {
+            const ky = y + ROW / 2;
+            y += ROW;
+            return { ...k, y: ky };
+          });
+          y += 10;
+          return { d, rows, y: (top + y - 10) / 2 };
+        });
+        const H = y + 6;
+        const caseY = H / 2;
+        parts.push(
+          `<g class="node" data-ref="${esc(b.case_id)}"><rect x="${X0}" y="${caseY - 22}" width="150" height="44" rx="10" fill="#121212"/><text x="${X0 + 75}" y="${caseY - 4}" fill="#fff" font-size="12" font-weight="700" text-anchor="middle">${esc(b.case_id)}</text><text x="${X0 + 75}" y="${caseY + 12}" fill="#ddf299" font-size="11" text-anchor="middle">${esc(trunc((b.case_type || "") + " " + (b.priority || ""), 24))}</text></g>`,
+        );
+        for (const p of placed) {
+          const d = p.d;
+          const color =
+            d.outcome === "executed"
+              ? "var(--ok)"
+              : d.outcome === "blocked"
+                ? "var(--no)"
+                : "var(--warn)";
+          const unbacked = !d.refs.length;
+          links.push(
+            `<path d="M${X0 + 150},${caseY} C${X0 + 172},${caseY} ${X1 - 22},${p.y} ${X1},${p.y}" fill="none" stroke="#bdbdb5" stroke-width="1.4"/>`,
+          );
+          parts.push(
+            `<g class="node" data-dec="${d.seq}"><rect x="${X1}" y="${p.y - 18}" width="214" height="36" rx="8" fill="#fff" stroke="${color}" stroke-width="${unbacked ? 2.5 : 1.6}" ${unbacked ? 'stroke-dasharray="5 3"' : ""}/>
+              <text x="${X1 + 10}" y="${p.y - 2}" font-size="12" font-weight="700" fill="${color}">${d.outcome === "executed" ? "✔" : d.outcome === "blocked" ? "✖" : "•"} ${esc(d.step)}</text>
+              <text x="${X1 + 10}" y="${p.y + 12}" font-size="10" fill="#6b6b6b">${esc(trunc(d.outcome + " · source " + d.ref_source, 36))}</text>
+              <title>${esc(d.why || "")}</title></g>`,
+          );
+          for (const k of p.rows) {
+            links.push(
+              `<path d="M${X1 + 214},${p.y} C${X1 + 236},${p.y} ${X2 - 22},${k.y} ${X2},${k.y}" fill="none" stroke="${k.type === "check" ? "#d9c9a3" : "#cfd8a8"}" stroke-width="1.1" ${k.type === "check" ? 'stroke-dasharray="3 3"' : ""}/>`,
+            );
+            if (k.type === "ref") {
+              const r = k.r;
+              const mark = !r.verified ? "✖" : r.stale ? "!" : "✔";
+              const c = !r.verified ? "var(--no)" : r.stale ? "var(--warn)" : "var(--ok)";
+              const lbl = `${r.kind === "precedent" ? "precedent · " : ""}${r.label || "?"}: ${r.name}${r.stale ? " (outdated)" : ""}`;
+              parts.push(
+                `<g class="node" data-ref="${esc(r.id)}"><rect x="${X2}" y="${k.y - 10}" width="${W - X2 - 8}" height="20" rx="10" fill="${r.kind === "precedent" ? "#f4f0fb" : "#f6f8ef"}" stroke="${r.stale ? "var(--no)" : "transparent"}"/>
+                  <text x="${X2 + 8}" y="${k.y + 4}" font-size="11" fill="${c}" font-weight="700">${mark}</text>
+                  <text x="${X2 + 24}" y="${k.y + 4}" font-size="11" fill="#222">${esc(trunc(lbl, 62))}</text>
+                  <title>${esc(r.id)}${r.why_not ? " — " + esc(r.why_not) : ""}${r.stale ? " — outdated: " + esc(r.stale) : ""}</title></g>`,
+              );
+            } else if (k.type === "check") {
+              const c = k.c;
+              parts.push(
+                `<g><text x="${X2 + 8}" y="${k.y + 4}" font-size="11" fill="${c.ok ? "var(--ok)" : "var(--no)"}" font-weight="700">${c.ok ? "✔" : "✖"}</text>
+                  <text x="${X2 + 24}" y="${k.y + 4}" font-size="11" fill="#555">${esc(trunc(`${c.kind}: ${c.text}${c.source ? " (" + c.source + ")" : ""}`, 64))}</text></g>`,
+              );
+            } else {
+              parts.push(
+                `<text x="${X2 + 8}" y="${k.y + 4}" font-size="11" fill="var(--no)">✖ no evidence or precedent: flagged for review</text>`,
+              );
+            }
+          }
+        }
+        $("branches").innerHTML =
+          `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Decision tree for ${esc(b.case_id)}: each decision and the references and checks that back it">
+          <text x="${X1}" y="10" font-size="10" fill="#6b6b6b">DECISION</text><text x="${X2}" y="10" font-size="10" fill="#6b6b6b">EVIDENCE, PRECEDENTS AND CHECKS</text>
+          ${links.join("")}${parts.join("")}</svg>`;
+        $("branches").dataset.json = JSON.stringify(
+          b.decisions.map((d) => ({ seq: d.seq, why: d.why, refs: d.refs.map((r) => r.id) })),
+        );
+      }
+      $("branches").addEventListener("click", (e) => {
+        const ref = e.target.closest("[data-ref]");
+        const dec = e.target.closest("[data-dec]");
+        if (ref) {
+          highlight([ref.dataset.ref], { type: "reference", actor: "decision branch" });
+          $("bsel").textContent = `Highlighted ${ref.dataset.ref} in the graph.`;
+        } else if (dec) {
+          const d = JSON.parse($("branches").dataset.json || "[]").find(
+            (x) => String(x.seq) === dec.dataset.dec,
+          );
+          if (d) {
+            highlight(d.refs.concat(caseId ? [caseId] : []), {
+              type: "decision",
+              actor: "decision branch",
+            });
+            $("bsel").innerHTML = `<b>why:</b> ${esc(d.why || "")}`;
+          }
+        }
+      });
+
+      // ---------------- events ----------------
       function renderEvents() {
         const route = [];
         runEvents.forEach((e) => {
@@ -510,16 +914,13 @@
           .map((a) => `<span class="chip" style="background:${actorColor(a)}">${esc(a)}</span>`)
           .join('<span class="arrow">→</span>');
         $("events").innerHTML = runEvents
+          .filter((e) => e.type !== "agent.started")
           .map((e) => {
-            const p = { ...e.payload };
-            delete p._prev_seq;
+            const r = readable(e);
             return `<div class="ev" data-id="${e.id}"><span class="seq">#${e.seq}</span><span><span class="chip" style="background:${actorColor(e.actor)}">${esc(e.actor)}</span><div class="type">${esc(e.type)}</div></span>
-  <span>${esc(e.summary)}${e.refs.length ? `<div class="small">${e.refs.map(esc).join(" · ")}</div>` : ""}</span>
-  <details><summary class="small">payload</summary><pre>${esc(JSON.stringify(p, null, 1))}</pre></details></div>`;
+  <span>${r.line}${r.detail ? `<details><summary class="small">details</summary>${r.detail}</details>` : ""}</span></div>`;
           })
           .join("");
-        const box = $("events");
-        box.scrollTop = box.scrollHeight;
       }
       $("events").addEventListener("click", (e) => {
         const row = e.target.closest(".ev");
@@ -530,35 +931,192 @@
         highlight(ev ? ev.refs.concat(ev.case_id ? [ev.case_id] : []) : [], ev);
       });
 
+      // ---------------- knowledge graph: 2D (cytoscape) / 3D (3d-force-graph) / All ----------------
+      let view = "2d",
+        scopeAll = false,
+        fg = null,
+        hl3 = new Set();
+      const SIZE = {
+        City: 9,
+        Property: 8,
+        Building: 7,
+        Case: 9,
+        Unit: 6,
+        Email: 5,
+        Team: 4,
+        CaseType: 4,
+        Knowledge: 4,
+        SmartLock: 4,
+        Decision: 4,
+        Fact: 2,
+        Reservation: 2,
+        Job: 1.5,
+        Amenity: 1.2,
+      };
+      const NAMED = new Set([
+        "City",
+        "Property",
+        "Building",
+        "Unit",
+        "Case",
+        "Email",
+        "Team",
+        "CaseType",
+      ]);
+      function risk(n) {
+        const p = n.props || {};
+        if (n.label === "Knowledge" && p.stale) return "outdated: " + p.stale;
+        if (n.label === "SmartLock" && Number(p.battery) > 0 && Number(p.battery) < 20)
+          return "battery " + p.battery + "%";
+        if (n.label === "Email" && p.read === "False") return "unread";
+        if (n.label === "Amenity" && p.status && p.status !== "operational") return p.status;
+        return "";
+      }
+      function nodeColor(n) {
+        if (hl3.size && !hl3.has(n.id)) return "#d9d9d2";
+        return risk(n) ? "#ff3b30" : LABEL_COLORS[n.label] || "#999";
+      }
+      function showNode(n) {
+        const r = risk(n);
+        $("gsel").innerHTML =
+          `<b>${esc(n.label)}</b> ${esc(n.name)}${r ? ` · <b style="color:#ff3b30">${esc(r)}</b>` : ""}<br>` +
+          Object.entries(n.props || {})
+            .slice(0, 8)
+            .map(([k, v]) => `${esc(k)}: ${esc(v)}`)
+            .join(" · ");
+      }
+      function render3D(g) {
+        if (!window.ForceGraph3D) {
+          $("gsel").textContent = "Loading the 3D view…";
+          window.addEventListener("graph3d-ready", () => render3D(g), { once: true });
+          return;
+        }
+        const keep = new Set(g.nodes.filter((n) => n.label !== "Event").map((n) => n.id));
+        const data = {
+          nodes: g.nodes.filter((n) => keep.has(n.id)).map((n) => ({ ...n })),
+          links: g.edges
+            .filter((e) => keep.has(e.source) && keep.has(e.target))
+            .map((e) => ({ source: e.source, target: e.target, type: e.type })),
+        };
+        const box = $("g3dbox");
+        const w = box.parentElement.clientWidth - 24,
+          h = Math.max(360, box.parentElement.clientHeight - 110);
+        if (!fg) {
+          fg = window
+            .ForceGraph3D()(box)
+            .width(w)
+            .height(h)
+            .backgroundColor("#f6f6f3")
+            .nodeVal((n) => (hl3.has(n.id) ? 3 : 1) * (SIZE[n.label] || 2))
+            .nodeColor(nodeColor)
+            .nodeOpacity(0.95)
+            .nodeLabel(
+              (n) => `${esc(n.label)}: ${esc(n.name)}${risk(n) ? " (" + esc(risk(n)) + ")" : ""}`,
+            )
+            .nodeThreeObjectExtend(true)
+            .nodeThreeObject((n) => {
+              if (!NAMED.has(n.label) && !risk(n)) return null;
+              const t = window.makeLabel(
+                (n.name || n.id).slice(0, 30),
+                risk(n) ? "#c0392b" : "#333",
+                n.label === "Case" || n.label === "City" || n.label === "Property" ? 9 : 6,
+              );
+              t.position.y = 10;
+              return t;
+            })
+            .linkColor((l) =>
+              ["AFFECTS", "SPAWNED", "BASED_ON", "FOLLOWS_PRECEDENT"].includes(l.type)
+                ? "#9fb94d"
+                : "#bdbdb5",
+            )
+            .linkOpacity(0.55)
+            .linkDirectionalArrowLength(2.5)
+            .linkDirectionalArrowRelPos(1)
+            .linkDirectionalParticles((l) =>
+              ["AFFECTS", "SPAWNED", "BASED_ON"].includes(l.type) ? 2 : 0,
+            )
+            .linkDirectionalParticleWidth(1.5)
+            .cooldownTicks(120)
+            .onEngineStop(() => {
+              if (!fg.__fitted) fg.zoomToFit(600, 20);
+              fg.__fitted = true;
+            })
+            .onNodeClick((n) => {
+              const r = 1 + 90 / Math.max(1, Math.hypot(n.x, n.y, n.z));
+              fg.cameraPosition({ x: n.x * r, y: n.y * r, z: n.z * r }, n, 900);
+              showNode(n);
+            });
+        }
+        fg.__fitted = false;
+        fg.width(w).height(h).graphData(data);
+        $("gsel").textContent =
+          `${data.nodes.length} nodes, ${data.links.length} links. Click a node to fly to it.`;
+      }
+      function highlight3D(ids, ev) {
+        hl3 = new Set(ids);
+        if (fg) fg.nodeColor(nodeColor).nodeVal(fg.nodeVal());
+        if (ev)
+          $("gsel").innerHTML =
+            `<b>${esc(ev.type)}</b> by ${esc(ev.actor)} touched ${ids.length} node(s)`;
+      }
+      function setView(v) {
+        view = v;
+        $("g2dBtn").classList.toggle("sel", v === "2d");
+        $("g3dBtn").classList.toggle("sel", v === "3d");
+        $("cy").style.display = v === "2d" ? "" : "none";
+        $("g3dbox").style.display = v === "3d" ? "" : "none";
+        renderGraph();
+      }
+      $("g2dBtn").onclick = () => setView("2d");
+      $("g3dBtn").onclick = () => setView("3d");
+      $("gAllBtn").onclick = () => {
+        scopeAll = !scopeAll;
+        $("gAllBtn").classList.toggle("sel", scopeAll);
+        renderGraph();
+      };
+
       async function renderGraph() {
-        const g = await api(caseId ? `/api/graph?case_id=${caseId}` : `/api/graph?run_id=${runId}`);
+        if (!scopeAll && !caseId && !runId) return;
+        const g = await api(
+          scopeAll
+            ? "/api/graph?scope=all"
+            : caseId
+              ? `/api/graph?case_id=${encodeURIComponent(caseId)}`
+              : `/api/graph?run_id=${encodeURIComponent(runId)}`,
+        );
         if (g.disabled) {
-          $("gsel").textContent = "Neo4j is not connected (GRAPH_ENABLED / NEO4J_PASSWORD).";
+          $("gsel").textContent = "The knowledge graph is not available.";
           return;
         }
         const labels = [...new Set(g.nodes.map((n) => n.label))];
-        $("legend").innerHTML = labels
-          .map(
-            (l) => `<span><i style="background:${LABEL_COLORS[l] || "#999"}"></i>${esc(l)}</span>`,
-          )
-          .join("");
+        $("legend").innerHTML =
+          labels
+            .map(
+              (l) =>
+                `<span><i style="background:${LABEL_COLORS[l] || "#999"}"></i>${esc(l)}</span>`,
+            )
+            .join("") +
+          '<span><i style="background:#ff3b30"></i>risk (outdated, low battery, unread)</span>';
+        if (view === "3d") {
+          render3D(g);
+          return;
+        }
+        const keep = new Set(g.nodes.filter((n) => n.label !== "Event").map((n) => n.id));
         const els = [
           ...g.nodes
-            .filter((n) => n.label !== "Event")
+            .filter((n) => keep.has(n.id))
             .map((n) => ({
               data: {
                 id: n.id,
                 label: (n.name || n.id).slice(0, 28),
                 kind: n.label,
                 props: n.props,
+                pruned: n.props && n.props.pruned === "True",
+                risky: !!risk(n),
               },
             })),
           ...g.edges
-            .filter(
-              (e) =>
-                g.nodes.some((n) => n.id === e.source && n.label !== "Event") &&
-                g.nodes.some((n) => n.id === e.target && n.label !== "Event"),
-            )
+            .filter((e) => keep.has(e.source) && keep.has(e.target))
             .map((e, i) => ({
               data: { id: "e" + i, source: e.source, target: e.target, label: e.type },
             })),
@@ -582,7 +1140,12 @@
                 color: "#333",
               },
             },
-            { selector: "node[kind='Case']", style: { width: 26, height: 26, "font-weight": 700 } },
+            { selector: "node[kind='Case']", style: { width: 28, height: 28, "font-weight": 700 } },
+            {
+              selector: "node[kind='Decision']",
+              style: { shape: "diamond", width: 20, height: 20 },
+            },
+            { selector: "node[?risky]", style: { "background-color": "#ff3b30" } },
             {
               selector: "edge",
               style: {
@@ -597,23 +1160,86 @@
               },
             },
             {
-              selector: ".hl",
-              style: { "border-width": 4, "border-color": "#ddf299", width: 24, height: 24 },
+              selector: "edge[label='BASED_ON'], edge[label='FOLLOWS_PRECEDENT']",
+              style: { "line-color": "#9fb94d", "target-arrow-color": "#9fb94d", width: 1.6 },
             },
-            { selector: ".dim", style: { opacity: 0.25 } },
+            {
+              selector: ".hl",
+              style: { "border-width": 4, "border-color": "#ddf299", width: 26, height: 26 },
+            },
+            { selector: ".dim", style: { opacity: 0.2 } },
+            {
+              selector: "node[?pruned]",
+              style: {
+                opacity: 0.35,
+                "border-style": "dashed",
+                "border-width": 2,
+                "border-color": "#c8372d",
+              },
+            },
           ],
         });
-        cy.on("tap", "node", (e) => {
+        cy.on("tap", "node", async (e) => {
           const d = e.target.data();
-          $("gsel").innerHTML = `<b>${esc(d.kind)}</b> ${esc(d.label)}<br>${Object.entries(
-            d.props || {},
-          )
-            .slice(0, 8)
-            .map(([k, v]) => `${esc(k)}: ${esc(v)}`)
-            .join(" · ")}`;
+          const n = await api(`/api/graph/node/${encodeURIComponent(d.id)}`).catch(() => null);
+          const props = n ? n.props : d.props || {};
+          const pruned = props.pruned === "True";
+          $("gsel").innerHTML =
+            `<b>${esc(d.kind)}</b> ${esc(d.label)} <span class="tag">${esc(d.id)}</span>${risk({ label: d.kind, props }) ? ` <b style="color:#ff3b30">${esc(risk({ label: d.kind, props }))}</b>` : ""}${pruned ? ' <span class="bad">pruned: ' + esc(props.prune_reason || "") + "</span>" : ""}
+            ${kvTree(
+              Object.fromEntries(
+                Object.entries(props)
+                  .filter(([k]) => !["id", "name"].includes(k))
+                  .slice(0, 10),
+              ),
+            )}
+            ${
+              n
+                ? `<div class="row">
+              <button data-act="tag" data-tag="outdated">Tag outdated</button>
+              <button data-act="tag" data-tag="irrelevant">Tag irrelevant</button>
+              ${n.prunable ? `<button data-act="prune" data-mode="soft">${pruned ? "Re-prune" : "Prune (hide)"}</button>` : ""}
+              ${n.hard_deletable ? '<button data-act="prune" data-mode="hard">Delete branch</button>' : ""}
+              ${pruned ? '<button data-act="restore">Restore</button>' : ""}
+            </div><div class="small" id="actmsg"></div>`
+                : ""
+            }`;
+          $("gsel").dataset.node = d.id;
         });
       }
+      $("gsel").addEventListener("click", async (e) => {
+        const b = e.target.closest("button[data-act]");
+        if (!b) return;
+        const node_id = $("gsel").dataset.node;
+        try {
+          let out;
+          if (b.dataset.act === "tag")
+            out = await post("/api/graph/tag", { node_id, tag: b.dataset.tag, by: "dev" });
+          else if (b.dataset.act === "restore")
+            out = await post("/api/graph/restore", { node_id, tag: "restored", by: "dev" });
+          else {
+            if (b.dataset.mode === "hard" && b.dataset.armed !== "1") {
+              b.dataset.armed = "1";
+              b.textContent = "Click again to delete";
+              return;
+            }
+            out = await post("/api/graph/prune", {
+              node_id,
+              reason: "pruned from the UI by the dev team",
+              mode: b.dataset.mode,
+              by: "dev",
+            });
+          }
+          $("actmsg").textContent = "Done: " + JSON.stringify(out).slice(0, 160);
+          renderGraph();
+          renderStats();
+          renderBranches();
+        } catch (err) {
+          $("actmsg").textContent = "Refused: " + err.message;
+        }
+      });
       function highlight(ids, ev) {
+        if (view === "3d") return highlight3D(ids, ev);
         if (!cy) return;
         cy.elements().removeClass("hl dim");
         if (!ids.length) return;
@@ -622,20 +1248,52 @@
         hit.removeClass("dim").addClass("hl");
         hit.connectedEdges().removeClass("dim");
         $("gsel").innerHTML =
-          `<b>${esc(ev.type)}</b> by ${esc(ev.actor)} touched ${hit.length} node(s): ${ids.map(esc).join(", ")}`;
+          `<b>${esc(ev.type)}</b> by ${esc(ev.actor)}: ${hit.length} of ${ids.length} node(s) on screen`;
       }
 
+      // ---------------- graph growth and hygiene ----------------
+      async function renderStats() {
+        const s = await api("/api/graph/stats").catch(() => null);
+        if (!s) return ($("gstats").textContent = "Growth numbers need Neo4j.");
+        const l3 = s.nodes.filter((n) =>
+          ["Case", "Event", "Fact", "Decision", "Message"].includes(n.label),
+        );
+        $("gstats").innerHTML =
+          "Graph growth: " +
+          l3
+            .map((n) => `${esc(n.label)} ${n.n}${n.pruned ? ` (${n.pruned} pruned)` : ""}`)
+            .join(" · ") +
+          " · learning edges: " +
+          s.learning_edges.map((r) => `${esc(r.type)} ${r.n}`).join(" · ");
+      }
+      $("cands").onclick = async () => {
+        const c = await api("/api/graph/candidates").catch((e) => ({ error: e.message }));
+        if (c.error) return ($("candbox").textContent = c.error);
+        $("candbox").innerHTML = c.length
+          ? `<ol class="kvl">${c.map((x) => `<li><span class="tag">${esc(x.label)}</span> ${esc(x.name || x.id)} — ${esc(x.reason)} <span class="mut">(${esc(x.rule)})</span></li>`).join("")}</ol><button id="applyPrune">Prune all ${c.length} (soft, restorable)</button>`
+          : "No candidates under the current policy.";
+        const ap = $("applyPrune");
+        if (ap)
+          ap.onclick = async () => {
+            const r = await post("/api/graph/prune/auto", { dry_run: false, by: "policy" });
+            $("candbox").textContent = `Pruned ${r.pruned.length} node(s).`;
+            renderGraph();
+            renderStats();
+          };
+      };
+
+      // ---------------- decision evolution ----------------
       async function renderEvolution() {
         if (!caseId) {
           $("evo").innerHTML =
             '<h2>Decision evolution</h2><div class="small">Operator questions do not open a case.</div>';
           return;
         }
-        const evo = await api(`/api/cases/${caseId}/evolution`);
+        const evo = await api(`/api/cases/${encodeURIComponent(caseId)}/evolution`);
         if (!evo.length) return;
         const row = (i) => {
           const v = evo[i].view;
-          return `<b>${esc(evo[i].type)}</b> → status <b>${esc(v.status)}</b> · ${esc(v.case_type || "")} · <b>${esc(v.priority || "")}</b> · scope <b>${esc(v.scope)}</b>${v.scope_id ? " (" + esc(v.scope_id) + ")" : ""} · ${v.jobs.length} job(s) · ${v.conflicts.length} conflict(s) · ${v.steps.filter((s) => s.status === "blocked").length} blocked step(s)<div class="small">why: ${v.because.slice(-3).map(esc).join(" | ")}</div>`;
+          return `<b>${esc(evo[i].type)}</b> → status <b>${esc(v.status)}</b> · ${esc(v.case_type || "")} · <b>${esc(v.priority || "")}</b> · scope <b>${esc(v.scope)}</b> · ${v.jobs.length} job(s) · ${v.steps.filter((s) => s.status === "blocked").length} blocked<div class="small">why: ${v.because.slice(-3).map(esc).join(" | ")}</div>`;
         };
         $("evo").innerHTML =
           `<h2>Decision evolution: ${esc(caseId)}</h2><input type="range" id="scrub" min="0" max="${evo.length - 1}" value="${evo.length - 1}"><div id="scrubv"></div>
@@ -646,23 +1304,19 @@
           document
             .querySelectorAll("#evo tr")
             .forEach((t) => t.classList.toggle("cur", +t.dataset.i === i));
-          const upto = runEvents.filter((e) => e.seq <= evo[i].seq).flatMap((e) => e.refs);
-          highlight([...new Set(upto.concat([caseId]))], {
-            type: evo[i].type,
-            actor: "projection",
-          });
         };
         $("scrub").oninput = upd;
         upd();
       }
 
+      // ---------------- cases ----------------
       async function renderCases() {
         const cs = await api("/api/cases");
         $("cases").innerHTML = cs.length
           ? cs
               .map(
                 (c) =>
-                  `<div style="padding:4px 0;border-bottom:1px solid var(--line);cursor:pointer" data-case="${c.id}"><b>${esc(c.id)}</b> ${esc(c.case_type || "")} · ${esc(c.priority || "")} · ${esc(c.status)} · scope ${esc(c.scope)}<div class="small">${c.reservations.map(esc).join(", ")} · jobs ${c.jobs.length}${c.linked_cases.length ? " · linked " + c.linked_cases.map(esc).join(", ") : ""}</div></div>`,
+                  `<div style="padding:5px 0;border-bottom:1px solid var(--line);cursor:pointer" data-case="${c.id}"><b>${esc(c.id)}</b> ${esc(c.case_type || "")} · ${esc(c.priority || "")} · ${esc(c.status)} · scope ${esc(c.scope)}<div class="small">${c.reservations.map(esc).join(", ")} · jobs ${c.jobs.length}${c.budget_eur != null ? ` · ${Math.round(c.committed_eur)}/${Math.round(c.budget_eur)} EUR` : ""}</div></div>`,
               )
               .join("")
           : "No cases yet.";
@@ -671,15 +1325,32 @@
         const d = e.target.closest("[data-case]");
         if (!d) return;
         caseId = d.dataset.case;
-        runEvents = await api(`/api/events?case_id=${caseId}`);
+        runEvents = await api(`/api/events?case_id=${encodeURIComponent(caseId)}`);
         renderEvents();
-        await renderGraph();
-        await renderEvolution();
+        await Promise.all([renderBranches(), renderGraph(), renderEvolution()]);
       });
 
+      $("nav").innerHTML = nav("/");
+      const q = new URLSearchParams(location.search);
+      if (q.get("case")) {
+        caseId = q.get("case");
+        api(`/api/events?case_id=${encodeURIComponent(caseId)}`).then(async (evs) => {
+          runEvents = evs;
+          renderEvents();
+          await Promise.all([renderBranches(), renderGraph(), renderEvolution()]);
+        });
+      }
+      if (q.get("all") === "1") {
+        scopeAll = true;
+        $("gAllBtn").classList.add("sel");
+      }
+      if (q.get("view") === "3d") setView("3d");
+      else if (scopeAll) renderGraph();
       status();
+      loadGolden();
       loadRes();
       renderCases();
+      renderStats();
       setInterval(status, 15000);
     </script>
   </body>

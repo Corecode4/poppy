@@ -43,7 +43,9 @@ make up       # builds the image and starts neo4j, phoenix, seed, mcp-data, mcp-
 
 | URL                                  | What                                                                              |
 | ------------------------------------ | --------------------------------------------------------------------------------- |
-| http://localhost:8000                | UI: ask, event route, decision evolution, knowledge graph                         |
+| http://localhost:8000                | UI: golden scenarios, decision branches with checked evidence, 2D/3D/All graph    |
+| http://localhost:8000/trace          | Decision trace: handoffs between agents, token cost meter, guardrails             |
+| http://localhost:8000/tickets        | Ticket board: SLA, budget, vendors, drop-outs, golden eval, graph janitor         |
 | http://localhost:6006                | Phoenix traces (first login `admin@localhost` / `admin`, then set a new password) |
 | http://localhost:7474                | Neo4j browser (user `neo4j`, password in `.env`)                                  |
 | http://localhost:8101/mcp, :8102/mcp | MCP servers (connect any MCP client)                                              |
@@ -57,6 +59,8 @@ as fixed steps, the playbook's default order and reply templates. The demo then 
 
 ## Try it
 
+0. On the main page, pick a golden scenario card (G01 to G12) and press "Run scenario". The panel shows the reply,
+   the golden checks (✔/✖) and the best answer; the decision branches show every reference behind each decision.
 1. Guest message as Sarah (`[S04] Sarah · Lindenhof Balcony 21`): "The shower is cold, no hot water since this
    morning." This opens a case and creates one job for property management. The detectors find the forwarded
    front-building heating email.
@@ -100,6 +104,16 @@ per table, foreign keys as joins, reviewed descriptions and four SQL attributes.
 
 ## Tests
 
-`make test` runs 13 tests without keys or containers: the hierarchy, guest-safe views, guards, the classifier, the
+`make test` runs 35 tests without keys or containers: the hierarchy, guest-safe views, guards, the classifier, the
 detectors (9% lock, washing machine conflict, Kanalblick 1.2 double booking), the projection, and end-to-end API
 flows (two guests → one building incident with one job, input validation, operator questions).
+
+## Quality loop
+
+- `make eval`: golden scenarios (`spare_key/golden.yaml`, best answers in `docs/GOLDEN.md`) against the running
+  stack; results in Phoenix (dataset `spare-key-golden`, one experiment per run). A low score runs the graph janitor
+  and memory compaction. `make eval-offline` runs the same set without keys or containers.
+- `make janitor` (`JANITOR_DRY=true` to preview): the graph janitor agent soft-prunes outdated or irrelevant
+  branches; it also runs every 30 minutes (`guardrails.yaml`, `janitor.interval_minutes`).
+- Vendor drop-out: `POST /api/jobs/{job_id}/disruption` with `kind` `sick`, `cancelled`, `no_show` or `delayed`.
+- Ticket budget: `budget_eur` on `/api/ask`, or `POST /api/cases/{id}/budget`.
