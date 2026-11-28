@@ -2,7 +2,11 @@ import { createClient } from '@libsql/client';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 export function openDatabase(env) {
-  const client = createClient({ url: `file:${env.DB_PATH || 'data/poppy.sqlite'}` });
+  const remoteUrl = String(env.TURSO_DATABASE_URL || '').trim();
+  if (remoteUrl && !env.TURSO_AUTH_TOKEN) throw new Error('Poppy database token is missing.');
+  const client = createClient(remoteUrl
+    ? { url: remoteUrl, authToken: env.TURSO_AUTH_TOKEN }
+    : { url: `file:${env.DB_PATH || 'data/poppy.sqlite'}` });
   const active = new AsyncLocalStorage();
   const execute = (sql, args) => (active.getStore() || client).execute({ sql, args });
   return {
