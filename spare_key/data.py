@@ -22,13 +22,13 @@ REPLACED = re.compile(
 )
 
 
-def _read(path: Path) -> list[dict] | dict:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
 def _norm(text: str) -> str:
     t = (text or "").lower().replace("straße", "str").replace("strasse", "str").replace("str.", "str")
     return re.sub(r"\s+", " ", t)
+
+
+def _read(path: Path) -> list[dict] | dict:
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _known_codes(locks: dict, pack: "DataPack") -> frozenset[str]:

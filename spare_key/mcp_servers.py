@@ -33,6 +33,7 @@ for fn in (
     t.past_cases_for_unit,
     t.ontology_lookup,
     t.list_teams,
+    t.similar_cases,
 ):
     data_server.tool(fn, annotations=READ_ONLY)
 

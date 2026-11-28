@@ -32,6 +32,8 @@ class Category:
     runner_up: str | None
     urgency: str | None = None
     probabilities: dict[str, float] | None = None
+    input_tokens: int = 0
+    cost_usd: float | None = None
 
 
 def keyword_classify(text: str) -> Category:
@@ -97,13 +99,15 @@ class _JevAnswer(BaseModel):
 
 class _JevResponse(BaseModel):
     answers: dict[str, _JevAnswer] = {}
+    usage: dict | None = None
 
 
 def jev_request(text: str) -> dict:
+    """`text` may hold earlier conversation lines before the latest message (see memory.classifier_text)."""
     criteria = {name: f"{ct['label']}. Signals: {', '.join(ct['keywords'][:10])}" for name, ct in case_types().items()}
     return {
         "model": SETTINGS.jev_model,
-        "state": text[:4000],
+        "state": text[-4000:],
         "questions": {
             "case_type": {
                 "type": "choice",
@@ -152,6 +156,8 @@ def jev_classify(text: str, client: httpx.Client | None = None) -> Category | No
         runner_up=ranked[1][0] if len(ranked) > 1 else None,
         urgency=urg.choice if urg and urg.type == "choice" and urg.choice in URGENCY else None,
         probabilities=dict(ranked[:4]) or None,
+        input_tokens=int((body.usage or {}).get("input_tokens") or 0),
+        cost_usd=(body.usage or {}).get("cost"),
     )
 
 

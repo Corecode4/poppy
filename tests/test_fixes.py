@@ -70,10 +70,19 @@ def test_message_time_drives_night_and_due_times(client):
             "at": "2026-11-28T23:47:00+01:00",
         },
     ).json()
-    assert "Sun 00:47" in late["answer"]  # next update one hour after the message, not after the 10:00 snapshot
+    # the update time follows the message time (23:47), moved into Guest Communication's shift (07:00-23:00);
+    # from the 10:00 snapshot it would have been "today 11:00"
+    assert "07:30" in late["answer"] and "11:00" not in late["answer"], late["answer"]
     case = next(c for c in client.get("/api/cases").json() if c["id"] == late["case_id"])
     assert any(j["category"] == "access" for j in case["jobs"])
     bad = client.post(
         "/api/ask", json={"role": "guest", "reservation_id": DANIEL, "text": "hi there", "at": "2026-11-28T23:47"}
     )
     assert bad.status_code == 422  # a time without a timezone is rejected
+
+
+def test_template_reply_names_each_kind_of_step_once():
+    from spare_key.agents import fallback_reply
+
+    reply = fallback_reply("en", "Daniel", ["create_job", "create_job", "reply_guest"], "tomorrow 07:30")
+    assert reply.count("A technician request is open.") == 1, reply

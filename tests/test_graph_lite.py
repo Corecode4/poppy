@@ -53,6 +53,29 @@ def test_jobs_from_the_morning_check_hang_off_their_cases_and_teams(client):
     assert not any(n["label"] == "Event" for n in g["nodes"]), "the overview leaves single events out"
 
 
+def test_decision_branches_check_every_reference(client):
+    run = _ask(client, SARAH, "The shower is cold, no hot water since this morning")
+    b = client.get(f"/api/cases/{run['case_id']}/branches").json()
+    assert b["decisions"] and b["summary"]["decisions"] == len(b["decisions"])
+    refs = [r for d in b["decisions"] for r in d["refs"]]
+    assert refs and all("verified" in r for r in refs)
+    assert any(r["verified"] for r in refs), "references resolve in the in-memory graph"
+    reply = next(d for d in b["decisions"] if d["step"] == "reply_guest")
+    assert reply["checks"], "the reply decision carries the reviewer's claim checks"
+    assert client.get("/api/cases/nope/branches").status_code == 422
+    assert client.get("/api/cases/case-000000/branches").status_code == 404
+
+
+def test_golden_check_scores_a_dashboard_run(client):
+    run = client.post(
+        "/api/ask",
+        json={"reservation_id": "rsv-c3c3c18f9dec", "text": "The washing machine is broken.", "budget_eur": 100},
+    ).json()
+    out = client.post("/api/eval/check", json={"golden_id": "G12", "run_ids": [run["run_id"]]}).json()
+    assert 0 <= out["score"] <= 1 and out["checks"] and out["best_answer"]
+    assert client.post("/api/eval/check", json={"golden_id": "X1", "run_ids": ["r"]}).status_code == 422
+
+
 def test_graph_never_shows_codes(client):
     client.post("/api/morning-check")
     _ask(client, SARAH, "The shower is cold, no hot water since this morning")

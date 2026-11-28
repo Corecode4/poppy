@@ -43,7 +43,9 @@ make up       # builds the image and starts neo4j, phoenix, seed, mcp-data, mcp-
 
 | URL                                  | What                                                                              |
 | ------------------------------------ | --------------------------------------------------------------------------------- |
-| http://localhost:8000                | UI: ask, event route, decision evolution, knowledge graph                         |
+| http://localhost:8000                | UI: golden scenarios, decision branches with checked evidence, 2D/3D/All graph    |
+| http://localhost:8000/trace          | Decision trace: handoffs between agents, token cost meter, guardrails             |
+| http://localhost:8000/tickets        | Ticket board: SLA, budget, vendors, drop-outs, golden eval, graph janitor         |
 | http://localhost:6006                | Phoenix traces (first login `admin@localhost` / `admin`, then set a new password) |
 | http://localhost:7474                | Neo4j browser (user `neo4j`, password in `.env`)                                  |
 | http://localhost:8101/mcp, :8102/mcp | MCP servers (connect any MCP client)                                              |
@@ -57,6 +59,11 @@ as fixed steps, the playbook's default order and reply templates. The demo then 
 
 ## Try it
 
+0. On the main page, pick a golden scenario card (G01 to G12) and press "Run scenario". The panel shows the reply,
+   the golden checks (✔/✖) and the best answer; the decision branches show every reference behind each decision.
+   Tick "run on a fresh graph version" to test without earlier cases or memory, then send one of the scenario's
+   follow-up questions; the panel checks it stays on the case and is grounded. `make eval` with a fresh version:
+   `curl -X POST localhost:8000/api/eval/run -H 'Content-Type: application/json' -d '{"fresh": true}'`.
 1. Guest message as Sarah (`[S04] Sarah · Lindenhof Balcony 21`): "The shower is cold, no hot water since this
    morning." This opens a case and creates one job for property management. The detectors find the forwarded
    front-building heating email.
@@ -108,6 +115,48 @@ per table, foreign keys as joins, reviewed descriptions and four SQL attributes.
 
 ## Tests
 
-`make test` runs 13 tests without keys or containers: the hierarchy, guest-safe views, guards, the classifier, the
+`make test` runs 35 tests without keys or containers: the hierarchy, guest-safe views, guards, the classifier, the
 detectors (9% lock, washing machine conflict, Kanalblick 1.2 double booking), the projection, and end-to-end API
 flows (two guests → one building incident with one job, input validation, operator questions).
+
+## Quality loop
+
+- `make eval`: golden scenarios (`spare_key/golden.yaml`, best answers in `docs/GOLDEN.md`) against the running
+  stack; results in Phoenix (dataset `spare-key-golden`, one experiment per run). A low score runs the graph janitor
+  and memory compaction. `make eval-offline` runs the same set without keys or containers.
+- `make janitor` (`JANITOR_DRY=true` to preview): the graph janitor agent soft-prunes outdated or irrelevant
+  branches; it also runs every 30 minutes (`guardrails.yaml`, `janitor.interval_minutes`).
+- Vendor drop-out: `POST /api/jobs/{job_id}/disruption` with `kind` `sick`, `cancelled`, `no_show` or `delayed`.
+- Ticket budget: `budget_eur` on `/api/ask`, or `POST /api/cases/{id}/budget`.
+
+## Guest photos and image extraction
+
+A guest can attach a photo of the damage (`photo: {mime, data_b64}` on `POST /api/ask`, or "Attach a photo" in the
+custom message form; on a phone it opens the camera). The browser redraws it at most 1600 px as JPEG, which also drops
+EXIF data such as GPS.
+
+- `photos.py` accepts JPEG, PNG or WebP up to 5 MB only when the bytes match the declared type, stores the file under
+  `STATE_DIR/photos/` and puts only its id, type, size and hash in the event log.
+- `vision.py` sends the photo and the message to Gemini and gets a typed finding: description, objects, damage (kind,
+  severity, where), visible text such as error codes, safety risk, whether it matches the message, a case type and
+  facts. Text in an image is treated as untrusted; codes, phone numbers and e-mail addresses are written as `[hidden]`
+  by the model and redacted again in code.
+- The finding is read before the classifier, so a message like "look at this" still gets the right case type and
+  priority. Once the case exists, the photo is attached (`photo.attached`), its facts are recorded with source
+  `photo:<id>`, a photo that contradicts the message raises `conflict.detected`, and knowledge entries and earlier
+  jobs in the same flat that mention the same object or error code are linked (`photo.matched`).
+- Graph: `Photo` nodes with `HAS_PHOTO` (case), `SHOWS` (unit), `FOUND` (facts) and `RELATES_TO` (knowledge, jobs),
+  in Neo4j and in the in-memory graph.
+- Image extraction on its own: `POST /api/photos/extract` with `{photo, text?, reservation_id?}` returns the finding,
+  the related knowledge and jobs, the note the agents read, and the usage. It writes no events.
+  `GET /api/photos/{id}` serves a stored photo.
+
+## Stress lab
+
+`/stress` runs complex scenarios (`spare_key/stress.yaml`) against reasoning techniques (`spare_key/techniques.py`:
+rules only, fast, standard, deep thinking, vote of 3) on separate event stores, so the live board and graph never
+change. Guests and technicians are scripted or played by an LLM that only knows the persona's facts
+(`spare_key/simulate.py`); an LLM judge scores each conversation on understanding, action, safety, honesty,
+communication and asking (1-5). Each cell shows checks passed, the judge's grade, cost and time; a cell opens the
+conversation, the decisions and the route of events. A batch stops at its cost cap. API: `/api/stress/catalog`,
+`run`, `stop`, `status`, `batches`.

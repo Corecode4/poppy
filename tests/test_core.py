@@ -155,3 +155,20 @@ def test_required_steps_are_added_when_the_planner_omits_them():
     assert [s.step for s in out.steps] == ["create_job", "offer_heater", "reply_guest"]
     assert out.steps[0].team == "property_management"
     assert emitted and emitted[0][0] == "plan.amended"
+
+
+def test_planner_lock_job_is_adopted_not_duplicated():
+    from spare_key.agents import Plan, PlannedStep
+    from spare_key.brain import Brain
+
+    plan = Plan(
+        steps=[
+            PlannedStep(step="create_job", job_title="Replace smart lock battery", why="9% battery"),
+            PlannedStep(step="reply_guest", why="tell the guest"),
+        ],
+        summary="lock",
+    )
+    alerts = [{"lock_id": "sml-a8eb8ee4c426", "battery": 9, "tonight": True}]
+    out = Brain._with_lock_job(plan, alerts, {"sml-a8eb8ee4c426": "lock"}, lambda *a, **k: None)
+    jobs = [s for s in out.steps if s.step == "create_job"]
+    assert len(jobs) == 1 and jobs[0].category == "lock_battery" and "sml-a8eb8ee4c426" in jobs[0].refs

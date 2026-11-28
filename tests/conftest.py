@@ -18,7 +18,9 @@ def client():
     from fastapi.testclient import TestClient
 
     from spare_key.api import app
+    from spare_key.graph import graph
 
     with TestClient(app) as c:
-        c.post("/api/reset")
+        c.app.state.store.wipe()
+        graph().gv = "v1"
         yield c

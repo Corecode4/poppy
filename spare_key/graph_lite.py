@@ -4,6 +4,7 @@ Laptops without Docker, tests and demos get the same `/api/graph` answers: Arbio
 types (L2), and the cases, events, facts and jobs the brain writes (L3), rebuilt from the event log on every call.
 Two relations go beyond the Neo4j seed and are added there too: e-mails CONCERN the units their address points at,
 and knowledge entries carry a `stale` reason when a later repair or the unit data contradicts them.
+Decisions (`decision.recorded`) become Decision nodes with BASED_ON / FOLLOWS_PRECEDENT edges, as in Neo4j.
 """
 
 from functools import cache
@@ -145,6 +146,34 @@ class LiteGraph:
                 edge(fid, ev.id, "RECORDED_BY")
                 for ref in ev.refs:
                     edge(fid, ref, "ABOUT")
+                if str(p.get("source") or "").startswith("photo:"):
+                    edge(str(p["source"]), fid, "FOUND")
+            elif ev.type == "photo.analysed" and p.get("photo_id"):
+                ph = f"photo:{p['photo_id']}"
+                damage = "; ".join(
+                    f"{d.get('item')} ({d.get('kind')}, {d.get('severity')})" for d in p.get("damage") or []
+                )
+                nodes[ph] = {
+                    "id": ph,
+                    "name": str(p.get("description") or "photo")[:60],
+                    "label": "Photo",
+                    "props": {
+                        "description": str(p.get("description") or ""),
+                        "matches_text": str(p.get("matches_text")),
+                        "safety_risk": str(bool(p.get("safety_risk"))),
+                        "damage": damage,
+                        "visible_text": ", ".join(str(x) for x in p.get("visible_text") or []),
+                    },
+                }
+                edge(ph, ev.id, "RECORDED_BY")
+                for ref in ev.refs:
+                    if ref.startswith("unt-"):
+                        edge(ph, ref, "SHOWS")
+            elif ev.type == "photo.attached" and p.get("photo_id"):
+                edge(ev.case_id, f"photo:{p['photo_id']}", "HAS_PHOTO")
+            elif ev.type == "photo.matched" and p.get("photo_id"):
+                for ref in ev.refs:
+                    edge(f"photo:{p['photo_id']}", ref, "RELATES_TO")
             elif ev.type == "job.created" and p.get("job_id"):
                 jid, team = p["job_id"], f"team:{p.get('team')}"
                 nodes[jid] = {
@@ -158,6 +187,17 @@ class LiteGraph:
                 nodes.setdefault(team, {"id": team, "name": p.get("team"), "label": "Team", "props": {}})
                 edge(ev.case_id, jid, "SPAWNED")
                 edge(jid, team, "ASSIGNED_TO")
+            elif ev.type == "decision.recorded" and ev.case_id:
+                did = f"dec:{ev.id}"
+                nodes[did] = {
+                    "id": did,
+                    "name": f"{p.get('step')} {p.get('outcome')}",
+                    "label": "Decision",
+                    "props": {k: str(p.get(k)) for k in ("step", "outcome", "why", "ref_source") if p.get(k)},
+                }
+                edge(ev.case_id, did, "DECIDED")
+                for ref in p.get("refs") or []:
+                    edge(did, ref, "FOLLOWS_PRECEDENT" if ref in (p.get("precedents") or []) else "BASED_ON")
         return nodes, edges
 
     @staticmethod
@@ -179,6 +219,7 @@ class LiteGraph:
         mine = [e for e in events if e.case_id == case_id]
         ids = {case_id}
         ids |= {b for a, b, t in edges if a == case_id and nodes.get(b, {}).get("label") != "Event"}
+        ids |= {b for a, b, t in edges if a in ids and t in ("FOUND", "RELATES_TO", "SHOWS")}  # what a photo shows
         ids |= {ref for e in mine for ref in e.refs if ref in nodes}
         for _ in range(3):
             ids |= {b for a, b, t in edges if t == "PART_OF" and a in ids}

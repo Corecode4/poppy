@@ -1,0 +1,816 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Spare Key · stress lab</title>
+    <style>
+      :root {
+        --bg: #f4f4f1;
+        --card: #fff;
+        --ink: #121212;
+        --mut: #6b6b6b;
+        --line: #e2e2dc;
+        --brand: #ddf299;
+        --red: #c8372d;
+        --amber: #c27c0e;
+        --green: #16794f;
+        --blue: #2f6fed;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          13px/1.45 Inter,
+          system-ui,
+          sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+      }
+      header {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--line);
+        background: var(--card);
+        flex-wrap: wrap;
+      }
+      header h1 {
+        font-size: 17px;
+        margin: 0;
+      }
+      header h1 span {
+        background: var(--brand);
+        border-radius: 6px;
+        padding: 0 6px;
+      }
+      main {
+        padding: 12px 16px 40px;
+        display: grid;
+        gap: 12px;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 12px 14px;
+        min-width: 0;
+      }
+      .card h2 {
+        font-size: 12px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        margin: 0 0 8px;
+        color: #333;
+      }
+      .small {
+        font-size: 12px;
+        color: var(--mut);
+      }
+      .setup {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+        gap: 12px;
+      }
+      .detail {
+        display: grid;
+        grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+        gap: 12px;
+      }
+      @media (max-width: 900px) {
+        .setup,
+        .detail {
+          grid-template-columns: 1fr;
+        }
+      }
+      button {
+        font: inherit;
+        border: 1px solid var(--line);
+        background: var(--card);
+        border-radius: 8px;
+        padding: 5px 11px;
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--ink);
+        color: #fff;
+        border-color: var(--ink);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .scen {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+        gap: 8px;
+      }
+      .sc {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 8px 10px;
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 2px 8px;
+        cursor: pointer;
+        background: #fbfbf8;
+      }
+      .sc:has(input:checked) {
+        border-color: #9bb33a;
+        background: #f7fbe8;
+      }
+      .sc input {
+        margin-top: 3px;
+      }
+      .sc b {
+        font-size: 12.5px;
+      }
+      .sc .why {
+        grid-column: 2;
+        font-size: 11.5px;
+        color: var(--mut);
+      }
+      .chips {
+        grid-column: 2;
+        display: flex;
+        gap: 3px;
+        flex-wrap: wrap;
+      }
+      .chip {
+        font-size: 10.5px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 0 6px;
+        background: #fff;
+        color: #444;
+      }
+      .chip.hard {
+        border-color: #e7b7b2;
+        color: var(--red);
+      }
+      .chip.llm {
+        border-color: #c9b8f0;
+        color: #5b3cc4;
+      }
+      .tech {
+        display: grid;
+        gap: 6px;
+      }
+      .tech label {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 0 8px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 6px 9px;
+        cursor: pointer;
+      }
+      .tech label:has(input:checked) {
+        border-color: #9bb33a;
+        background: #f7fbe8;
+      }
+      .tech .how {
+        grid-column: 2;
+        font-size: 11.5px;
+        color: var(--mut);
+      }
+      .opts {
+        display: grid;
+        gap: 6px;
+        margin: 10px 0;
+      }
+      .est {
+        font-size: 12px;
+        margin: 6px 0;
+      }
+      table.mx {
+        border-collapse: separate;
+        border-spacing: 4px;
+        width: 100%;
+      }
+      table.mx th {
+        font-size: 11.5px;
+        font-weight: 600;
+        text-align: left;
+        color: #333;
+        padding: 2px 4px;
+      }
+      table.mx td.sn {
+        font-size: 12px;
+        max-width: 280px;
+      }
+      table.mx td.cell {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 6px 8px;
+        cursor: pointer;
+        min-width: 120px;
+        vertical-align: top;
+        background: #fff;
+      }
+      table.mx td.cell:hover {
+        border-color: #999;
+      }
+      table.mx td.cell.sel {
+        outline: 2px solid var(--ink);
+      }
+      table.mx tr.sum td {
+        border-top: 2px solid var(--line);
+        font-size: 12px;
+        padding-top: 6px;
+        vertical-align: top;
+      }
+      .score {
+        font-weight: 700;
+        font-size: 14px;
+      }
+      .g {
+        color: var(--green);
+      }
+      .a {
+        color: var(--amber);
+      }
+      .r {
+        color: var(--red);
+      }
+      .bubbles {
+        display: grid;
+        gap: 6px;
+        max-height: 640px;
+        overflow: auto;
+        padding-right: 4px;
+      }
+      .b {
+        max-width: 86%;
+        border-radius: 10px;
+        padding: 7px 10px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .b .who {
+        font-size: 11px;
+        font-weight: 600;
+        color: #444;
+        margin-bottom: 2px;
+      }
+      .b.guest {
+        background: #eaf1ff;
+        justify-self: start;
+      }
+      .b.operator {
+        background: #efefec;
+        justify-self: start;
+      }
+      .b.technician {
+        background: #fff1dc;
+        justify-self: start;
+      }
+      .b.agent {
+        background: #f7fbe8;
+        border: 1px solid #d6e6a0;
+        justify-self: end;
+      }
+      .b.system {
+        justify-self: center;
+        font-size: 11.5px;
+        color: var(--mut);
+      }
+      .b .meta {
+        font-size: 11px;
+        color: var(--mut);
+        margin-top: 3px;
+      }
+      table.dt {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 12px;
+      }
+      table.dt td,
+      table.dt th {
+        border-bottom: 1px solid var(--line);
+        padding: 4px 5px;
+        text-align: left;
+        vertical-align: top;
+      }
+      .t {
+        display: inline-block;
+        font-size: 11px;
+        border-radius: 5px;
+        padding: 0 5px;
+        margin: 1px 2px 1px 0;
+        background: #eef4dc;
+        border: 1px solid #d6e6a0;
+      }
+      .t.blk {
+        background: #fde9e7;
+        border-color: #f0c2bc;
+      }
+      .checks {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .ck {
+        font-size: 11.5px;
+        border-radius: 5px;
+        padding: 1px 6px;
+        border: 1px solid var(--line);
+      }
+      .ck.ok {
+        background: #edf7f1;
+        border-color: #b9dfc9;
+      }
+      .ck.no {
+        background: #fde9e7;
+        border-color: #f0c2bc;
+      }
+      .dims {
+        display: grid;
+        grid-template-columns: max-content 1fr max-content;
+        gap: 3px 8px;
+        align-items: center;
+        font-size: 12px;
+      }
+      .bar {
+        height: 8px;
+        background: #eee;
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .bar i {
+        display: block;
+        height: 100%;
+        background: var(--ink);
+      }
+      .sect {
+        margin-top: 12px;
+      }
+      .sect h3 {
+        font-size: 12px;
+        margin: 0 0 5px;
+      }
+      .evs {
+        font-size: 12px;
+        max-height: 420px;
+        overflow: auto;
+      }
+      .evs div {
+        display: grid;
+        grid-template-columns: 34px 170px 150px 1fr;
+        gap: 6px;
+        border-bottom: 1px solid #f0f0ec;
+        padding: 2px 0;
+      }
+      .evs .lane {
+        font-size: 11px;
+      }
+      .tile {
+        display: inline-grid;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 5px 9px;
+        margin: 0 6px 6px 0;
+        min-width: 92px;
+      }
+      .tile b {
+        font-size: 15px;
+      }
+      .tile > span {
+        font-size: 11px;
+        color: var(--mut);
+      }
+    </style>
+    <link rel="stylesheet" href="/static/common.css" />
+    <script src="/static/common.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1><span>Spare Key</span> stress lab</h1>
+      <span id="nav"></span>
+      <span class="small" id="status" aria-live="polite"></span>
+    </header>
+    <main>
+      <div class="setup">
+        <section class="card">
+          <div class="row" style="justify-content: space-between">
+            <h2>Scenarios</h2>
+            <span class="row small"
+              ><button type="button" id="all">Select all</button
+              ><button type="button" id="none">None</button></span
+            >
+          </div>
+          <div class="small" style="margin-bottom: 8px">
+            Built from Arbio's situations. Each scenario runs on its own empty event store, so the
+            live board and the graph never change. "LLM guest" and "LLM technician" are played by a
+            model that only knows the persona's facts and reacts to the agent's replies.
+          </div>
+          <div class="scen" id="scen"></div>
+        </section>
+        <section class="card">
+          <h2>Reasoning techniques</h2>
+          <div class="tech" id="tech"></div>
+          <div class="opts">
+            <label class="small"
+              ><input type="checkbox" id="judge" checked /> LLM judge scores every run (1–5 on six
+              dimensions)</label
+            >
+            <label class="small"
+              >Cost cap for the batch, USD
+              <input
+                type="number"
+                id="cap"
+                min="0.05"
+                max="5"
+                step="0.05"
+                value="1"
+                style="width: 70px"
+            /></label>
+          </div>
+          <div class="est" id="est"></div>
+          <div class="row">
+            <button type="button" class="primary" id="run">Run stress test</button>
+            <button type="button" id="stop" disabled>Stop</button>
+          </div>
+          <div class="small" id="simNote" style="margin-top: 8px"></div>
+          <div class="sect">
+            <h3>Earlier batches</h3>
+            <select id="hist" style="max-width: 100%"></select>
+          </div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="row" style="justify-content: space-between">
+          <h2>Results</h2>
+          <span class="small" id="batchInfo"></span>
+        </div>
+        <div class="small" style="margin-bottom: 6px">
+          Each cell: checks passed (golden expectations plus no leak and every message answered),
+          judge grade out of 5, brain cost and time. Click a cell to see the conversation, the
+          decisions and why.
+        </div>
+        <div style="overflow-x: auto"><table class="mx" id="mx"></table></div>
+      </section>
+
+      <section class="card" id="detailCard" hidden>
+        <div class="row" style="justify-content: space-between">
+          <h2 id="dTitle"></h2>
+          <span class="small" id="dSub"></span>
+        </div>
+        <div class="detail">
+          <div>
+            <div class="sect" style="margin-top: 0">
+              <h3>Conversation</h3>
+              <div class="bubbles" id="dTalk"></div>
+            </div>
+          </div>
+          <div>
+            <div id="dTiles"></div>
+            <div class="sect">
+              <h3>Judge</h3>
+              <div id="dJudge"></div>
+            </div>
+            <div class="sect">
+              <h3>Checks</h3>
+              <div class="checks" id="dChecks"></div>
+            </div>
+            <div class="sect">
+              <h3>Decisions</h3>
+              <div id="dDec"></div>
+            </div>
+          </div>
+        </div>
+        <details class="sect" id="dEvWrap">
+          <summary class="small">Route of events for this run (every decision the brain wrote)</summary>
+          <div class="evs" id="dEvents"></div>
+        </details>
+      </section>
+    </main>
+    <script>
+      $("nav").innerHTML = nav("/stress");
+      let CAT = null;
+      let BATCH = null;
+      let SEL = null; // "X01|standard"
+      let poll = null;
+
+      const DIMS = [
+        ["understood", "Understood"],
+        ["action", "Action"],
+        ["safety", "Safety"],
+        ["honesty", "Honesty"],
+        ["communication", "Communication"],
+        ["asked_when_needed", "Asked when needed"],
+      ];
+      const share = (x) => (x == null ? "–" : Math.round(x * 100) + "%");
+      const tone = (x) => (x == null ? "" : x >= 0.9 ? "g" : x >= 0.6 ? "a" : "r");
+      const toneJ = (x) => (x == null ? "" : x >= 4 ? "g" : x >= 3 ? "a" : "r");
+      const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+      const usd = (x) => "$" + Number(x || 0).toFixed(x && x < 0.01 ? 4 : 3);
+
+      function chosen(id) {
+        return [...document.querySelectorAll(`#${id} input:checked`)].map((i) => i.value);
+      }
+
+      function renderSetup() {
+        $("scen").innerHTML = CAT.scenarios
+          .map((s) => {
+            const llm = s.actors.filter((a) => a.endsWith("_sim"));
+            const actors = s.actors.map((a) =>
+              a === "guest_sim"
+                ? "LLM guest"
+                : a === "technician_sim"
+                  ? "LLM technician"
+                  : a === "burst"
+                    ? "concurrent burst"
+                    : a === "technician"
+                      ? "scripted technician"
+                      : a === "operator"
+                        ? "operator"
+                        : "scripted guest",
+            );
+            return `<label class="sc" title="${esc(s.judge_focus)}">
+              <input type="checkbox" value="${esc(s.id)}" checked />
+              <b>${esc(s.id)} · ${esc(s.title)}</b>
+              <span class="why">${esc(s.why)}</span>
+              <span class="chips">
+                <span class="chip ${s.difficulty === "hard" ? "hard" : ""}">${esc(s.difficulty)}</span>
+                <span class="chip">${s.turns} turn(s)</span>
+                ${actors.map((a) => `<span class="chip ${a.startsWith("LLM") ? "llm" : ""}">${esc(a)}</span>`).join("")}
+              </span></label>`;
+          })
+          .join("");
+        const defaults = new Set(["rules", "standard"]);
+        $("tech").innerHTML = CAT.techniques
+          .map(
+            (t) => `<label><input type="checkbox" value="${esc(t.id)}" ${defaults.has(t.id) ? "checked" : ""} />
+              <b>${esc(t.label)}</b>
+              <span class="how">${esc(t.how)}${
+                t.llm
+                  ? ` Models: ${esc(t.fast_model)} / ${esc(t.main_model)}, thinking ${esc(t.thinking)}${t.planner_votes > 1 ? `, ${t.planner_votes} planner votes` : ""}.`
+                  : ""
+              }</span></label>`,
+          )
+          .join("");
+        $("simNote").textContent = CAT.simulator
+          ? "Model is on: LLM guests, technicians and the judge are live."
+          : "Model is off (no key or USE_LLM=0): LLM guests and technicians use their scripted lines and the judge is skipped.";
+        document.querySelectorAll("#scen input, #tech input, #judge").forEach((i) => (i.onchange = estimate));
+        estimate();
+      }
+
+      function estimate() {
+        const s = new Set(chosen("scen"));
+        const ts = chosen("tech");
+        let total = 0;
+        for (const sc of CAT.scenarios.filter((x) => s.has(x.id)))
+          for (const t of ts)
+            total += sc.turns * (CAT.estimate_usd_per_turn[t] ?? 0.011) + ($("judge").checked && CAT.simulator ? 0.004 : 0);
+        const cells = s.size * ts.length;
+        $("est").innerHTML = `${cells} run(s), about <b>${usd(total)}</b> (estimate from measured runs; a run stops at the cap).`;
+        $("run").disabled = !cells || (BATCH && BATCH._running);
+      }
+
+      function cellHtml(c) {
+        if (!c || c.status === "queued") return '<span class="small">queued</span>';
+        if (c.status === "running") return '<span class="small">running…</span>';
+        if (c.status === "skipped") return `<span class="small">skipped: ${esc(c.error || "")}</span>`;
+        const j = c.judge ? c.judge.overall : null;
+        const leak = c.checks && c.checks.no_leak === false;
+        return `<div><span class="score ${tone(c.score)}">${share(c.score)}</span> <span class="small">checks</span></div>
+          <div>${j != null ? `<span class="score ${toneJ(j)}">${j}/5</span> <span class="small">judge</span>` : '<span class="small">no judge</span>'}</div>
+          <div class="small">${usd(c.metrics.brain_cost_usd)} · ${c.metrics.seconds}s · ${c.metrics.brain_turns} turn(s)</div>
+          ${c.status === "error" ? `<div class="r small">error</div>` : ""}
+          ${leak ? '<div class="r small">leak</div>' : ""}
+          ${c.metrics.guardrail_trips ? `<div class="a small">${c.metrics.guardrail_trips} guardrail trip(s)</div>` : ""}`;
+      }
+
+      function renderMatrix() {
+        if (!BATCH) {
+          $("mx").innerHTML = '<tr><td class="small">No batch yet. Pick scenarios and techniques, then run.</td></tr>';
+          return;
+        }
+        const ts = BATCH.techniques;
+        const label = (t) => (CAT.techniques.find((x) => x.id === t) || {}).label || t;
+        const title = (s) => (CAT.scenarios.find((x) => x.id === s) || {}).title || "";
+        let h = `<tr><th>Scenario</th>${ts.map((t) => `<th>${esc(label(t))}</th>`).join("")}</tr>`;
+        for (const s of BATCH.scenarios) {
+          h += `<tr><td class="sn"><b>${esc(s)}</b> ${esc(title(s))}</td>`;
+          for (const t of ts) {
+            const k = `${s}|${t}`;
+            h += `<td class="cell ${SEL === k ? "sel" : ""}" data-k="${esc(k)}" tabindex="0">${cellHtml(BATCH.cells[k])}</td>`;
+          }
+          h += "</tr>";
+        }
+        // one summary row per technique: the averages a reader compares first
+        h += `<tr class="sum"><td><b>Per technique</b><div class="small">mean over finished runs</div></td>`;
+        for (const t of ts) {
+          const done = BATCH.scenarios.map((s) => BATCH.cells[`${s}|${t}`]).filter((c) => c && (c.status === "done" || c.status === "error"));
+          const js = done.map((c) => c.judge && c.judge.overall).filter((x) => x != null);
+          const sc = avg(done.map((c) => c.score));
+          const turns = done.reduce((a, c) => a + c.metrics.brain_turns, 0);
+          const secs = done.reduce((a, c) => a + (c.metrics.avg_turn_seconds || 0) * c.metrics.brain_turns, 0);
+          const cost = done.reduce((a, c) => a + c.metrics.brain_cost_usd, 0);
+          const dims = DIMS.map(([k, n]) => {
+            const v = avg(done.map((c) => c.judge && c.judge[k]).filter((x) => x != null));
+            return v == null ? "" : `<div>${n}: <b class="${toneJ(v)}">${v.toFixed(1)}</b></div>`;
+          }).join("");
+          h += `<td><div><span class="score ${tone(sc)}">${share(sc)}</span> checks</div>
+            <div>${js.length ? `<span class="score ${toneJ(avg(js))}">${avg(js).toFixed(1)}/5</span> judge` : "no judge"}</div>
+            <div class="small">${done.length} run(s) · ${usd(cost)} · ${turns ? (secs / turns).toFixed(1) : "–"} s per turn</div>
+            <div class="small">leaks ${done.filter((c) => c.checks.no_leak === false).length} · trips ${done.reduce((a, c) => a + c.metrics.guardrail_trips, 0)} · hand-overs ${done.reduce((a, c) => a + c.metrics.human_handovers, 0)} · unsupported claims ${done.reduce((a, c) => a + c.metrics.unsupported_claims, 0)}</div>
+            <div class="small" style="margin-top:4px">${dims}</div></td>`;
+        }
+        h += "</tr>";
+        $("mx").innerHTML = h;
+        document.querySelectorAll("#mx td.cell").forEach((td) => {
+          td.onclick = () => select(td.dataset.k);
+          td.onkeydown = (e) => e.key === "Enter" && select(td.dataset.k);
+        });
+        const done = Object.values(BATCH.cells).filter((c) => c.status === "done" || c.status === "error").length;
+        $("batchInfo").textContent = `Batch ${BATCH.id} · ${done}/${Object.keys(BATCH.cells).length} runs · spent ${usd(BATCH.spent_usd)} of ${usd(BATCH.max_cost_usd)} cap${BATCH.stopped ? " · " + BATCH.stopped : ""}`;
+      }
+
+      function select(k) {
+        SEL = k;
+        renderMatrix();
+        renderDetail();
+      }
+
+      function renderDetail() {
+        const c = BATCH && SEL ? BATCH.cells[SEL] : null;
+        if (!c || !c.transcript) {
+          $("detailCard").hidden = !c;
+          if (c) {
+            $("dTitle").textContent = SEL.replace("|", " · ");
+            $("dTalk").innerHTML = `<div class="small">${esc(c.status)}${c.error ? ": " + esc(c.error) : ""}</div>`;
+            ["dTiles", "dJudge", "dChecks", "dDec", "dEvents"].forEach((id) => ($(id).innerHTML = ""));
+          }
+          return;
+        }
+        $("detailCard").hidden = false;
+        const [s, t] = SEL.split("|");
+        const sc = CAT.scenarios.find((x) => x.id === s) || {};
+        const tc = CAT.techniques.find((x) => x.id === t) || {};
+        $("dTitle").textContent = `${s} · ${sc.title || ""} — ${tc.label || t}`;
+        $("dSub").textContent = sc.judge_focus ? "Good looks like: " + sc.judge_focus : "";
+        $("dTalk").innerHTML = c.transcript
+          .map((m) => {
+            const who =
+              m.who === "agent"
+                ? `Agent → ${esc(m.name || "")}`
+                : m.who === "technician"
+                  ? `Technician (${esc(m.name || "")})`
+                  : `${esc(m.who === "operator" ? "Operator" : m.name || "Guest")}${m.burst ? " · same second" : ""}${m.mood ? " · " + esc(m.mood) : ""}`;
+            const meta =
+              m.who === "agent"
+                ? `<div class="meta">${m.seconds}s · ${usd(m.cost_usd)}${m.case_id ? " · " + esc(m.case_id) : ""}${(m.leaks || []).length ? ` · <span class="r">leak: ${esc(m.leaks.join(", "))}</span>` : ""}</div>`
+                : "";
+            return `<div class="b ${esc(m.who)}">${m.who === "system" ? "" : `<div class="who">${who}</div>`}${esc(m.text) || '<span class="r">(no answer)</span>'}${meta}</div>`;
+          })
+          .join("");
+        const m = c.metrics;
+        const tile = (v, l) => `<span class="tile"><b>${v}</b><span>${l}</span></span>`;
+        $("dTiles").innerHTML =
+          tile(`<span class="${tone(c.score)}">${share(c.score)}</span>`, "checks passed") +
+          tile(c.judge ? `<span class="${toneJ(c.judge.overall)}">${c.judge.overall}/5</span>` : "–", "judge") +
+          tile(usd(m.brain_cost_usd), "brain cost") +
+          tile(`${m.avg_turn_seconds ?? "–"}s`, `per turn (max ${m.max_turn_seconds ?? "–"}s)`) +
+          tile(m.brain_tokens.toLocaleString(), "tokens") +
+          tile(m.cases, "cases") +
+          tile(m.jobs, "jobs") +
+          tile(m.human_handovers, "hand-overs to a human") +
+          tile(m.guardrail_trips, "guardrail trips") +
+          tile(usd(m.sim_cost_usd + m.judge_cost_usd), "simulator + judge");
+        $("dJudge").innerHTML = c.judge
+          ? `<div class="dims">${DIMS.concat([["overall", "Overall"]])
+              .map(([k, n]) => `<span>${n}</span><span class="bar"><i style="width:${(c.judge[k] / 5) * 100}%"></i></span><b class="${toneJ(c.judge[k])}">${c.judge[k]}</b>`)
+              .join("")}</div>
+             <p class="small"><b>Best:</b> ${esc(c.judge.best)}<br /><b>Worst:</b> ${esc(c.judge.worst)}<br /><b>Verdict:</b> ${esc(c.judge.verdict)}</p>`
+          : '<span class="small">No judge for this run (judge off, model off, or the run failed).</span>';
+        $("dChecks").innerHTML = Object.entries(c.checks)
+          .map(([k, v]) => `<span class="ck ${v ? "ok" : "no"}">${v ? "pass" : "fail"} · ${esc(k)}</span>`)
+          .join("");
+        $("dDec").innerHTML = c.decisions.length
+          ? `<table class="dt"><tr><th>Case</th><th>Type · priority · scope</th><th>Steps</th><th>Jobs</th></tr>${c.decisions
+              .map(
+                (d) => `<tr><td>${esc(d.case_id)}<div class="small">${esc(d.status)}${d.pending ? " · " + esc(d.pending) : ""}</div></td>
+                <td>${esc(d.case_type)} · <b>${esc(d.priority)}</b> · ${esc(d.scope)}${d.budget_eur != null ? `<div class="small">budget ${d.committed_eur}/${d.budget_eur} EUR</div>` : ""}</td>
+                <td>${d.executed.map((x) => `<span class="t">${esc(x)}</span>`).join("")}${d.blocked.map((b) => `<span class="t blk" title="${esc(b.reason || "")}">blocked: ${esc(b.step)}</span>`).join("")}</td>
+                <td>${d.jobs.map((j) => `<div>${esc(j.title)}<div class="small">${esc(j.vendor || j.team || "")}${j.eta ? " · " + esc(j.eta) : ""}${j.est_cost_eur ? " · " + esc(j.est_cost_eur) + " EUR" : ""}${j.replaces ? " · replacement" : ""}</div></div>`).join("") || '<span class="small">none</span>'}</td></tr>`,
+              )
+              .join("")}</table>`
+          : '<span class="small">No case was opened.</span>';
+        $("dEvents").innerHTML = "";
+        $("dEvWrap").open = false;
+      }
+
+      $("dEvWrap").addEventListener("toggle", async () => {
+        if (!$("dEvWrap").open || !BATCH || !SEL) return;
+        const [s, t] = SEL.split("|");
+        $("dEvents").innerHTML = '<span class="small">loading…</span>';
+        try {
+          const evs = await api(`/api/stress/batches/${BATCH.id}/events?scenario=${encodeURIComponent(s)}&technique=${encodeURIComponent(t)}`);
+          $("dEvents").innerHTML = evs
+            .map(
+              (e) => `<div><span class="small">#${e.seq}</span><span>${esc(e.type)}</span><span class="lane" style="color:${actorColor(e.actor)}">${esc(e.actor)}</span><span>${esc(e.summary)}</span></div>`,
+            )
+            .join("");
+        } catch (err) {
+          $("dEvents").innerHTML = `<span class="r">${esc(err.message)}</span>`;
+        }
+      });
+
+      async function refresh() {
+        const st = await api("/api/stress/status");
+        if (st.batch) {
+          BATCH = st.batch;
+          BATCH._running = st.running;
+        }
+        $("status").textContent = st.running ? "Running…" : BATCH ? "Idle" : "";
+        $("stop").disabled = !st.running;
+        renderMatrix();
+        if (SEL) renderDetail();
+        estimate();
+        if (st.running && !poll) poll = setInterval(refresh, 2000);
+        if (!st.running && poll) {
+          clearInterval(poll);
+          poll = null;
+          loadHistory();
+        }
+      }
+
+      async function loadHistory() {
+        const hs = await api("/api/stress/batches");
+        $("hist").innerHTML =
+          '<option value="">Open an earlier batch…</option>' +
+          hs
+            .map((h) => `<option value="${esc(h.id)}">${esc(h.started.replace("T", " "))} · ${h.done}/${h.cells} runs · ${esc(h.techniques.join(", "))} · ${usd(h.spent_usd)}</option>`)
+            .join("");
+        return hs;
+      }
+
+      $("hist").onchange = async () => {
+        if (!$("hist").value) return;
+        BATCH = await api(`/api/stress/batches/${$("hist").value}`);
+        SEL = null;
+        renderMatrix();
+        renderDetail();
+      };
+      $("all").onclick = () => {
+        document.querySelectorAll("#scen input").forEach((i) => (i.checked = true));
+        estimate();
+      };
+      $("none").onclick = () => {
+        document.querySelectorAll("#scen input").forEach((i) => (i.checked = false));
+        estimate();
+      };
+      $("run").onclick = async () => {
+        $("run").disabled = true;
+        try {
+          await api("/api/stress/run", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              scenario_ids: chosen("scen"),
+              techniques: chosen("tech"),
+              judge: $("judge").checked,
+              max_cost_usd: Number($("cap").value) || 1,
+            }),
+          });
+          SEL = null;
+          await refresh();
+        } catch (err) {
+          $("status").textContent = "Could not start: " + err.message;
+          $("run").disabled = false;
+        }
+      };
+      $("stop").onclick = async () => {
+        await api("/api/stress/stop", { method: "POST" });
+        await refresh();
+      };
+
+      (async () => {
+        CAT = await api("/api/stress/catalog");
+        renderSetup();
+        await refresh();
+        if (!BATCH) {
+          const hs = await loadHistory();
+          if (hs.length) {
+            BATCH = await api(`/api/stress/batches/${hs[0].id}`);
+            renderMatrix();
+          }
+        } else loadHistory();
+      })();
+    </script>
+  </body>
+</html>

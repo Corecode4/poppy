@@ -195,6 +195,13 @@ def same_building_cases(
     ]
 
 
+def on_site(reservation: dict | None, day: date) -> bool:
+    """The guest's stay covers `day` (arrival day and departure day included); cancelled stays never do."""
+    if not reservation or reservation.get("lifecycleState") in ("cancelled", "no_show", "expired"):
+        return False
+    return str(reservation.get("arrivalDate", "")) <= day.isoformat() <= str(reservation.get("departureDate", ""))
+
+
 def is_night(now: datetime) -> bool:
     return now.hour >= 23 or now.hour < 7
 
