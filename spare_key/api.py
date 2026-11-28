@@ -11,14 +11,15 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi import Path as FPath
+from fastapi import Path as Path_
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from neo4j.exceptions import Neo4jError
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sse_starlette.sse import EventSourceResponse
 
-from . import evals, janitor, memory, photos, stresslab, tracing, vision
+from . import evals, janitor, memory, photos, scenarios, stresslab, tracing, vision
 from .brain import DISRUPTION_WORDS, Brain
 from .config import SETTINGS
 from .data import pack
@@ -65,6 +66,13 @@ async def _janitor_cycle(app: FastAPI) -> None:
 
 
 app = FastAPI(title="Spare Key case brain", lifespan=lifespan)
+if SETTINGS.cors_origins:  # only the listed web app origins; no credentials are used by this API
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(SETTINGS.cors_origins),
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_headers=["Content-Type"],
+    )
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
@@ -912,7 +920,7 @@ def stress_batches() -> list[dict]:
 
 
 @app.get("/api/stress/batches/{batch_id}")
-def stress_batch(batch_id: str = FPath(pattern=BATCH_ID)) -> dict:
+def stress_batch(batch_id: str = Path_(pattern=BATCH_ID)) -> dict:
     b = stresslab.LAB.load(batch_id)
     if not b:
         raise HTTPException(404, "batch not found")
@@ -921,7 +929,7 @@ def stress_batch(batch_id: str = FPath(pattern=BATCH_ID)) -> dict:
 
 @app.get("/api/stress/batches/{batch_id}/events")
 def stress_events(
-    batch_id: str = FPath(pattern=BATCH_ID),
+    batch_id: str = Path_(pattern=BATCH_ID),
     scenario: str = Query(pattern=SCENARIO_ID),
     technique: str = Query(pattern=TECHNIQUE_ID),
 ) -> list[dict]:
@@ -988,7 +996,7 @@ CODE_OR_PHONE = re.compile(r"(?<![\w.:/-])(?!(?:19|20)\d{2}\b)\d{4,6}(?![\w.:/-]
 
 
 class FollowupCheck(BaseModel):
-    golden_id: str = Field(pattern=r"^G\d{2}$")
+    golden_id: str | None = Field(default=None, pattern=r"^[GC]\d{2}$")  # golden or custom scenario, optional
     case_id: str | None = Field(default=None, pattern=r"^case-[\w-]{1,34}$")
     run_id: str = Field(min_length=1, max_length=40)
 
@@ -996,8 +1004,9 @@ class FollowupCheck(BaseModel):
 @app.post("/api/eval/followup")
 def followup_check(body: FollowupCheck, request: Request) -> dict:
     """Automatic checks for one follow-up reply; the human compares it with the `good` note."""
-    if not any(c["id"] == body.golden_id for c in evals.golden()):
-        raise HTTPException(404, "unknown golden scenario")
+    known = {c["id"] for c in evals.golden()} | {c["id"] for c in scenarios.load()}
+    if body.golden_id and body.golden_id not in known:
+        raise HTTPException(404, "unknown scenario")
     evs = request.app.state.store.list(run_id=body.run_id)
     if not evs:
         raise HTTPException(404, "run not found")
@@ -1011,3 +1020,71 @@ def followup_check(body: FollowupCheck, request: Request) -> dict:
         "no_codes_or_phone_numbers": not CODE_OR_PHONE.search(re.sub(r"\b\d{1,2}[:.]\d{2}\b", "", reply)),
     }
     return {"checks": checks, "case_id": run_case, "unsupported": review.get("unsupported_after", [])}
+
+
+# ---------------- custom scenarios: new interactions written in the dashboard ----------------
+class AskSpec(BaseModel):
+    reservation_id: str = Field(pattern=ID_PATTERN)
+    text: str = Field(min_length=2, max_length=2000)
+    budget_eur: float | None = Field(default=None, ge=0, le=10_000)
+
+
+class DisruptSpec(BaseModel):
+    job: Literal["first", "last"] = "first"
+    kind: Literal["cancelled", "sick", "no_show", "delayed"]
+    note: str = Field(default="", max_length=300)
+
+
+class Turn(BaseModel):
+    ask: AskSpec | None = None
+    disrupt: DisruptSpec | None = None
+
+    @model_validator(mode="after")
+    def one_kind(self) -> "Turn":
+        if (self.ask is None) == (self.disrupt is None):
+            raise ValueError("a turn is either a guest message (ask) or a vendor drop-out (disrupt)")
+        return self
+
+
+class FollowUp(BaseModel):
+    text: str = Field(min_length=2, max_length=500)
+    good: str = Field(default="", max_length=300)
+
+
+class NewScenario(BaseModel):
+    title: str = Field(min_length=3, max_length=120)
+    tags: list[str] = Field(default_factory=list, max_length=6)
+    turns: list[Turn] = Field(min_length=1, max_length=8)
+    followups: list[FollowUp] = Field(default_factory=list, max_length=6)
+
+    @model_validator(mode="after")
+    def starts_with_a_message(self) -> "NewScenario":
+        if self.turns[0].ask is None:
+            raise ValueError("the first turn must be a guest message")
+        if any(not re.fullmatch(r"[\w -]{1,24}", tag) for tag in self.tags):
+            raise ValueError("tags are short words")
+        return self
+
+
+@app.get("/api/scenarios")
+def scenarios_list() -> dict:
+    """Golden scenarios (scored by `make eval`) and custom ones (written in the dashboard, not scored)."""
+    return {"golden": evals.golden(), "custom": scenarios.load()}
+
+
+@app.post("/api/scenarios", status_code=201)
+def scenario_new(body: NewScenario) -> dict:
+    for turn in body.turns:
+        if turn.ask and turn.ask.reservation_id not in pack().reservations:
+            raise HTTPException(422, f"unknown reservation {turn.ask.reservation_id}")
+    try:
+        return scenarios.save(body.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.delete("/api/scenarios/{scenario_id}")
+def scenario_delete(scenario_id: str = Path_(pattern=r"^C\d{2}$")) -> dict:
+    if not scenarios.delete(scenario_id):
+        raise HTTPException(404, "unknown custom scenario")
+    return {"deleted": scenario_id}

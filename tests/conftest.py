@@ -22,5 +22,6 @@ def client():
 
     with TestClient(app) as c:
         c.app.state.store.wipe()
+        (Path(os.environ["STATE_DIR"]) / "scenarios.json").unlink(missing_ok=True)
         graph().gv = "v1"
         yield c

@@ -1,6 +1,7 @@
 # Case brain demo
 
 Architecture, workflow, tech stack and done/open tasks: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+HTTP API for web apps (every route, the event stream, data models, settings): [`docs/API.md`](docs/API.md).
 
 An event-sourced case brain for the Arbio track. A guest message or an operator question runs through a pipeline
 in which every step is an event. Agents propose, code decides. The UI shows the route between components and
@@ -59,10 +60,12 @@ as fixed steps, the playbook's default order and reply templates. The demo then 
 
 ## Try it
 
-0. On the main page, pick a golden scenario card (G01 to G12) and press "Run scenario". The panel shows the reply,
-   the golden checks (✔/✖) and the best answer; the decision branches show every reference behind each decision.
-   Tick "run on a fresh graph version" to test without earlier cases or memory, then send one of the scenario's
-   follow-up questions; the panel checks it stays on the case and is grounded. `make eval` with a fresh version:
+0. On the main page, pick a golden scenario card (G01 to G12) and press "Run scenario". The chat shows the guest
+   message, what the brain is doing while it works, the case and job notes, the reply with its review badge, and the
+   golden checks (✔/✖). Tick "run on a fresh graph version" to test without earlier cases or memory, then click one
+   of the suggested follow-ups under the chat; each reply is checked for staying on the case and being grounded.
+   "New scenario" writes a new interaction (guest, messages, vendor drop-outs, follow-ups); run it in the chat or
+   save it under "Your scenarios". `make eval` with a fresh version:
    `curl -X POST localhost:8000/api/eval/run -H 'Content-Type: application/json' -d '{"fresh": true}'`.
 1. Guest message as Sarah (`[S04] Sarah · Lindenhof Balcony 21`): "The shower is cold, no hot water since this
    morning." This opens a case and creates one job for property management. The detectors find the forwarded
