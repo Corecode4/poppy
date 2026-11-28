@@ -15,7 +15,7 @@ function allow(req, kind, max, windowMs) {
   return bucket.count <= max;
 }
 
-export async function createPoppyPublic(db, gradium, env) {
+export async function createPoppyPublic(db, gradium, env, automation = {}) {
   await db.exec(`CREATE TABLE IF NOT EXISTS poppy_public_cases (
     issue_id TEXT PRIMARY KEY, access_hash TEXT NOT NULL, reference TEXT NOT NULL UNIQUE
   );`);
@@ -70,6 +70,8 @@ export async function createPoppyPublic(db, gradium, env) {
         await run("INSERT INTO poppy_updates VALUES (?,?,?,?,?,?)", randomUUID(), id, "guest", "received", `We received your report for ${propertyCode}. Keep your case reference to check updates.`, now);
         if (route?.handle) await run("INSERT INTO poppy_updates VALUES (?,?,?,?,?,?)", randomUUID(), id, "worker", "assigned", `New ${role} task at ${propertyCode}: ${problem}`, now);
       });
+      if (office) await automation.enqueue?.(id, 'dispatch');
+      if (office) await automation.enqueue?.(id, 'followup', now + (urgency === "urgent" ? 30 : 240) * 60000);
       res.status(201).json({ reference, token, status: "Received", role: role || "Office review", officeConnected: Boolean(office) });
     } catch (error) { next(error); }
   });

@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { openDatabase } from '../server/database.js';
+import { createAuth } from '../server/auth.js';
+import { createCalls } from '../server/calls.js';
+import { createPoppyOps } from '../server/poppy-ops.js';
+import { createAutomation, parseWorkerFeedback } from '../server/automation.js';
+
+test('feedback recognizes completion and an explicit appointment', () => {
+  const now = Date.parse('2026-11-29T10:00:00Z');
+  assert.equal(parseWorkerFeedback('Fixed it. Visit 2026-12-01 14:00Z', now).done, true);
+  assert.equal(parseWorkerFeedback('Not fixed yet', now).done, false);
+  assert.equal(parseWorkerFeedback('Visit 2026-12-01 14:00Z', now).appointment, Date.parse('2026-12-01T14:00:00Z'));
+});
+
+test('offline retries persist, worker response schedules work and guest update', async () => {
+  const db = openDatabase({ DB_PATH: ':memory:' });
+  let automation;
+  try {
+    const auth = await createAuth(db, {});
+    await createPoppyOps(db, auth, { POPPY_OFFICE_EMAIL: 'office@poppy.test' });
+    const calls = await createCalls(db, auth);
+    let now = Date.now();
+    automation = await createAutomation(db, calls, { clock: () => now, intervalMs: 3600000 });
+    calls.setAutomation(automation);
+    const office = randomUUID(), worker = randomUUID(), issue = randomUUID();
+    await db.prepare('INSERT INTO users (id,email,handle,allow_ai) VALUES (?,?,?,?)').run(office, 'office@poppy.test', 'poppyoffice', 0);
+    await db.prepare('INSERT INTO users (id,email,handle,allow_ai) VALUES (?,?,?,?)').run(worker, 'worker@poppy.test', 'plumber1', 1);
+    await db.prepare('INSERT INTO poppy_issues VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(issue, office, 'BER-204', 'Guest', null, 'Leaking sink', 'Plumbing', 'plumber1', 'normal', 'waiting', now + 240000, null, now, now);
+    await db.exec('CREATE TABLE poppy_public_cases (issue_id TEXT PRIMARY KEY, access_hash TEXT, reference TEXT);');
+    await db.prepare('INSERT INTO poppy_public_cases VALUES (?,?,?)').run(issue, 'hash', 'P-12345678');
+    await automation.enqueue(issue);
+    await automation.tick();
+    let job = await db.prepare('SELECT * FROM poppy_automation_jobs WHERE job_key=?').get(`dispatch:${issue}`);
+    assert.equal(job.state, 'pending');
+    assert.equal(job.attempts, 1);
+    await db.prepare('INSERT INTO poppy_presence VALUES (?,?)').run('plumber1', Date.now());
+    now += 60000;
+    await automation.tick();
+    job = await db.prepare('SELECT * FROM poppy_automation_jobs WHERE job_key=?').get(`dispatch:${issue}`);
+    assert.equal(job.state, 'waiting');
+    const call = await db.prepare('SELECT * FROM poppy_calls WHERE id=?').get(job.call_id);
+    assert.equal(call.to_handle, 'plumber1');
+    assert.match(call.instructions, /BER-204/);
+    await db.prepare('UPDATE poppy_calls SET status=?,summary=?,appointment_at=? WHERE id=?').run('completed', 'I accept the task.', now + 86400000, call.id);
+    await automation.onCallResult({ ...call, status: 'completed', summary: 'I accept the task.', appointment_at: now + 86400000 });
+    const saved = await db.prepare('SELECT state,next_followup_at FROM poppy_issues WHERE id=?').get(issue);
+    assert.equal(saved.state, 'progress');
+    assert.ok(saved.next_followup_at > now + 86400000);
+    assert.equal((await db.prepare('SELECT scheduled_at FROM poppy_task_schedule WHERE issue_id=?').get(issue)).scheduled_at, now + 86400000);
+    assert.match((await db.prepare("SELECT body FROM poppy_updates WHERE issue_id=? AND audience='guest' ORDER BY created_at DESC LIMIT 1").get(issue)).body, /Visit scheduled/);
+    assert.equal((await db.prepare('SELECT state FROM poppy_automation_jobs WHERE job_key=?').get(`dispatch:${issue}`)).state, 'done');
+    assert.equal((await db.prepare('SELECT state FROM poppy_automation_jobs WHERE job_key=?').get(`followup:${issue}`)).state, 'pending');
+  } finally { automation?.stop(); db.close(); }
+});

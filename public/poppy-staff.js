@@ -67,15 +67,20 @@ function connectCalls() {
     if (message.type === "error") return toast(message.error || "The username call could not start.");
     if (message.type === "call") return onCall(message.call);
   };
-  transport.onclose = () => { state.transport = null; toast("Call connection paused. Reopen the app to receive calls."); };
+  transport.onclose = () => toast("Call connection paused. Poppy will reconnect automatically.");
+  transport.onopen = () => toast("Poppy calls are connected again.");
 }
 function showCall() { const dialog = $("callDialog"); if (!dialog.open) dialog.showModal(); }
 function onCall(call) {
+  if (call.direction === "incoming" && call.status === "ringing" && document.hidden && "Notification" in window && Notification.permission === "granted") {
+    const notice = new Notification("Incoming Poppy call", { body: "Open Poppy to accept your worker call.", tag: `poppy-call-${call.id}` });
+    notice.onclick = () => { window.focus(); notice.close(); };
+  }
   state.call = call;
   if (!["ringing", "accepted"].includes(call.status)) {
     $("callState").textContent = call.status === "completed" ? "Worker replied" : `Call ${call.status}`;
     $("callContext").textContent = call.summary || "The call has ended.";
-    $("acceptCall").hidden = $("declineCall").hidden = $("recordReply").hidden = $("sendReply").hidden = $("endCall").hidden = true;
+    $("acceptCall").hidden = $("declineCall").hidden = $("recordReply").hidden = $("sendReply").hidden = $("endCall").hidden = $("appointmentLabel").hidden = true;
     if (call.status === "completed" && state.activeIssueId) { toast("Worker replied. Confirm task status before updating the guest."); void refresh().catch(() => {}); }
     state.activeIssueId = null; return;
   }
@@ -88,6 +93,7 @@ function onCall(call) {
   $("recordReply").hidden = !(call.direction === "incoming" && call.status === "accepted");
   $("sendReply").hidden = !(call.direction === "incoming" && call.status === "accepted");
   $("replyLabel").hidden = !(call.direction === "incoming" && call.status === "accepted");
+  $("appointmentLabel").hidden = !(call.direction === "incoming" && call.status === "accepted");
   if (call.direction === "incoming" && call.status === "accepted" && call.instructions && state.voiceEnabled) void window.GradiumVoice.speak(call.instructions, { language: call.language || "en" }).catch(() => {});
 }
 async function sendSignal(data) { if (!state.transport || state.transport.readyState !== 1) throw new Error("Call connection is unavailable. Keep this app open and try again."); await state.transport.send(data); }
@@ -99,7 +105,7 @@ async function callWorker(issue) {
   if (!found.user?.online) return toast("This worker is offline. The follow up remains on the dashboard.");
   const instructions = `Poppy property task. Property ${issue.propertyCode}. Guest reported: ${issue.problem}. Your role is ${issue.role || "maintenance"}. Please confirm if you can take this task and when you can attend. Do not claim completion until you have finished the work.`;
   state.activeIssueId = issue.id;
-  await sendSignal({ type: "dial", kind: "ai", handle: issue.workerHandle, instructions, language: "en" });
+  await sendSignal({ type: "dial", issueId: issue.id, handle: issue.workerHandle });
   $("callState").textContent = "Calling @" + issue.workerHandle; $("callContext").textContent = `Poppy will share the ${issue.propertyCode} task only after the worker accepts.`; showCall();
 }
 async function voiceTurn(text) {
@@ -140,7 +146,7 @@ $("problem").oninput = () => { const role = roleFor($("problem").value); $("role
 $("issueForm").onsubmit = async (event) => { event.preventDefault(); try { const f = new FormData(event.target); const image = f.get("image"); let imageData; if (image?.size) { if (image.size > 2 * 1024 * 1024) throw new Error("Choose a photo under 2 MB."); imageData = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error("The photo could not be read.")); reader.readAsDataURL(image); }); } const result = await api("/poppy/issues", { propertyCode: f.get("propertyCode"), guestName: f.get("guestName"), guestHandle: f.get("guestHandle"), problem: f.get("problem"), urgency: f.get("urgent") ? "urgent" : "normal", imageData }); $("issueDialog").close(); event.target.reset(); await refresh(); selectTab("issues"); if (result.issue.workerHandle) { toast(`Routed to @${result.issue.workerHandle}. Checking call availability…`); try { await callWorker(result.issue); } catch (error) { toast(`Task saved. Call pending: ${error.message}`); } } else toast("Issue saved. Assign a worker username to this role."); } catch (error) { toast(error.message); } };
 $("routeForm").onsubmit = async (event) => { event.preventDefault(); try { await api("/poppy/routes", { role: $("routeRole").value, handle: $("routeHandle").value }); $("routeHandle").value = ""; await refresh(); toast("Role based username saved."); } catch (error) { toast(error.message); } };
 $("customerForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api(`/poppy/issues/${state.activeIssueId}/update`, { body: $("customerMessage").value.trim() }); $("customerDialog").close(); state.activeIssueId = null; await refresh(); toast(result.queuedInApp ? "Update saved in the guest’s Poppy app." : "Update saved for the office. Add a guest username for in-app delivery."); } catch (error) { toast(error.message); } };
-$("allowAI").onchange = async (event) => { try { await api("/settings", { allowAI: event.target.checked }, "PATCH"); toast(event.target.checked ? "You can receive Poppy agent calls." : "Poppy agent calls are off for your username."); } catch (error) { event.target.checked = !event.target.checked; toast(error.message); } };
+$("allowAI").onchange = async (event) => { try { await api("/settings", { allowAI: event.target.checked }, "PATCH"); if (event.target.checked && "Notification" in window && Notification.permission === "default") void Notification.requestPermission(); toast(event.target.checked ? "You can receive Poppy agent calls." : "Poppy agent calls are off for your username."); } catch (error) { event.target.checked = !event.target.checked; toast(error.message); } };
 $("emailForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/email/start", { email: $("email").value }); $("codeForm").hidden = false; $("authNote").textContent = result.devCode ? `Local sign-in code: ${result.devCode}` : "Check your email for the six-digit code."; } catch (error) { toast(error.message); } };
 $("codeForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/email/verify", { email: $("email").value, code: $("code").value, handle: $("handle").value || undefined }); if (result.needsHandle) return toast("Enter a username for this new Poppy account."); await bootSignedIn(result.user); } catch (error) { toast(error.message); } };
 $("talkButton").onclick = async () => { if (state.voiceBusy) return; if (!state.voiceEnabled) return toast("Sign in and connect Gradium to use live voice."); state.voiceBusy = true; $("voiceTitle").textContent = "Listening with Gradium…"; document.querySelector(".voice-card").classList.add("listening"); $("stopVoice").hidden = false; try { const text = await window.GradiumVoice.listen({ language: "en", onPartial: (partial) => $("transcript").textContent = partial }); if (text) await voiceTurn(text); else $("voiceTitle").textContent = "I didn’t catch that. Try again."; } catch (error) { toast(error.message); $("voiceTitle").textContent = "Tap to try again"; } finally { state.voiceBusy = false; $("stopVoice").hidden = true; document.querySelector(".voice-card").classList.remove("listening"); } };
@@ -154,5 +160,5 @@ $("declineCall").onclick = () => void sendSignal({ type: "decline", callId: stat
 $("endCall").onclick = () => void sendSignal({ type: "end", callId: state.call?.id }).catch((error) => toast(error.message));
 $("closeCall").onclick = () => { if (state.call && ["ringing", "accepted"].includes(state.call.status)) return toast("End or decline the call first."); $("callDialog").close(); };
 $("recordReply").onclick = async () => { try { $("callTranscript").textContent = "Listening…"; const reply = await window.GradiumVoice.listen({ language: state.call?.language || "en", onPartial: (text) => $("callTranscript").textContent = text }); if (reply) $("callReply").value = reply; } catch (error) { toast(error.message); } };
-$("sendReply").onclick = () => { const reply = $("callReply").value.trim(); if (!reply) return toast("Speak or type your response first."); void sendSignal({ type: "ai-reply", callId: state.call?.id, reply }).then(() => { $("callState").textContent = "Sending your update…"; $("callReply").value = ""; }).catch((error) => toast(error.message)); };
+$("sendReply").onclick = () => { const reply = $("callReply").value.trim(); if (!reply) return toast("Speak or type your response first."); const appointmentAt = $("callAppointment").value ? new Date($("callAppointment").value).toISOString() : undefined; void sendSignal({ type: "ai-reply", callId: state.call?.id, reply, appointmentAt }).then(() => { $("callState").textContent = "Sending your update…"; $("callReply").value = ""; $("callAppointment").value = ""; }).catch((error) => toast(error.message)); };
 void init();

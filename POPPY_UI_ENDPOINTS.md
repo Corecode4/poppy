@@ -26,11 +26,12 @@ The page itself requires a signed-in session. `POPPY_OFFICE_EMAIL` must designat
 
 | UI trigger | Current method and path | Request | Response used by UI | Access |
 | --- | --- | --- | --- | --- |
-| Open CRM; automatic refresh every 20 seconds | `GET /api/poppy/snapshot` | None | `{ "user": {"handle"}, "issues": Issue[], "routes": Route[], "updates": Update[] }` | Signed-in user; visibility limited to owned, assigned-worker, or guest-linked issues |
+| Open CRM; automatic refresh every 20 seconds | `GET /api/poppy/snapshot` | None | `{ "user": {"handle"}, "issues": Issue[], "routes": Route[], "updates": Update[], "jobs": Job[] }` | Signed-in user; visibility limited to owned, assigned-worker, or guest-linked issues |
 | New guest issue form | `POST /api/poppy/issues` | `{ "propertyCode", "guestName", "problem", "role"?, "urgency": "normal" \| "urgent", "guestHandle"?, "imageData"? }` | `201 { "issue": Issue }` | Signed-in user; creator owns case |
 | Change trade → username route | `POST /api/poppy/routes` | `{ "role": "Plumbing", "handle": "worker_name" }` | `{ "role", "handle" }` | Signed-in route owner; handle must be an existing Poppy user |
 | Write customer update | `POST /api/poppy/issues/{id}/update` | `{ "body": "..." }` | `{ "queuedInApp": boolean, "deliveredExternally": false }` | Case owner |
 | Reschedule next follow-up | `POST /api/poppy/issues/{id}/followup` | `{ "when": "2026-12-01T10:00:00.000Z" }` | `{ "scheduled": true, "nextFollowupAt": 1796119200000 }` | Case owner; within next 90 days |
+| Retry an escalated worker call | `POST /api/poppy/issues/{id}/retry` | `{}` | `{ "queued": true }` | Case owner; open issue with an assigned worker |
 | Schedule/reschedule work appointment | `POST /api/poppy/issues/{id}/schedule` | `{ "when": "2026-12-01T10:00:00.000Z" }` | `{ "scheduled": true, "taskScheduledAt": 1796119200000 }` | Case owner; within next year; completed cases rejected |
 | Open attached issue photo | `GET /api/poppy/issues/{id}/image` | None | Image bytes with `Content-Type: image/jpeg`, `image/png`, or `image/webp` | Owner, assigned worker, or linked guest |
 
@@ -59,6 +60,8 @@ The page itself requires a signed-in session. `POPPY_OFFICE_EMAIL` must designat
 
 `role`, `workerHandle`, `guestHandle`, `nextFollowupAt`, and `taskScheduledAt` can be `null`. `state` is `waiting`, `progress`, or `done`; `urgency` is `normal` or `urgent`. `Route` is `{role, handle}`. `Update` is `{id, issueId, audience, kind, body, createdAt}`. Timestamps are Unix milliseconds in the snapshot; `when` writes accept an ISO 8601 date-time string.
 
+`Job` is `{job_key, issue_id, kind, state, run_at, attempts, last_result}`. `kind` is `dispatch` or `followup`; `state` is `pending`, `running`, `waiting`, `done`, or `needs_attention`. The Calls view shows active jobs, retries, and office escalations. Poppy stores jobs and call events in SQLite and processes due jobs every ten seconds while the server runs. An unanswered call is retried twice, then flagged for office attention. A worker's confirmed visit time updates the task calendar and the guest-visible case. The next worker follow-up is scheduled from that response. Jobs remain after a server restart.
+
 **Calendar:** There is no `/calendar` endpoint. `public/poppy-calendar.js` derives work events from `taskScheduledAt`, follow-ups from `nextFollowupAt`, and an unscheduled list from open issues without a work appointment. Month navigation, selected day, filters, status colors, and case-link navigation are browser-only operations over the latest snapshot. The CRM refreshes its snapshot every 20 seconds while visible.
 
 **Current CRM chat:** The operator chat currently answers a small set of questions from the in-memory snapshot. It does not send chat messages to a backend agent. The photo picker in this CRM chat is not wired to an issue upload; issue photos enter through public or staff report forms. These controls need separate integration work if they are to persist conversation or attachments.
@@ -85,9 +88,9 @@ The page itself requires a signed-in session. `POPPY_OFFICE_EMAIL` must designat
 | Purpose | Method and path | Contract |
 | --- | --- | --- |
 | Receive call events | `GET /api/events?after={cursor}` | Returns `{ "cursor", "events": [...] }`; staff app polls every 2 seconds |
-| Send call action | `POST /api/signal` | Dial: `{ "type":"dial", "handle", "instructions", "language":"en" }`. Other actions: `{ "type":"accept" \| "decline" \| "end", "callId" }` and `{ "type":"ai-reply", "callId", "reply" }`. Success returns the call ID or status. |
+| Send call action | `POST /api/signal` | Dial: `{ "type":"dial", "issueId", "handle" }`; the server builds task instructions from the issue. Other actions: `{ "type":"accept" \| "decline" \| "end", "callId" }` and `{ "type":"ai-reply", "callId", "reply", "appointmentAt"? }`. `appointmentAt` is an optional ISO 8601 visit time. Success returns the call ID or status. |
 
-The worker must have a Poppy account, enable `allowAI`, be online in the staff app, and accept the call before task details are spoken. The browser uses `public/poppy-transport.js` for polling and signaling. Call events carry `ringing`, `accepted`, `completed`, `declined`, or `ended` state. Call state and online presence are currently held in server memory; they need durable storage for production.
+The worker must have a Poppy account, enable `allowAI`, be online in the staff app, and accept the call before task details are spoken. The browser uses `public/poppy-transport.js` for polling and signaling, with reconnection after a temporary network error. Call events carry `ringing`, `accepted`, `completed`, `declined`, or `ended` state. Calls, events, online presence, and follow-up jobs are in SQLite. This is an in-app call, not a phone-network call; the worker app must be open to receive it.
 
 ## Error and access behavior to preserve
 
@@ -103,9 +106,9 @@ The following are **required capabilities, not implemented endpoints**. Map them
 
 1. **Identity and tenancy:** determine the authoritative organization, property IDs, office roles, worker roles, and guest/reservation identity. The current office owner is a single configured email, and a case can be submitted with a typed property code. Cross-property access rules need an authoritative backend source.
 2. **Property and reservation context:** provide property search, address, unit, guest stay, access instructions, and worker availability. The CRM presently groups property codes from issues; it has no property-catalog or reservation endpoint.
-3. **Reliable dispatch:** persist a dispatch job when a role is mapped, retry or escalate an unanswered username call, and record acceptance/decline against the issue. Current calls are initiated by an open staff app and do not constitute unattended dispatch.
+3. **Always-on dispatch:** local dispatch jobs, retries, and escalation are implemented. Production needs a durable worker process and a notification or calling provider for workers whose Poppy app is closed, plus delivery receipts and an alternate-worker policy.
 4. **Customer delivery:** send updates through the agreed channel and record delivery status. The current update endpoint only saves in-app text; `deliveredExternally` is always `false`. Anonymous visitors must reopen their case with the private code to see updates.
-5. **Durable follow-up engine:** store due jobs, retries, idempotency keys, worker responses, escalation policy, and audit history. The current server checks due reminders while running; it does not place autonomous follow-up calls or messages.
+5. **Follow-up engine:** SQLite stores due jobs, stable job keys, retry counts, worker responses, and office escalations. The local server executes due work while it is running. Production still needs a continuously running Poppy worker or managed scheduler and backup/monitoring for the database.
 6. **Conversational agent:** if free-form chat/voice management is required, define a server-side conversation/session API that returns grounded replies and explicit proposed actions. Present public speech-to-text and text-to-speech endpoints do not interpret complex intents; simple intent routing lives in the browser.
 7. **Calendar breadth:** the calendar currently covers Poppy issue work appointments and next follow-ups only. If the existing backend owns housekeeping, check-ins, reservations, inspections, or recurring tasks, expose those as typed events with start/end, time zone, property, assignee, status, and source ID. Specify conflict and reschedule rules before combining them in the UI.
 8. **Media storage:** replace base64 image strings in JSON/SQLite with a dedicated upload and access-controlled media URL if the existing backend has object storage.

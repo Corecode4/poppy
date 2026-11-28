@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { openDatabase } from './database.js';
 import { createAuth } from './auth.js';
 import { createCalls } from './calls.js';
+import { createAutomation } from './automation.js';
 import { createPoppyOps } from './poppy-ops.js';
 import { createPoppyPublic } from './poppy-public.js';
 
@@ -20,6 +21,8 @@ app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: '6mb' }));
 
 const auth = await createAuth(db, env);
+const hooks = {};
+const ops = await createPoppyOps(db, auth, env, hooks);
 const apiBase = String(env.GRADIUM_API_BASE || 'https://api.gradium.ai/api').replace(/\/+$/, '');
 const key = String(env.GRADIUM_API_KEY || '').trim();
 const gradium = {
@@ -50,11 +53,17 @@ const gradium = {
   }
 };
 
+const publicAgent = await createPoppyPublic(db, gradium, env, hooks);
+const calls = await createCalls(db, auth);
+const automation = await createAutomation(db, calls);
+calls.setAutomation(automation);
+Object.assign(hooks, { enqueue: automation.enqueue, jobs: automation.jobs });
+
 app.use('/api/auth', auth.router);
-app.use('/api', createCalls(auth));
+app.use('/api', calls.router);
 app.get('/api/status', (_req, res) => res.json({ gradium: { enabled: gradium.enabled } }));
-app.use('/api/poppy', await createPoppyOps(db, auth, env));
-app.use('/api/poppy-public', await createPoppyPublic(db, gradium, env));
+app.use('/api/poppy', ops);
+app.use('/api/poppy-public', publicAgent);
 app.get('/', (_req, res) => res.sendFile(resolve(root, 'public/poppy-app.html')));
 app.get('/poppy-staff.html', (_req, res) => res.sendFile(resolve(root, 'public/poppy-staff.html')));
 app.get('/poppy.html', auth.requireUser, (req, res) => {
