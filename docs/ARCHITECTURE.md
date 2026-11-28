@@ -396,6 +396,27 @@ Triage now receives the guest's open cases and returns `continues_case_id` when 
 id must be one of that guest's open cases. A classifier "question" also continues the latest open case. Before this,
 "Can the technician come earlier?" was triaged as `stay_change` and opened a second case.
 
+## 6q. Chat, custom scenarios, case map
+
+The run panel is a chat. Guest messages sit on the left, brain replies on the right with badges (claims checked by
+the reviewer, rewritten, seconds, trace link), ops actions such as a vendor drop-out in the middle, and short notes
+for case opened, job booked, rule blocked and supervisor informed. While a run is in progress the stream's current
+actor drives a typing line ("Comparing vendors…"). Suggested follow-ups sit above the composer; Enter sends.
+
+Custom scenarios are written in the "New scenario" form and stored in `STATE_DIR/scenarios.json` (ids `C01`…, at
+most 50) through `GET/POST/DELETE /api/scenarios`. They use the same turn format as `golden.yaml` and are not
+scored by `make eval`; their replies get the automatic checks of `POST /api/eval/followup` (`golden_id` optional).
+
+The knowledge graph opens on a case map instead of a force layout. Nodes sit in bands top to bottom: people, place,
+the case, evidence (facts, team notes, emails, earlier cases, past jobs), decisions, actions (brain jobs, teams), in
+six colours. City, owner property, locks and amenities are left out unless at risk. Hovering a node shows its edges
+in plain words ("is based on", "booked"); clicking explains what the node is and lists its connections as sentences.
+Family chips in the legend hide a band. The player's step list shows each event as one sentence ("The dispatcher
+compared 3 vendors and chose …"), grouped by turn; tool calls, usage and passed checks stay out of the list. Network
+and 3D views remain.
+
+The full HTTP reference for a separate web app is `docs/API.md`; set `CORS_ORIGINS` to allow its origin.
+
 ## 7. Latency (live run, 28 Nov)
 
 | Setting                                                         | Guest message end to end |
