@@ -1,5 +1,7 @@
 # Case brain demo
 
+Architecture, workflow, tech stack and done/open tasks: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
 An event-sourced case brain for the Arbio track. A guest message or an operator question runs through a pipeline
 in which every step is an event. Agents propose, code decides. The UI shows the route between components and
 agents, how the case changes after each event, and what the run touched in the knowledge graph.
@@ -15,17 +17,17 @@ guest message ─► resolver ─► fast classifier ─► triage_agent ─► 
 operator question ─► classifier ─► investigator_agent (MCP) ─► answer
 ```
 
-| Part                            | Technology                                                                                                 | Where                                    |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| Event store and case projection | SQLite append-only log, pure `apply()` fold                                                                | `spare_key/events.py`                    |
-| Knowledge graph                 | Neo4j: Arbio entities (L1), playbook and ontology terms (L2), cases, events and facts with provenance (L3) | `spare_key/graph.py`                     |
-| Ontology                        | Model YAML in the NVIDIA auto-ontology format, loaded into Neo4j as `Term` / `Table` nodes                 | `spare_key/ontology/`                    |
-| Agents                          | Google ADK `LlmAgent` on Gemini: triage, investigator, planner, writer                                     | `spare_key/agents.py`                    |
-| Tools                           | Two FastMCP servers over streamable HTTP, used by ADK through `McpToolset`                                 | `spare_key/mcp_servers.py`               |
-| Web search                      | Tavily, exposed as the MCP tool `web_search` (results marked untrusted)                                    | `spare_key/tools_impl.py`                |
-| Fast categorisation             | Multilingual MiniLM (ONNX through fastembed, CPU, about 5–80 ms) plus a keyword matcher                    | `spare_key/classifier.py`                |
-| Playbook and guards             | YAML from `HOW_WE_WORK.md`; deterministic guards for allowed steps, money, night and duplicate jobs        | `spare_key/playbook.yaml`, `playbook.py` |
-| Tracing                         | Arize Phoenix (OpenTelemetry + OpenInference ADK instrumentation, plus one span per pipeline stage)        | `spare_key/tracing.py`                   |
+| Part                            | Technology                                                                                                                                                     | Where                                    |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| Event store and case projection | SQLite append-only log, pure `apply()` fold                                                                                                                    | `spare_key/events.py`                    |
+| Knowledge graph                 | Neo4j: Arbio entities (L1), playbook and ontology terms (L2), cases, events and facts with provenance (L3)                                                     | `spare_key/graph.py`                     |
+| Ontology                        | Model YAML in the NVIDIA auto-ontology format, loaded into Neo4j as `Term` / `Table` nodes                                                                     | `spare_key/ontology/`                    |
+| Agents                          | Google ADK `LlmAgent` on Gemini: triage, investigator, planner, writer                                                                                         | `spare_key/agents.py`                    |
+| Tools                           | Two FastMCP servers over streamable HTTP, used by ADK through `McpToolset`                                                                                     | `spare_key/mcp_servers.py`               |
+| Web search                      | Tavily, exposed as the MCP tool `web_search` (results marked untrusted)                                                                                        | `spare_key/tools_impl.py`                |
+| Fast typed decisions            | TypeSafe Jev 1.13 via the OpenRouter Decisions API (case type + urgency as typed choices), falling back to a multilingual MiniLM (fastembed, CPU) and keywords | `spare_key/classifier.py`                |
+| Playbook and guards             | YAML from `HOW_WE_WORK.md`; deterministic guards for allowed steps, money, night and duplicate jobs                                                            | `spare_key/playbook.yaml`, `playbook.py` |
+| Tracing                         | Arize Phoenix (OpenTelemetry + OpenInference ADK instrumentation, plus one span per pipeline stage)                                                            | `spare_key/tracing.py`                   |
 
 ## Run it
 
@@ -35,7 +37,7 @@ The Arbio data pack is mounted read-only and never copied into the repo. By defa
 ```bash
 cd brain
 make env      # creates .env with random NEO4J_PASSWORD and Phoenix secrets
-# put GEMINI_API_KEY and TAVILY_API_KEY into .env (both optional, see below)
+# put GEMINI_API_KEY, OPENROUTER_API_KEY (Jev) and TAVILY_API_KEY into .env (all optional, see below)
 make up       # builds the image and starts neo4j, phoenix, seed, mcp-data, mcp-tools, brain
 ```
 
@@ -98,6 +100,6 @@ per table, foreign keys as joins, reviewed descriptions and four SQL attributes.
 
 ## Tests
 
-`make test` runs 12 tests without keys or containers: the hierarchy, guest-safe views, guards, the classifier, the
+`make test` runs 13 tests without keys or containers: the hierarchy, guest-safe views, guards, the classifier, the
 detectors (9% lock, washing machine conflict, Kanalblick 1.2 double booking), the projection, and end-to-end API
 flows (two guests → one building incident with one job, input validation, operator questions).

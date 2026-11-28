@@ -6,20 +6,22 @@ guards -> actions -> writer agent -> leak filter -> reply.
 Operator questions skip the case part: classifier -> investigator agent -> answer.
 """
 
+import asyncio
 import re
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from . import detectors, tracing
-from .agents import AgentRunner, Plan, Triage, fallback_investigate, fallback_plan, fallback_reply, parse
+from .agents import AgentRunner, Plan, PlannedStep, Triage, fallback_investigate, fallback_plan, fallback_reply, parse
 from .classifier import classify
 from .config import SETTINGS
 from .data import pack, snapshot_now
-from .events import EventStore, current
+from .events import Event, EventStore, current
 from .graph import graph
-from .playbook import allowed_steps, guard, initial_priority, playbook
+from .playbook import allowed_steps, guard, initial_priority, playbook, required_steps
 
 LEAK = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d \-/]{7,}\d|\b\d{4,6}#?\b")
 PRIORITY_ORDER = ["P1", "P2", "P3", "P4"]
@@ -101,7 +103,7 @@ class Brain:
     # ---------------- operator question ----------------
     async def _question(self, text: str, emit) -> str:
         emit("message.received", "operator", "Operator question", {"text": text[:1000]})
-        cat = classify(text)
+        cat = await asyncio.to_thread(classify, text)
         emit(
             "classified",
             "classifier",
@@ -134,6 +136,35 @@ class Brain:
             ids,
         )
         return answer
+
+    @staticmethod
+    def _with_required_steps(plan: Plan, case_type: str, job_team: str, emit: Callable[..., Event]) -> Plan:
+        """Code owns the minimum: insert required playbook steps the planner left out."""
+        have = {s.step for s in plan.steps}
+        missing = [s for s in required_steps(case_type) if s not in have]
+        if not missing:
+            return plan
+        added = [
+            PlannedStep(
+                step=s,
+                why="Required by the playbook for this case type",
+                team=job_team if s == "create_job" else None,
+                job_title=f"{case_type.replace('_', ' ')}: inspect and fix" if s == "create_job" else None,
+            )
+            for s in missing
+        ]
+        steps = [
+            *(a for a in added if a.step != "reply_guest"),
+            *plan.steps,
+            *(a for a in added if a.step == "reply_guest"),
+        ]
+        emit(
+            "plan.amended",
+            "guards",
+            f"Added required step(s): {', '.join(missing)}",
+            {"added": missing},
+        )
+        return plan.model_copy(update={"steps": steps})
 
     def _agent_cb(self, emit):
         def cb(type_: str, actor: str, summary: str, payload: dict, refs: list[str]) -> None:
@@ -170,7 +201,7 @@ class Brain:
 
         # 1. fast classifier
         with tracing.stage("classify"):
-            cat = classify(text)
+            cat = await asyncio.to_thread(classify, text)
         emit(
             "classified",
             "classifier",
@@ -192,6 +223,9 @@ class Brain:
             triage = parse(Triage, raw)
         case_type = triage.case_type if triage else cat.case_type
         prio, why_prio = initial_priority(case_type, text)
+        jev_urgency = cat.urgency if cat.method == "jev" and cat.case_type == case_type else None
+        if jev_urgency and PRIORITY_ORDER.index(jev_urgency) < PRIORITY_ORDER.index(prio):
+            prio, why_prio = jev_urgency, f"{jev_urgency} from Jev urgency decision (typed choice)"
         if triage and triage.vulnerable_guest and prio != "P1":
             prio, why_prio = "P1", "P1 because the triage agent found a vulnerable guest"
         if triage and PRIORITY_ORDER.index(triage.urgency) < PRIORITY_ORDER.index(prio):
@@ -396,11 +430,13 @@ class Brain:
                     "planner_agent",
                     f"Case type: {case_type}, priority {prio}, scope "
                     f"{'building incident' if incident_cases else 'unit'}.\nAllowed steps: {steps}\n"
+                    f"Required steps: {required_steps(case_type)}\n"
                     f"Teams: {[t['name'] for t in p.teams()]}\nFindings: {findings}\nEvidence:\n{evidence[:2500]}",
                     self._agent_cb(emit),
                 )
             plan = parse(Plan, raw)
         plan = plan or fallback_plan(case_type, prio, findings)
+        plan = self._with_required_steps(plan, case_type, ct_cfg["job_team"], emit)
         emit(
             "agent.output",
             "planner_agent" if SETTINGS.use_llm else "planner(fallback)",

@@ -16,6 +16,7 @@ class Settings:
     gemini_api_key: str
     gemini_model: str
     gemini_fast_model: str
+    gemini_thinking_level: str
     tavily_api_key: str
     neo4j_uri: str
     neo4j_user: str
@@ -26,6 +27,11 @@ class Settings:
     phoenix_endpoint: str
     classifier_model: str
     classifier_enabled: bool
+    classifier_backend: str
+    openrouter_api_key: str
+    openrouter_decisions_url: str
+    jev_model: str
+    jev_timeout_s: float
     snapshot_at: str
 
     @property
@@ -45,6 +51,7 @@ def load_settings() -> Settings:
         gemini_api_key=key,
         gemini_model=os.environ.get("GEMINI_MODEL", "gemini-flash-latest"),
         gemini_fast_model=os.environ.get("GEMINI_FAST_MODEL", "gemini-flash-lite-latest"),
+        gemini_thinking_level=os.environ.get("GEMINI_THINKING_LEVEL", "low"),
         tavily_api_key=os.environ.get("TAVILY_API_KEY", ""),
         neo4j_uri=os.environ.get("NEO4J_URI", "bolt://localhost:7687"),
         neo4j_user=os.environ.get("NEO4J_USER", "neo4j"),
@@ -57,6 +64,15 @@ def load_settings() -> Settings:
             "CLASSIFIER_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
         ),
         classifier_enabled=_flag("CLASSIFIER_ENABLED", "1"),
+        classifier_backend=os.environ.get(
+            "CLASSIFIER_BACKEND", "jev" if os.environ.get("OPENROUTER_API_KEY") else "local"
+        ),
+        openrouter_api_key=os.environ.get("OPENROUTER_API_KEY", ""),
+        openrouter_decisions_url=os.environ.get(
+            "OPENROUTER_DECISIONS_URL", "https://openrouter.ai/api/alpha/decisions"
+        ),
+        jev_model=os.environ.get("JEV_MODEL", "typesafe/jev-1.13"),
+        jev_timeout_s=float(os.environ.get("JEV_TIMEOUT_S", "4")),
         snapshot_at=os.environ.get("SNAPSHOT_AT", "2026-11-28T10:00:00+01:00"),
     )
 

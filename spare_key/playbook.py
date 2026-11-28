@@ -22,6 +22,13 @@ def allowed_steps(case_type: str) -> list[str]:
     return list(case_types().get(case_type, case_types()["question"])["steps"])
 
 
+def required_steps(case_type: str) -> list[str]:
+    """Steps every plan for this case type must contain (only ones the case type allows)."""
+    req = playbook().get("required_steps", {})
+    allowed = allowed_steps(case_type)
+    return [s for s in req.get(case_type, req.get("default", [])) if s in allowed]
+
+
 @dataclass(frozen=True)
 class GuardResult:
     allowed: bool

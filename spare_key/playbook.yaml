@@ -208,3 +208,10 @@ case_types:
 requires_human:
   [propose_compensation, propose_relocation, offer_paid_option, send_backup_code_via_night_phone]
 compensation_limit_eur: 50
+# Steps code adds when the planner leaves them out: a physical fault always gets a job, a guest always gets a reply.
+required_steps:
+  heating_hot_water: [create_job, reply_guest]
+  cleanliness: [create_job, reply_guest]
+  broken_item: [create_job, reply_guest]
+  safety: [give_safety_instructions, create_job, reply_guest]
+  default: [reply_guest]

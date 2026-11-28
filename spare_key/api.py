@@ -165,14 +165,15 @@ def reservations() -> dict:
 def status() -> dict:
     from .classifier import _failed, _model
 
+    jev_on = SETTINGS.classifier_backend == "jev" and bool(SETTINGS.openrouter_api_key)
+
     return {
         "llm": SETTINGS.use_llm,
         "model": SETTINGS.gemini_model if SETTINGS.use_llm else None,
         "graph": graph().enabled,
         "tavily": bool(SETTINGS.tavily_api_key),
-        "classifier": "embedding"
-        if _model
-        else ("keywords" if _failed or not SETTINGS.classifier_enabled else "not loaded yet"),
+        "classifier": (f"jev ({SETTINGS.jev_model}), local fallback " if jev_on else "")
+        + ("embedding" if _model else ("keywords" if _failed or not SETTINGS.classifier_enabled else "not loaded yet")),
         "phoenix": bool(SETTINGS.phoenix_endpoint),
         "snapshot": SETTINGS.snapshot_at,
     }

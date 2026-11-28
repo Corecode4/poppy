@@ -1,16 +1,23 @@
-"""Fast case-type categorisation that runs before any LLM call.
+"""Fast, typed case-type decision that runs before any LLM call.
 
-A small multilingual embedding model (ONNX via fastembed, CPU, a few ms per message) compares the
-message with prototype phrases from the playbook. If the model is not available the keyword
-matcher answers instead, so the demo never depends on a download. Swap the model with
-CLASSIFIER_MODEL.
+Order of backends:
+1. TypeSafe Jev (System One decision model) through OpenRouter's Decisions API, when
+   OPENROUTER_API_KEY is set. One request asks two typed questions in parallel: the case type
+   (a choice over the playbook's case types) and the urgency (P1-P4). It returns a choice with
+   calibrated probabilities, not prose.
+2. A local multilingual embedding model (ONNX via fastembed, CPU) against playbook prototypes.
+3. A keyword matcher, so the demo never depends on a network call or a download.
+A Jev refusal, a missing answer or an HTTP error counts as "not answered" and falls through to
+the local backends (fail closed: Jev never decides alone on a missing answer).
 """
 
 import threading
 import time
 from dataclasses import dataclass
 
+import httpx
 import numpy as np
+from pydantic import BaseModel, ValidationError
 
 from .config import SETTINGS
 from .playbook import case_types
@@ -23,6 +30,8 @@ class Category:
     method: str
     latency_ms: float
     runner_up: str | None
+    urgency: str | None = None
+    probabilities: dict[str, float] | None = None
 
 
 def keyword_classify(text: str) -> Category:
@@ -70,14 +79,94 @@ class EmbeddingClassifier:
         )
 
 
+URGENCY = {
+    "P1": "Act at once: safety or health risk, guest locked out, child or vulnerable person affected, "
+    "no heating in cold weather",
+    "P2": "Within 2 hours: a core service is broken (hot water, heating, cleanliness on arrival)",
+    "P3": "Same working day: a comfort item or amenity is broken, a stay change request",
+    "P4": "Within 24 hours: a general question or information request",
+}
+
+
+class _JevAnswer(BaseModel):
+    type: str
+    choice: str | None = None
+    probabilities: dict[str, float] | None = None
+    confidence: float | None = None
+
+
+class _JevResponse(BaseModel):
+    answers: dict[str, _JevAnswer] = {}
+
+
+def jev_request(text: str) -> dict:
+    criteria = {name: f"{ct['label']}. Signals: {', '.join(ct['keywords'][:10])}" for name, ct in case_types().items()}
+    return {
+        "model": SETTINGS.jev_model,
+        "state": text[:4000],
+        "questions": {
+            "case_type": {
+                "type": "choice",
+                "instructions": "Which kind of guest problem or request is this message about?",
+                "criteria": criteria,
+            },
+            "urgency": {
+                "type": "choice",
+                "instructions": "How urgent is it for a short-term rental operator?",
+                "criteria": URGENCY,
+            },
+        },
+    }
+
+
+def jev_classify(text: str, client: httpx.Client | None = None) -> Category | None:
+    """Ask Jev through OpenRouter. Returns None when Jev did not answer (error, refusal, missing key)."""
+    if not SETTINGS.openrouter_api_key:
+        return None
+    t0 = time.perf_counter()
+    http = client or httpx.Client(timeout=SETTINGS.jev_timeout_s)
+    try:
+        resp = http.post(
+            SETTINGS.openrouter_decisions_url,
+            json=jev_request(text),
+            headers={"Authorization": f"Bearer {SETTINGS.openrouter_api_key}", "X-Title": "spare-key-brain"},
+        )
+        if resp.status_code != 200:
+            return None
+        body = _JevResponse.model_validate(resp.json())
+    except (httpx.HTTPError, ValueError, ValidationError):
+        return None
+    finally:
+        if client is None:
+            http.close()
+    ct = body.answers.get("case_type")
+    if not ct or ct.type != "choice" or ct.choice not in case_types():
+        return None  # refusal or missing answer: not a negative verdict, fall through
+    urg = body.answers.get("urgency")
+    ranked = sorted((ct.probabilities or {}).items(), key=lambda kv: -kv[1])
+    return Category(
+        case_type=ct.choice,
+        confidence=round(ct.confidence if ct.confidence is not None else (ranked[0][1] if ranked else 0.0), 3),
+        method="jev",
+        latency_ms=round((time.perf_counter() - t0) * 1000, 1),
+        runner_up=ranked[1][0] if len(ranked) > 1 else None,
+        urgency=urg.choice if urg and urg.type == "choice" and urg.choice in URGENCY else None,
+        probabilities=dict(ranked[:4]) or None,
+    )
+
+
 _lock = threading.Lock()
 _model: EmbeddingClassifier | None = None
 _failed = False
 
 
 def classify(text: str) -> Category:
-    """Embedding vote combined with keywords; keyword hits win when the embedding is unsure."""
+    """Jev first (if configured), then the local embedding vote combined with keywords."""
     global _model, _failed
+    if SETTINGS.classifier_backend == "jev":
+        jev = jev_classify(text)
+        if jev:
+            return jev
     kw = keyword_classify(text)
     if not SETTINGS.classifier_enabled or _failed:
         return kw

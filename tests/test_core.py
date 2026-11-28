@@ -98,3 +98,60 @@ def test_same_building_window():
     ]
     hits = detectors.same_building_cases(cases, "b", "heating_hot_water", now, 90)
     assert [c["case_id"] for c in hits] == ["a"]
+
+
+def test_jev_decision_is_parsed_and_refusals_fall_through(monkeypatch):
+    """Jev via OpenRouter's Decisions API: a typed choice is used; a refusal is 'not answered'."""
+    from dataclasses import replace
+
+    import httpx
+
+    from spare_key import classifier
+
+    monkeypatch.setattr(classifier, "SETTINGS", replace(classifier.SETTINGS, openrouter_api_key="test-key"))
+    seen = {}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen["body"] = request.read().decode()
+        return httpx.Response(
+            200,
+            json={
+                "answers": {
+                    "case_type": {
+                        "type": "choice",
+                        "choice": "heating_hot_water",
+                        "confidence": 0.93,
+                        "probabilities": {"heating_hot_water": 0.93, "safety": 0.05, "question": 0.02},
+                    },
+                    "urgency": {"type": "choice", "choice": "P1", "confidence": 0.8, "probabilities": {"P1": 0.8}},
+                }
+            },
+        )
+
+    cat = classifier.jev_classify("No heating, my toddler is cold", httpx.Client(transport=httpx.MockTransport(answer)))
+    assert (cat.case_type, cat.urgency, cat.method, cat.runner_up) == ("heating_hot_water", "P1", "jev", "safety")
+    assert '"questions"' in seen["body"] and '"typesafe/jev-1.13"' in seen["body"]
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"answers": {"case_type": {"type": "refusal"}}})
+
+    assert classifier.jev_classify("x", httpx.Client(transport=httpx.MockTransport(refuse))) is None
+
+    def down(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, json={"error": {"code": 502, "message": "upstream"}})
+
+    assert classifier.jev_classify("x", httpx.Client(transport=httpx.MockTransport(down))) is None
+
+
+def test_required_steps_are_added_when_the_planner_omits_them():
+    from spare_key.agents import Plan, PlannedStep
+    from spare_key.brain import Brain
+
+    emitted = []
+    plan = Plan(steps=[PlannedStep(step="offer_heater", why="cold room")], summary="heater only")
+    out = Brain._with_required_steps(
+        plan, "heating_hot_water", "property_management", lambda *a, **k: emitted.append(a)
+    )
+    assert [s.step for s in out.steps] == ["create_job", "offer_heater", "reply_guest"]
+    assert out.steps[0].team == "property_management"
+    assert emitted and emitted[0][0] == "plan.amended"
