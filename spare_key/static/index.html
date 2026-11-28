@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Spare Key · case brain</title>
+    <script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+    <style>
+      :root {
+        --bg: #f4f4f1;
+        --card: #fff;
+        --ink: #121212;
+        --mut: #6b6b6b;
+        --line: #e2e2dc;
+        --brand: #ddf299;
+        --r: 12px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          13px/1.45 Inter,
+          system-ui,
+          sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+      }
+      header {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--line);
+        background: var(--card);
+        flex-wrap: wrap;
+      }
+      header h1 {
+        font-size: 17px;
+        margin: 0;
+      }
+      header h1 span {
+        background: var(--brand);
+        border-radius: 6px;
+        padding: 0 6px;
+      }
+      .pill {
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 1px 8px;
+        font-size: 11px;
+      }
+      .on {
+        background: #e6f6ee;
+        border-color: #9fd8bd;
+      }
+      .off {
+        background: #fbecec;
+        border-color: #efb8b8;
+      }
+      main {
+        display: grid;
+        grid-template-columns: 330px 1fr 1fr;
+        gap: 10px;
+        padding: 10px;
+        height: calc(100vh - 54px);
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: var(--r);
+        padding: 10px;
+        overflow: auto;
+        min-height: 0;
+      }
+      .col {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        min-height: 0;
+      }
+      h2 {
+        font-size: 13px;
+        margin: 0 0 6px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--mut);
+      }
+      textarea,
+      select,
+      button {
+        font: inherit;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 6px 8px;
+        background: #fff;
+        color: var(--ink);
+      }
+      textarea {
+        width: 100%;
+        min-height: 80px;
+      }
+      select {
+        width: 100%;
+      }
+      button {
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--ink);
+        color: #fff;
+        border-color: var(--ink);
+      }
+      .seg {
+        display: flex;
+        gap: 4px;
+        margin-bottom: 6px;
+      }
+      .seg button.sel {
+        background: var(--brand);
+        border-color: #b9d36a;
+      }
+      .prompt {
+        display: block;
+        width: 100%;
+        text-align: left;
+        margin: 3px 0;
+        font-size: 12px;
+        background: #fafaf7;
+      }
+      #answer {
+        white-space: pre-wrap;
+        background: #fafaf7;
+        border-radius: 8px;
+        padding: 8px;
+        min-height: 40px;
+      }
+      #route {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        align-items: center;
+        margin-bottom: 8px;
+      }
+      .chip {
+        border-radius: 999px;
+        padding: 1px 8px;
+        font-size: 11px;
+        color: #fff;
+        white-space: nowrap;
+      }
+      .arrow {
+        color: var(--mut);
+      }
+      .ev {
+        display: grid;
+        grid-template-columns: 34px 140px 1fr;
+        gap: 6px;
+        padding: 5px 4px;
+        border-bottom: 1px solid var(--line);
+        cursor: pointer;
+        align-items: start;
+      }
+      .ev:hover,
+      .ev.sel {
+        background: #f7fbe9;
+      }
+      .ev .seq {
+        color: var(--mut);
+        font-size: 11px;
+      }
+      .ev .type {
+        font-family: ui-monospace, monospace;
+        font-size: 11px;
+      }
+      .ev details {
+        grid-column: 2/4;
+      }
+      .ev pre {
+        white-space: pre-wrap;
+        font-size: 11px;
+        margin: 4px 0;
+        max-height: 200px;
+        overflow: auto;
+        background: #f6f6f3;
+        padding: 6px;
+        border-radius: 6px;
+      }
+      #cy {
+        width: 100%;
+        height: 100%;
+        min-height: 300px;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        font-size: 11px;
+        margin-bottom: 4px;
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 3px;
+        vertical-align: -1px;
+      }
+      #evo table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 11.5px;
+      }
+      #evo td,
+      #evo th {
+        border-bottom: 1px solid var(--line);
+        padding: 3px 5px;
+        text-align: left;
+        vertical-align: top;
+      }
+      #evo tr.cur {
+        background: #f7fbe9;
+      }
+      .small {
+        font-size: 11px;
+        color: var(--mut);
+      }
+      input[type="range"] {
+        width: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1><span>🔑 Spare Key</span> case brain</h1>
+      <span class="small"
+        >event-sourced cases · Neo4j knowledge graph · ADK agents · MCP tools</span
+      >
+      <span id="status"></span>
+      <a class="pill" href="http://localhost:6006" target="_blank" rel="noopener"
+        >Traces (Phoenix) ↗</a
+      >
+      <a class="pill" href="http://localhost:7474" target="_blank" rel="noopener"
+        >Neo4j browser ↗</a
+      >
+    </header>
+    <main>
+      <div class="col">
+        <section class="card">
+          <h2>Ask</h2>
+          <div class="seg">
+            <button id="rGuest" class="sel">Guest message</button
+            ><button id="rOp">Operator question</button>
+          </div>
+          <div id="guestBox">
+            <select id="rsv"></select>
+            <div class="small" style="margin: 4px 0">
+              Situation prompts (from Arbio's data pack):
+            </div>
+            <div id="prompts"></div>
+          </div>
+          <div id="opBox" style="display: none">
+            <button
+              class="prompt"
+              data-q="Which guests are in the Lindenhof front building today, and is anything wrong with their locks?"
+            >
+              Which guests are in the Lindenhof front building today…
+            </button>
+            <button
+              class="prompt"
+              data-q="Is the washing machine in Kanalblick Loft working? Compare the unit data with the knowledge entries."
+            >
+              Is the washing machine in Kanalblick Loft working?
+            </button>
+            <button class="prompt" data-q="Is there an internet outage in Berlin 12047 today?">
+              Is there an internet outage in Berlin 12047 today? (web)
+            </button>
+            <button
+              class="prompt"
+              data-q="What does Building mean in our ontology and how does it relate to Unit?"
+            >
+              What does Building mean in our ontology?
+            </button>
+          </div>
+          <textarea
+            id="text"
+            placeholder="Type a guest message or an operator question…"
+          ></textarea>
+          <div style="display: flex; gap: 6px; margin-top: 6px">
+            <button class="primary" id="send">Send</button
+            ><button id="reset" title="Delete all cases and events">Reset</button
+            ><span id="busy" class="small"></span>
+          </div>
+        </section>
+        <section class="card">
+          <h2>Reply / answer</h2>
+          <div id="answer" class="small">—</div>
+          <div id="runinfo" class="small"></div>
+        </section>
+        <section class="card" style="flex: 1">
+          <h2>Cases</h2>
+          <div id="cases" class="small">No cases yet.</div>
+        </section>
+      </div>
+      <div class="col">
+        <section class="card" style="flex: 1.4">
+          <h2>Route of events (this run)</h2>
+          <div id="route"></div>
+          <div id="events"></div>
+        </section>
+        <section class="card" style="flex: 1" id="evo">
+          <h2>Decision evolution (case projection after each event)</h2>
+          <div class="small">Send a guest message to open a case.</div>
+        </section>
+      </div>
+      <div class="col">
+        <section class="card" style="flex: 1; display: flex; flex-direction: column">
+          <h2>Knowledge graph (Neo4j): what this run touched</h2>
+          <div class="legend" id="legend"></div>
+          <div id="cy"></div>
+          <div class="small" id="gsel">
+            Click an event to highlight what it touched. Drag to explore.
+          </div>
+        </section>
+      </div>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s ?? "").replace(
+          /[&<>"]/g,
+          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+        );
+      const ACTOR_COLORS = {
+        guest: "#2f6fed",
+        operator: "#2f6fed",
+        resolver: "#6c757d",
+        classifier: "#0f9d76",
+        case_manager: "#8e44ad",
+        guards: "#c0392b",
+        leak_filter: "#c0392b",
+        actuator: "#d35400",
+        projection: "#555",
+        brain: "#121212",
+      };
+      const actorColor = (a) =>
+        ACTOR_COLORS[a] ||
+        (a.includes("triage")
+          ? "#16a085"
+          : a.includes("investigator")
+            ? "#2c3e50"
+            : a.includes("planner")
+              ? "#b9770e"
+              : a.includes("writer")
+                ? "#7d3c98"
+                : a.startsWith("detector")
+                  ? "#a93226"
+                  : "#3a7ca5");
+      const LABEL_COLORS = {
+        Case: "#121212",
+        Event: "#bbb",
+        Reservation: "#2f6fed",
+        Unit: "#0f9d76",
+        Building: "#d35400",
+        Property: "#8e44ad",
+        City: "#555",
+        SmartLock: "#c0392b",
+        Amenity: "#16a085",
+        Job: "#b9770e",
+        Knowledge: "#7d3c98",
+        Team: "#3a7ca5",
+        CaseType: "#9fb94d",
+        Step: "#cfd8a8",
+        Fact: "#e67e22",
+        Email: "#e84393",
+        Term: "#00a8a8",
+      };
+      let role = "guest",
+        runId = null,
+        caseId = null,
+        runEvents = [],
+        cy = null,
+        reservations = [];
+
+      async function api(path, opt) {
+        const r = await fetch(path, opt);
+        if (!r.ok) throw new Error(await r.text());
+        return r.json();
+      }
+      async function status() {
+        const s = await api("/api/status");
+        $("status").innerHTML = [
+          ["LLM " + (s.llm ? s.model : "off (fallback)"), s.llm],
+          ["graph", s.graph],
+          ["classifier: " + s.classifier, true],
+          ["Tavily", s.tavily],
+          ["Phoenix", s.phoenix],
+        ]
+          .map(([t, on]) => `<span class="pill ${on ? "on" : "off"}">${esc(t)}</span>`)
+          .join(" ");
+      }
+      async function loadRes() {
+        const d = await api("/api/reservations");
+        reservations = d.reservations;
+        $("rsv").innerHTML = reservations
+          .map(
+            (r) =>
+              `<option value="${r.id}">${r.situations.length ? "[" + r.situations.map((s) => s.id).join(",") + "] " : ""}${esc(r.guestFirstName)} · ${esc(r.unitName)} · ${esc(r.state)} · ${r.arrival.slice(0, 10)}</option>`,
+          )
+          .join("");
+        renderPrompts();
+      }
+      function renderPrompts() {
+        const r = reservations.find((x) => x.id === $("rsv").value);
+        $("prompts").innerHTML =
+          (r?.situations || [])
+            .filter((s) => s.prompt)
+            .map(
+              (s) =>
+                `<button class="prompt" data-q="${esc(s.prompt)}">${esc(s.id)} · ${esc(s.prompt.slice(0, 110))}</button>`,
+            )
+            .join("") || '<span class="small">No scripted message for this stay; type one.</span>';
+      }
+      $("rsv").onchange = renderPrompts;
+      document.addEventListener("click", (e) => {
+        const b = e.target.closest(".prompt");
+        if (b) {
+          $("text").value = b.dataset.q;
+        }
+      });
+      $("rGuest").onclick = () => {
+        role = "guest";
+        $("rGuest").classList.add("sel");
+        $("rOp").classList.remove("sel");
+        $("guestBox").style.display = "";
+        $("opBox").style.display = "none";
+      };
+      $("rOp").onclick = () => {
+        role = "operator";
+        $("rOp").classList.add("sel");
+        $("rGuest").classList.remove("sel");
+        $("guestBox").style.display = "none";
+        $("opBox").style.display = "";
+      };
+
+      $("send").onclick = async () => {
+        const text = $("text").value.trim();
+        if (!text) return;
+        $("busy").textContent = "working…";
+        $("send").disabled = true;
+        runEvents = [];
+        runId = "pending";
+        renderEvents();
+        $("answer").textContent = "…";
+        try {
+          const res = await api("/api/ask", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text,
+              role,
+              reservation_id: role === "guest" ? $("rsv").value : null,
+            }),
+          });
+          runId = res.run_id;
+          caseId = res.case_id;
+          $("answer").textContent = res.answer;
+          $("runinfo").innerHTML =
+            `run ${esc(res.run_id)} · ${res.events} events · ${res.llm ? "Gemini agents" : "deterministic fallback"}${res.trace_id ? ` · trace <code>${esc(res.trace_id.slice(0, 12))}</code>` : ""}`;
+          runEvents = await api(`/api/events?run_id=${res.run_id}`);
+          renderEvents();
+          await renderGraph();
+          await renderEvolution();
+          await renderCases();
+        } catch (err) {
+          $("answer").textContent = "Error: " + err.message;
+        }
+        $("busy").textContent = "";
+        $("send").disabled = false;
+      };
+      $("reset").onclick = async () => {
+        await api("/api/reset", { method: "POST" });
+        runEvents = [];
+        caseId = null;
+        renderEvents();
+        renderCases();
+        if (cy) cy.elements().remove();
+        $("evo").innerHTML = "<h2>Decision evolution</h2>";
+      };
+
+      // live stream: events of the running request appear as they happen
+      let pendingStart = null;
+      const es = new EventSource("/api/stream?after=999999999999");
+      es.addEventListener("brain", (m) => {
+        const ev = JSON.parse(m.data);
+        if (runId === "pending" && ev.type === "message.received") runId = ev.run_id;
+        if (ev.run_id === runId && !runEvents.some((x) => x.id === ev.id)) {
+          runEvents.push(ev);
+          renderEvents();
+        }
+      });
+
+      function renderEvents() {
+        const route = [];
+        runEvents.forEach((e) => {
+          if (route[route.length - 1] !== e.actor) route.push(e.actor);
+        });
+        $("route").innerHTML = route
+          .map((a) => `<span class="chip" style="background:${actorColor(a)}">${esc(a)}</span>`)
+          .join('<span class="arrow">→</span>');
+        $("events").innerHTML = runEvents
+          .map((e) => {
+            const p = { ...e.payload };
+            delete p._prev_seq;
+            return `<div class="ev" data-id="${e.id}"><span class="seq">#${e.seq}</span><span><span class="chip" style="background:${actorColor(e.actor)}">${esc(e.actor)}</span><div class="type">${esc(e.type)}</div></span>
+  <span>${esc(e.summary)}${e.refs.length ? `<div class="small">${e.refs.map(esc).join(" · ")}</div>` : ""}</span>
+  <details><summary class="small">payload</summary><pre>${esc(JSON.stringify(p, null, 1))}</pre></details></div>`;
+          })
+          .join("");
+        const box = $("events");
+        box.scrollTop = box.scrollHeight;
+      }
+      $("events").addEventListener("click", (e) => {
+        const row = e.target.closest(".ev");
+        if (!row || e.target.closest("details")) return;
+        document.querySelectorAll(".ev.sel").forEach((x) => x.classList.remove("sel"));
+        row.classList.add("sel");
+        const ev = runEvents.find((x) => x.id === row.dataset.id);
+        highlight(ev ? ev.refs.concat(ev.case_id ? [ev.case_id] : []) : [], ev);
+      });
+
+      async function renderGraph() {
+        const g = await api(caseId ? `/api/graph?case_id=${caseId}` : `/api/graph?run_id=${runId}`);
+        if (g.disabled) {
+          $("gsel").textContent = "Neo4j is not connected (GRAPH_ENABLED / NEO4J_PASSWORD).";
+          return;
+        }
+        const labels = [...new Set(g.nodes.map((n) => n.label))];
+        $("legend").innerHTML = labels
+          .map(
+            (l) => `<span><i style="background:${LABEL_COLORS[l] || "#999"}"></i>${esc(l)}</span>`,
+          )
+          .join("");
+        const els = [
+          ...g.nodes
+            .filter((n) => n.label !== "Event")
+            .map((n) => ({
+              data: {
+                id: n.id,
+                label: (n.name || n.id).slice(0, 28),
+                kind: n.label,
+                props: n.props,
+              },
+            })),
+          ...g.edges
+            .filter(
+              (e) =>
+                g.nodes.some((n) => n.id === e.source && n.label !== "Event") &&
+                g.nodes.some((n) => n.id === e.target && n.label !== "Event"),
+            )
+            .map((e, i) => ({
+              data: { id: "e" + i, source: e.source, target: e.target, label: e.type },
+            })),
+        ];
+        if (cy) cy.destroy();
+        cy = cytoscape({
+          container: $("cy"),
+          elements: els,
+          layout: { name: "cose", animate: false, nodeRepulsion: 9000, idealEdgeLength: 80 },
+          style: [
+            {
+              selector: "node",
+              style: {
+                "background-color": (e) => LABEL_COLORS[e.data("kind")] || "#999",
+                label: "data(label)",
+                "font-size": 9,
+                "text-valign": "bottom",
+                "text-margin-y": 3,
+                width: 16,
+                height: 16,
+                color: "#333",
+              },
+            },
+            { selector: "node[kind='Case']", style: { width: 26, height: 26, "font-weight": 700 } },
+            {
+              selector: "edge",
+              style: {
+                width: 1,
+                "line-color": "#ccc",
+                "target-arrow-shape": "triangle",
+                "target-arrow-color": "#ccc",
+                "curve-style": "bezier",
+                label: "data(label)",
+                "font-size": 7,
+                color: "#999",
+              },
+            },
+            {
+              selector: ".hl",
+              style: { "border-width": 4, "border-color": "#ddf299", width: 24, height: 24 },
+            },
+            { selector: ".dim", style: { opacity: 0.25 } },
+          ],
+        });
+        cy.on("tap", "node", (e) => {
+          const d = e.target.data();
+          $("gsel").innerHTML = `<b>${esc(d.kind)}</b> ${esc(d.label)}<br>${Object.entries(
+            d.props || {},
+          )
+            .slice(0, 8)
+            .map(([k, v]) => `${esc(k)}: ${esc(v)}`)
+            .join(" · ")}`;
+        });
+      }
+      function highlight(ids, ev) {
+        if (!cy) return;
+        cy.elements().removeClass("hl dim");
+        if (!ids.length) return;
+        const hit = cy.nodes().filter((n) => ids.includes(n.id()));
+        cy.elements().addClass("dim");
+        hit.removeClass("dim").addClass("hl");
+        hit.connectedEdges().removeClass("dim");
+        $("gsel").innerHTML =
+          `<b>${esc(ev.type)}</b> by ${esc(ev.actor)} touched ${hit.length} node(s): ${ids.map(esc).join(", ")}`;
+      }
+
+      async function renderEvolution() {
+        if (!caseId) {
+          $("evo").innerHTML =
+            '<h2>Decision evolution</h2><div class="small">Operator questions do not open a case.</div>';
+          return;
+        }
+        const evo = await api(`/api/cases/${caseId}/evolution`);
+        if (!evo.length) return;
+        const row = (i) => {
+          const v = evo[i].view;
+          return `<b>${esc(evo[i].type)}</b> → status <b>${esc(v.status)}</b> · ${esc(v.case_type || "")} · <b>${esc(v.priority || "")}</b> · scope <b>${esc(v.scope)}</b>${v.scope_id ? " (" + esc(v.scope_id) + ")" : ""} · ${v.jobs.length} job(s) · ${v.conflicts.length} conflict(s) · ${v.steps.filter((s) => s.status === "blocked").length} blocked step(s)<div class="small">why: ${v.because.slice(-3).map(esc).join(" | ")}</div>`;
+        };
+        $("evo").innerHTML =
+          `<h2>Decision evolution: ${esc(caseId)}</h2><input type="range" id="scrub" min="0" max="${evo.length - 1}" value="${evo.length - 1}"><div id="scrubv"></div>
+  <table><tr><th>#</th><th>event</th><th>status</th><th>prio</th><th>scope</th><th>jobs</th></tr>${evo.map((x, i) => `<tr data-i="${i}"><td>${x.seq}</td><td>${esc(x.type)}</td><td>${esc(x.view.status)}</td><td>${esc(x.view.priority || "")}</td><td>${esc(x.view.scope)}</td><td>${x.view.jobs.length}</td></tr>`).join("")}</table>`;
+        const upd = () => {
+          const i = +$("scrub").value;
+          $("scrubv").innerHTML = row(i);
+          document
+            .querySelectorAll("#evo tr")
+            .forEach((t) => t.classList.toggle("cur", +t.dataset.i === i));
+          const upto = runEvents.filter((e) => e.seq <= evo[i].seq).flatMap((e) => e.refs);
+          highlight([...new Set(upto.concat([caseId]))], {
+            type: evo[i].type,
+            actor: "projection",
+          });
+        };
+        $("scrub").oninput = upd;
+        upd();
+      }
+
+      async function renderCases() {
+        const cs = await api("/api/cases");
+        $("cases").innerHTML = cs.length
+          ? cs
+              .map(
+                (c) =>
+                  `<div style="padding:4px 0;border-bottom:1px solid var(--line);cursor:pointer" data-case="${c.id}"><b>${esc(c.id)}</b> ${esc(c.case_type || "")} · ${esc(c.priority || "")} · ${esc(c.status)} · scope ${esc(c.scope)}<div class="small">${c.reservations.map(esc).join(", ")} · jobs ${c.jobs.length}${c.linked_cases.length ? " · linked " + c.linked_cases.map(esc).join(", ") : ""}</div></div>`,
+              )
+              .join("")
+          : "No cases yet.";
+      }
+      $("cases").addEventListener("click", async (e) => {
+        const d = e.target.closest("[data-case]");
+        if (!d) return;
+        caseId = d.dataset.case;
+        runEvents = await api(`/api/events?case_id=${caseId}`);
+        renderEvents();
+        await renderGraph();
+        await renderEvolution();
+      });
+
+      status();
+      loadRes();
+      renderCases();
+      setInterval(status, 15000);
+    </script>
+  </body>
+</html>

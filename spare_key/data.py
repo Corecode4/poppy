@@ -1,0 +1,248 @@
+"""Read-only view of Arbio's data pack with the location hierarchy resolved.
+
+The pack is mounted, never copied into the repo. Guest e-mails, phone numbers and access codes
+are dropped here, so nothing downstream (agents, MCP tools, the UI, traces) can leak them.
+"""
+
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from functools import cached_property
+from pathlib import Path
+
+from .config import SETTINGS
+
+LOCK_ID = re.compile(r"sml-[0-9a-f]{12}")
+
+
+def _read(path: Path) -> list[dict] | dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _name(rec: dict) -> str:
+    prof = rec.get("profile") or {}
+    return prof.get("name") or rec.get("city") or rec.get("idReference") or rec["resourceId"]
+
+
+@dataclass
+class DataPack:
+    root: Path
+    nodes: dict[str, dict] = field(default_factory=dict)  # resourceId -> property/building/unit/city
+    by_pms: dict[str, dict] = field(default_factory=dict)
+    reservations: dict[str, dict] = field(default_factory=dict)
+    locks: dict[str, dict] = field(default_factory=dict)
+    jobs: list[dict] = field(default_factory=list)
+    knowledge: list[dict] = field(default_factory=list)
+    people: list[dict] = field(default_factory=list)
+    emails: list[dict] = field(default_factory=list)
+    situations: list[dict] = field(default_factory=list)
+    conversations: dict[str, dict] = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, root: Path | None = None) -> "DataPack":
+        root = root or SETTINGS.data_dir
+        if not (root / "units.json").exists():
+            raise FileNotFoundError(f"Arbio data pack not found in {root} (set ARBIO_DATA_DIR)")
+        pack = cls(root=root)
+        for rec in [*_read(root / "properties.json"), *_read(root / "units.json")]:
+            pack.nodes[rec["resourceId"]] = rec
+            pack.by_pms[rec["pmsId"]] = rec
+        pack.reservations = {r["resourceId"]: r for r in _read(root / "reservations.json")}
+        locks = _read(root / "smart_locks.json")
+        pack.locks = {d["resourceId"]: d for d in locks["devices"]}
+        pack.jobs = _read(root / "cleaning_and_repairs.json")
+        pack.knowledge = [k for k in _read(root / "knowledge.json") if k.get("status") == "published"]
+        pack.people = _read(root / "people.json")
+        pack.emails = _read(root / "emails.json")
+        pack.situations = _read(root / "situations.json")
+        pack.conversations = {
+            c["reservationResourceId"]: c for c in _read(root / "conversations.json") if c.get("reservationResourceId")
+        }
+        return pack
+
+    # ---------- hierarchy ----------
+    def chain(self, resource_id: str) -> list[dict]:
+        """unit -> building -> property -> city (the unit first)."""
+        out, cur = [], self.nodes.get(resource_id)
+        while cur:
+            out.append(cur)
+            cur = self.by_pms.get(cur.get("parent") or "")
+        return out
+
+    def ancestor(self, resource_id: str, layer: str) -> dict | None:
+        return next((n for n in self.chain(resource_id) if n["layer"] == layer), None)
+
+    def resolve(self, unit_id: str, key: str):
+        """Inheritance: the first non-empty value walking unit -> city."""
+        for n in self.chain(unit_id):
+            if n.get(key):
+                return n[key]
+        return None
+
+    @cached_property
+    def units(self) -> list[dict]:
+        return [n for n in self.nodes.values() if n["layer"] == "unit"]
+
+    def locks_for(self, resource_id: str) -> list[dict]:
+        found: list[dict] = []
+        for n in self.chain(resource_id):
+            for lid in sorted(set(LOCK_ID.findall(json.dumps(n.get("accessInfo") or {})))):
+                if lid in self.locks:
+                    d = self.locks[lid]
+                    found.append(
+                        {
+                            "id": lid,
+                            "name": d.get("name"),
+                            "level": n["layer"],
+                            "battery": d.get("batteryLevel"),
+                            "status": d.get("status"),
+                            "provider": d.get("provider"),
+                            "lastSeenAt": d.get("lastSeenAt"),
+                        }
+                    )
+        return found
+
+    # ---------- guest-safe views ----------
+    def reservation_view(self, rid: str) -> dict | None:
+        r = self.reservations.get(rid)
+        if not r:
+            return None
+        g = r.get("guest") or {}
+        unit = self.nodes.get(r["unitResourceId"], {})
+        return {
+            "id": rid,
+            "unitId": r["unitResourceId"],
+            "unitName": _name(unit) if unit else None,
+            "guestFirstName": g.get("firstName"),
+            "language": g.get("preferredLanguage"),
+            "arrival": f"{r['arrivalDate']} {r.get('checkInTime') or ''}".strip(),
+            "departure": f"{r['departureDate']} {r.get('checkOutTime') or ''}".strip(),
+            "state": r.get("lifecycleState"),
+            "channel": r.get("channelName"),
+            "adults": g.get("adults"),
+            "children": g.get("children"),
+        }
+
+    def unit_view(self, unit_id: str) -> dict | None:
+        unit = self.nodes.get(unit_id)
+        if not unit or unit["layer"] != "unit":
+            return None
+        chain = self.chain(unit_id)
+        amen = unit.get("equipmentAndAmenities") or []
+        return {
+            "id": unit_id,
+            "name": _name(unit),
+            "hierarchy": [{"layer": n["layer"], "id": n["resourceId"], "name": _name(n)} for n in chain],
+            "maxOccupancy": unit.get("maxOccupancy"),
+            "maxPetsAllowed": unit.get("maxPetsAllowed"),
+            "amenities": [
+                {"name": a.get("name"), "status": a.get("status"), "note": a.get("statusNote")} for a in amen
+            ],
+            "outOfOrder": [a.get("name") for a in amen if a.get("status") not in (None, "operational")],
+            "locks": self.locks_for(unit_id),
+            "checkInSteps": [
+                {"level": n["layer"], "step": s.get("name")}
+                for n in reversed(chain)
+                for s in (n.get("accessInfo") or {}).get("checkInSteps", [])
+            ],
+            "operationalNotes": (unit.get("operationalInfo") or {}).get("notes"),
+            "openJobs": [
+                {
+                    "jobId": j["jobId"],
+                    "name": j.get("name"),
+                    "department": j.get("department"),
+                    "status": j.get("status"),
+                    "scheduled": j.get("scheduledDate"),
+                }
+                for j in self.jobs
+                if j.get("unitResourceId") == unit_id and j.get("status") != "finished"
+            ],
+        }
+
+    def stays_in_building(self, building_id: str, on: date) -> list[dict]:
+        out = []
+        for r in self.reservations.values():
+            if r.get("lifecycleState") == "cancelled":
+                continue
+            b = self.ancestor(r["unitResourceId"], "building")
+            if not b or b["resourceId"] != building_id:
+                continue
+            if date.fromisoformat(r["arrivalDate"]) <= on <= date.fromisoformat(r["departureDate"]):
+                out.append(self.reservation_view(r["resourceId"]))
+        return out
+
+    def find_reservations(self, text: str) -> list[dict]:
+        q = text.lower().strip()
+        hits = []
+        for rid, r in self.reservations.items():
+            g = r.get("guest") or {}
+            unit = self.nodes.get(r["unitResourceId"], {})
+            hay = f"{rid} {g.get('firstName', '')} {g.get('lastName', '')} {_name(unit) if unit else ''}".lower()
+            if q and q in hay:
+                hits.append(self.reservation_view(rid))
+        return hits[:20]
+
+    def knowledge_for(self, query: str, scope_ids: list[str]) -> list[dict]:
+        words = [w for w in re.findall(r"\w{3,}", query.lower())]
+        out = []
+        for k in self.knowledge:
+            if not k.get("aiEligible"):
+                continue
+            rev = k["latestRevision"]
+            links = [lnk.get("resourceId") for lnk in k.get("links", [])]
+            text = f"{rev.get('title', '')} {' '.join(rev.get('tags') or [])} {rev.get('bodyMarkdown', '')}".lower()
+            score = sum(text.count(w) for w in words) + (5 if set(links) & set(scope_ids) else 0)
+            if score:
+                out.append(
+                    {
+                        "id": k["resourceId"],
+                        "title": rev.get("title"),
+                        "revision": rev.get("revision"),
+                        "updatedAt": rev.get("createdAt") or rev.get("updatedAt"),
+                        "links": links,
+                        "excerpt": (rev.get("bodyMarkdown") or "")[:600],
+                        "score": score,
+                    }
+                )
+        return sorted(out, key=lambda x: -x["score"])[:5]
+
+    def emails_mentioning(self, words: list[str]) -> list[dict]:
+        out = []
+        for e in self.emails:
+            text = f"{e.get('subject', '')} {e.get('body', '')}".lower()
+            if any(w.lower() in text for w in words):
+                out.append(
+                    {
+                        "id": e["id"],
+                        "receivedAt": e["receivedAt"],
+                        "subject": e["subject"],
+                        "excerpt": (e.get("body") or "")[:500],
+                    }
+                )
+        return out
+
+    def teams(self) -> list[dict]:
+        return [
+            {
+                "name": p["name"],
+                "description": p.get("description"),
+                "availability": (p.get("attributes") or {}).get("availability"),
+            }
+            for p in self.people
+            if p["type"] == "Team"
+        ]
+
+
+def snapshot_now() -> datetime:
+    return datetime.fromisoformat(SETTINGS.snapshot_at)
+
+
+_PACK: DataPack | None = None
+
+
+def pack() -> DataPack:
+    global _PACK
+    if _PACK is None:
+        _PACK = DataPack.load()
+    return _PACK

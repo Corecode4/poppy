@@ -1,0 +1,205 @@
+"""Append-only event log (SQLite) plus the case projection built from it.
+
+Every decision the brain makes is an event. The case view is a pure function of the events, so
+the UI can show how the case looked after any event ("decision evolution") and a replay gives the
+same result.
+"""
+
+import asyncio
+import json
+import sqlite3
+import threading
+import uuid
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .config import SETTINGS
+
+
+@dataclass(frozen=True)
+class Event:
+    seq: int
+    id: str
+    at: str
+    type: str
+    case_id: str | None
+    run_id: str
+    actor: str  # code component or agent name: "classifier", "triage_agent", "guards", ...
+    summary: str
+    payload: dict
+    refs: list[str]
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+class EventStore:
+    def __init__(self, path: Path | None = None) -> None:
+        path = path or SETTINGS.state_dir / "events.sqlite"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(path, check_same_thread=False)
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute(
+            """CREATE TABLE IF NOT EXISTS events (
+                 seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, at TEXT NOT NULL,
+                 type TEXT NOT NULL, case_id TEXT, run_id TEXT NOT NULL, actor TEXT NOT NULL,
+                 summary TEXT NOT NULL, payload TEXT NOT NULL, refs TEXT NOT NULL)"""
+        )
+        self._lock = threading.Lock()
+        self._subscribers: set[asyncio.Queue[Event]] = set()
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+
+    def append(
+        self,
+        type_: str,
+        *,
+        run_id: str,
+        actor: str,
+        summary: str,
+        case_id: str | None = None,
+        payload: dict | None = None,
+        refs: Iterable[str] = (),
+    ) -> Event:
+        ev_id = uuid.uuid4().hex
+        at = datetime.now(UTC).isoformat(timespec="milliseconds")
+        body = json.dumps(payload or {}, ensure_ascii=False, default=str)
+        ref_list = sorted({r for r in refs if r})
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT INTO events (id, at, type, case_id, run_id, actor, summary, payload, refs) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (ev_id, at, type_, case_id, run_id, actor, summary, body, json.dumps(ref_list)),
+            )
+            self._db.commit()
+            seq = cur.lastrowid or 0
+        ev = Event(seq, ev_id, at, type_, case_id, run_id, actor, summary, payload or {}, ref_list)
+        self._publish(ev)
+        return ev
+
+    def _publish(self, ev: Event) -> None:
+        for q in list(self._subscribers):
+            if self._loop and self._loop.is_running():
+                self._loop.call_soon_threadsafe(q.put_nowait, ev)
+
+    def subscribe(self) -> asyncio.Queue[Event]:
+        q: asyncio.Queue[Event] = asyncio.Queue()
+        self._subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue[Event]) -> None:
+        self._subscribers.discard(q)
+
+    def list(self, *, case_id: str | None = None, run_id: str | None = None, after: int = 0) -> list[Event]:
+        sql, args = "SELECT * FROM events WHERE seq > ?", [after]
+        if case_id:
+            sql += " AND case_id = ?"
+            args.append(case_id)
+        if run_id:
+            sql += " AND run_id = ?"
+            args.append(run_id)
+        rows = self._db.execute(sql + " ORDER BY seq", args).fetchall()
+        return [Event(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], json.loads(r[8]), json.loads(r[9])) for r in rows]
+
+    def reset(self) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM events")
+            self._db.commit()
+
+
+# ---------------- projection ----------------
+@dataclass
+class CaseView:
+    id: str
+    status: str = "new"
+    case_type: str | None = None
+    scope: str = "reservation"
+    scope_id: str | None = None
+    priority: str | None = None
+    owner_team: str = "guest_comm_de_at"
+    reservations: list[str] = field(default_factory=list)
+    unit_id: str | None = None
+    building_id: str | None = None
+    facts: list[dict] = field(default_factory=list)
+    conflicts: list[dict] = field(default_factory=list)
+    jobs: list[dict] = field(default_factory=list)
+    steps: list[dict] = field(default_factory=list)
+    replies: list[str] = field(default_factory=list)
+    because: list[str] = field(default_factory=list)
+    linked_cases: list[str] = field(default_factory=list)
+    last_seq: int = 0
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def apply(view: CaseView, ev: Event) -> CaseView:
+    """Fold one event into the case view. Pure: no I/O."""
+    p = ev.payload
+    view.last_seq = ev.seq
+    match ev.type:
+        case "case.opened":
+            view.status = "triaged"
+            view.case_type = p.get("case_type")
+            view.priority = p.get("priority")
+            view.unit_id = p.get("unit_id")
+            view.building_id = p.get("building_id")
+            view.scope_id = p.get("reservation_id")
+            view.reservations = [p["reservation_id"]] if p.get("reservation_id") else []
+            view.because.append(ev.summary)
+        case "case.linked":
+            if p.get("reservation_id") and p["reservation_id"] not in view.reservations:
+                view.reservations.append(p["reservation_id"])
+            view.linked_cases = sorted(set(view.linked_cases) | set(p.get("cases", [])))
+            view.because.append(ev.summary)
+        case "scope.widened":
+            view.scope = p["to"]
+            view.scope_id = p.get("scope_id")
+            view.linked_cases = sorted(set(view.linked_cases) | set(p.get("cases", [])))
+            view.because.append(ev.summary)
+        case "fact.recorded":
+            view.facts.append(p)
+        case "conflict.detected":
+            view.conflicts.append(p)
+            view.because.append(ev.summary)
+        case "detector.fired":
+            view.because.append(ev.summary)
+        case "step.executed":
+            view.steps.append({"step": p.get("step"), "status": "done", "args": p.get("args", {})})
+            if p.get("status_after"):
+                view.status = p["status_after"]
+        case "guard.blocked":
+            view.steps.append({"step": p.get("step"), "status": "blocked", "reason": p.get("reason")})
+            view.status = "needs_human"
+            view.because.append(ev.summary)
+        case "job.created":
+            view.jobs.append(p)
+        case "reply.sent":
+            view.replies.append(p.get("text", ""))
+        case "priority.changed":
+            view.priority = p.get("to")
+            view.because.append(ev.summary)
+    return view
+
+
+def project(case_id: str, events: list[Event]) -> list[dict]:
+    """Return the case view after every event, oldest first."""
+    view, out = CaseView(id=case_id), []
+    for ev in events:
+        if ev.case_id != case_id:
+            continue
+        view = apply(view, ev)
+        out.append({"seq": ev.seq, "type": ev.type, "view": json.loads(json.dumps(view.to_dict()))})
+    return out
+
+
+def current(case_id: str, events: list[Event]) -> CaseView:
+    view = CaseView(id=case_id)
+    for ev in events:
+        if ev.case_id == case_id:
+            view = apply(view, ev)
+    return view
