@@ -1,0 +1,59 @@
+# Run boundaries. The brain checks them before and during every agent call. When a limit is reached the
+# step falls back to its deterministic path (on_breach: fallback) and a guardrail.tripped event is written.
+# Change at runtime with PUT /api/guardrails (stored in STATE_DIR/guardrails.json).
+run:
+  max_seconds: 45 # wall time for one message, all agents together
+  max_tokens: 80000 # prompt + output + thinking tokens over all model calls in one run
+  max_cost_usd: 0.05 # estimated cost of one run (prices below)
+  max_tool_calls: 14 # MCP tool calls per agent call
+on_breach: fallback # fallback | stop  (stop skips the remaining model steps)
+agent_timeout_seconds:
+  triage_agent: 10
+  investigator_agent: 25
+  planner_agent: 15
+  writer_agent: 10
+
+# USD per million tokens. Defaults are Google's published Gemini 2.5 Flash / Flash-Lite list prices, used as
+# placeholders for the 3.x "latest" aliases until the team sets the real price. Thinking tokens bill as output.
+prices_usd_per_million:
+  gemini-flash-latest: { input: 0.30, output: 2.50 }
+  gemini-flash-lite-latest: { input: 0.10, output: 0.40 }
+  typesafe/jev-1.13: { input: 0.042, output: 0.0 }
+  typesafe/jev-1.14: { input: 0.042, output: 0.0 }
+
+# Ticket monitoring (dashboard).
+tickets:
+  stuck_after_minutes: 20 # open ticket with no event for this long counts as stuck
+  first_reply_target_minutes: 15
+
+# Knowledge graph hygiene (POST /api/graph/prune/auto).
+graph_policy:
+  low_confidence_fact: 0.3 # facts below this confidence are prune candidates
+  resolved_case_days: 30 # resolved cases older than this are prune candidates
+  prune_tags: [outdated, irrelevant, wrong] # dev-team tags that make a node a candidate
+
+# Money a ticket may spend on jobs and compensation by priority, unless ops sets a budget for the ticket
+# (POST /api/cases/{id}/budget or `budget_eur` on /api/ask). Vendor search drops options that do not fit; if none
+# fits, the job is blocked and a human must approve more budget. Amounts are team assumptions.
+ticket_budget_eur: { P1: 500, P2: 350, P3: 200, P4: 80 }
+
+# Graph janitor agent (POST /api/graph/janitor, or every interval_minutes; 0 = only on demand).
+janitor:
+  interval_minutes: 30
+  max_prunes: 25 # per cycle; the rest waits for the next cycle
+  open_case_idle_days: 7 # open cases with no activity for this long are candidates
+  use_llm: true # false: deterministic policy only
+
+# Golden evaluation (POST /api/eval/run, `make eval`). Below min_score, or a drop larger than max_drop against the
+# previous run, triggers the maintenance listed in on_low.
+eval:
+  min_score: 0.8
+  max_drop: 0.1
+  on_low: [janitor, compact]
+  max_cost_usd: 1.0
+
+# Conversation memory compaction: threads longer than compact_after_lines keep the newest keep_recent_lines
+# verbatim and replace the rest by a summary line.
+memory:
+  compact_after_lines: 10
+  keep_recent_lines: 5
