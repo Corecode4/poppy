@@ -361,6 +361,41 @@ published to Phoenix.
   Without Neo4j, `graph_lite.py` answers the same `/api/graph` calls from the data pack and the event log;
   decisions appear there as Decision nodes with BASED_ON and FOLLOWS_PRECEDENT edges.
 
+Graph player: the controls above the graph replay the selected case event by event. Each step reveals the nodes the
+event touched (its refs, case, decision, fact, message or job node), highlights the new branch, fades nodes not
+reached yet and zooms to the branch: cytoscape `animate` with an animated `fit` in 2D, a camera flight in 3D. Play,
+pause, step, a scrubber and 0.5× to 4× speed; reduced-motion settings turn the animation off. No extra library.
+
+## 6o. Graph versions: test the brain fresh
+
+Golden scenarios get easier over time: earlier runs leave cases that `similar_cases` returns as precedents, guest
+memory in the event log, and open cases that a new message continues. A graph version separates that learned memory
+without deleting it.
+
+- A version is a row in `graph_versions` (event store): id `vN`, label, note and the event `seq` it starts after.
+  `EventStore.list()` returns only the active version's events, so memory, open cases, the ticket board and the
+  in-memory graph all start empty in a new version.
+- In Neo4j, every node the brain writes (Case, Event, Fact, Decision, brain Message and Job) gets `gv`. Precedent
+  and past-case queries, janitor and prune candidates, stats and the `All` view read only the active version.
+  Data-pack nodes (L1 and L2) have no `gv` and are shared by every version.
+- Older versions are read only: `GET /api/graph?scope=all&gv=v1` shows one, `GET /api/versions` lists cases,
+  decisions and eval scores per version. "Reset this version" deletes only the active version's events and nodes.
+- `POST /api/versions` starts a version from the dashboard; `POST /api/eval/run {"fresh": true}` starts one before a
+  golden eval. Each eval result and Phoenix experiment carries its `graph_version`, so scores compare across versions.
+
+## 6p. Follow-up questions
+
+Each golden scenario lists three follow-ups in `golden.yaml` with a note on what a good reply does. After a scenario
+runs, the panel sends a follow-up to the same guest. `POST /api/eval/followup` checks it automatically: same case, reply
+grounded (reviewer), no new job, no codes or phone numbers. The `good` note is for the human reading the reply.
+
+Building incidents only join guests whose stay covers the snapshot day (`detectors.on_site`). Before, a past
+guest's compensation request for an old heating failure was merged into the current building heating incident.
+
+Triage now receives the guest's open cases and returns `continues_case_id` when a message is about one of them; the
+id must be one of that guest's open cases. A classifier "question" also continues the latest open case. Before this,
+"Can the technician come earlier?" was triaged as `stay_change` and opened a second case.
+
 ## 7. Latency (live run, 28 Nov)
 
 | Setting                                                         | Guest message end to end |

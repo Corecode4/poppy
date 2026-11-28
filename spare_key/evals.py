@@ -167,7 +167,9 @@ async def run_case(case: dict, brain_factory) -> dict:
     }
 
 
-async def run(brain_factory, *, case_ids: list[str] | None = None, publish: bool = True) -> dict:
+async def run(
+    brain_factory, *, case_ids: list[str] | None = None, publish: bool = True, graph_version: str = "v1"
+) -> dict:
     rails = guardrails()
     cases = [c for c in golden() if not case_ids or c["id"] in case_ids]
     results, spent = [], 0.0
@@ -195,12 +197,14 @@ async def run(brain_factory, *, case_ids: list[str] | None = None, publish: bool
         spent += r["cost_usd"]
         results.append(r)
     prev = next((h for h in reversed(history()) if not case_ids or h.get("subset") == case_ids), None)
+    # `previous` and `drop` compare with the last run on the same subset, whatever its graph version
     score = round(sum(r["score"] for r in results) / len(results), 3) if results else 0.0
     drop = round((prev["score"] - score), 3) if prev else 0.0
     low = score < rails.eval.min_score or drop > rails.eval.max_drop
     out = {
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
         "llm": SETTINGS.use_llm,
+        "graph_version": graph_version,
         "subset": case_ids,
         "score": score,
         "previous": prev["score"] if prev else None,
@@ -218,10 +222,11 @@ async def run(brain_factory, *, case_ids: list[str] | None = None, publish: bool
             cases,
             results,
             {
-                "name": f"golden {out['at']}",
+                "name": f"golden {out['at']} graph {graph_version}",
                 "description": f"score {score} ({out['passed']}/{out['cases']} cases fully passed)",
                 "score": score,
                 "llm": SETTINGS.use_llm,
+                "graph_version": graph_version,
             },
         )
     _save({k: v for k, v in out.items()})

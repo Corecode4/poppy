@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -39,6 +40,7 @@ async def lifespan(app: FastAPI):
     store = EventStore()
     store.bind_loop(asyncio.get_running_loop())
     app.state.store = store
+    graph().gv = store.active_version()["id"]
     app.state.brain = Brain(store)
     app.state.eval_task = None
     app.state.eval_last = None
@@ -262,10 +264,15 @@ def graph_view(
     run_id: str | None = Query(None, max_length=40),
     case_id: str | None = Query(None, max_length=40),
     scope: Literal["run", "all"] = "run",
+    gv: str | None = Query(None, pattern=r"^v\d{1,4}$"),
 ) -> dict:
     g = graph()
+    store: EventStore = request.app.state.store
+    if gv and not store.version(gv):
+        raise HTTPException(404, "unknown graph version")
+    gv = gv or g.gv
     if not g.enabled:  # same answers from the in-memory graph when Neo4j is not running
-        lite, evs_all = lite_graph(), request.app.state.store.list()
+        lite, evs_all = lite_graph(), store.list(version=gv)
         if scope == "all":
             return lite.overview(evs_all)
         if case_id:
@@ -275,12 +282,15 @@ def graph_view(
         return lite.subgraph(ids, evs)
     if scope == "all":
         ids = g.run(
-            "MATCH (n:Entity) WHERE NOT n:Event AND NOT n:Message AND NOT coalesce(n.pruned, false) RETURN n.id AS id"
+            "MATCH (n:Entity) WHERE NOT n:Event AND NOT n:Message AND NOT coalesce(n.pruned, false) "
+            "AND coalesce(n.gv, CASE WHEN n:Case OR n:Decision OR n:Fact THEN 'v1' ELSE $gv END) = $gv "
+            "RETURN n.id AS id",
+            gv=gv,
         )
         return g.subgraph([r["id"] for r in ids]) | {"backend": "neo4j"}
     if case_id:
         return g.case_subgraph(case_id)
-    evs = request.app.state.store.list(run_id=run_id) if run_id else []
+    evs = store.list(run_id=run_id, version=gv) if run_id else []
     ids = sorted({r for e in evs for r in e.refs} | {e.case_id for e in evs if e.case_id})
     sub = g.subgraph(ids)
     sub["events"] = [e.id for e in evs]
@@ -326,6 +336,7 @@ def status() -> dict:
         + ("embedding" if _model else ("keywords" if _failed or not SETTINGS.classifier_enabled else "not loaded yet")),
         "phoenix": bool(SETTINGS.phoenix_endpoint),
         "snapshot": SETTINGS.snapshot_at,
+        "graph_version": graph().gv,
     }
 
 
@@ -622,14 +633,22 @@ def memory_compact(request: Request) -> dict:
 
 class EvalRun(BaseModel):
     case_ids: list[str] | None = Field(default=None, max_length=50)
+    fresh: bool = False  # start a new graph version first, so no earlier case is a precedent
     publish: bool = True
     maintain: bool = True
     wait: bool = False
 
 
 async def _eval_job(app: FastAPI, body: EvalRun) -> dict:
-    out = await evals.run(lambda s: Brain(s, record_graph=False), case_ids=body.case_ids, publish=body.publish)
     store: EventStore = app.state.store
+    if body.fresh:
+        _new_version(store, "fresh eval", f"before golden eval {body.case_ids or 'all'}")
+    out = await evals.run(
+        lambda s: Brain(s, record_graph=False),
+        case_ids=body.case_ids,
+        publish=body.publish,
+        graph_version=graph().gv,
+    )
     store.append(
         "eval.completed",
         run_id=f"eval-{int(time.time())}",
@@ -669,7 +688,10 @@ def eval_latest(request: Request) -> dict:
     return {
         "running": bool(task and not task.done()),
         "latest": request.app.state.eval_last or (hist[-1] if hist else None),
-        "history": [{k: h.get(k) for k in ("at", "score", "passed", "cases", "low", "llm")} for h in hist],
+        "history": [
+            {k: h.get(k) for k in ("at", "score", "passed", "cases", "low", "llm", "graph_version", "cost_usd")}
+            for h in hist
+        ],
     }
 
 
@@ -889,3 +911,88 @@ def stress_events(
     technique: str = Query(pattern=TECHNIQUE_ID),
 ) -> list[dict]:
     return stresslab.LAB.events(batch_id, scenario, technique)
+
+
+# ---------------- graph versions: test the brain fresh, keep what it learned before ----------------
+def _new_version(store: EventStore, label: str, note: str) -> dict:
+    old = store.active_version()["id"]
+    v = store.new_version(label, note)
+    graph().seal(old, v["id"])
+    store.append(
+        "graph.version_created",
+        run_id=f"gv-{v['id']}",
+        actor="ops",
+        summary=f"Graph version {v['id']} started ({label}); {old} is kept read only",
+        payload={"version": v["id"], "previous": old, "label": label, "note": note},
+    )
+    return v
+
+
+def _version_stats(store: EventStore, v: dict, evals_by_version: dict[str, list[dict]]) -> dict:
+    evs = store.list(version=v["id"])
+    runs = evals_by_version.get(v["id"], [])
+    return {
+        **v,
+        "events": len(evs),
+        "cases": len({e.case_id for e in evs if e.type == "case.opened"}),
+        "decisions": sum(1 for e in evs if e.type == "decision.recorded"),
+        "replies": sum(1 for e in evs if e.type == "reply.sent"),
+        "evals": [{k: r.get(k) for k in ("at", "score", "passed", "cases", "cost_usd")} for r in runs][-5:],
+    }
+
+
+@app.get("/api/versions")
+def versions(request: Request) -> dict:
+    store: EventStore = request.app.state.store
+    by: dict[str, list[dict]] = {}
+    for h in evals.history():
+        by.setdefault(h.get("graph_version") or "v1", []).append(h)
+    out = [_version_stats(store, v, by) for v in store.versions()]
+    if graph().enabled:
+        learned = graph().stats().get("by_version", {})
+        for v in out:
+            v["graph_nodes"] = learned.get(v["id"], {})
+    return {"active": graph().gv, "versions": out}
+
+
+class NewVersion(BaseModel):
+    label: str = Field(min_length=1, max_length=60, pattern=r"^[\w .,:()#+-]+$")
+    note: str = Field(default="", max_length=200)
+
+
+@app.post("/api/versions")
+def version_new(body: NewVersion, request: Request) -> dict:
+    task = request.app.state.eval_task
+    if task and not task.done():
+        raise HTTPException(409, "an eval is running; start a new version after it ends")
+    return _new_version(request.app.state.store, body.label, body.note)
+
+
+# ---------------- follow-up questions after a golden scenario ----------------
+CODE_OR_PHONE = re.compile(r"(?<![\w.:/-])(?!(?:19|20)\d{2}\b)\d{4,6}(?![\w.:/-])|\+?\d[\d \-/]{7,}\d")  # not years
+
+
+class FollowupCheck(BaseModel):
+    golden_id: str = Field(pattern=r"^G\d{2}$")
+    case_id: str | None = Field(default=None, pattern=r"^case-[\w-]{1,34}$")
+    run_id: str = Field(min_length=1, max_length=40)
+
+
+@app.post("/api/eval/followup")
+def followup_check(body: FollowupCheck, request: Request) -> dict:
+    """Automatic checks for one follow-up reply; the human compares it with the `good` note."""
+    if not any(c["id"] == body.golden_id for c in evals.golden()):
+        raise HTTPException(404, "unknown golden scenario")
+    evs = request.app.state.store.list(run_id=body.run_id)
+    if not evs:
+        raise HTTPException(404, "run not found")
+    run_case = next((e.case_id for e in evs if e.case_id), None)
+    review = next((e.payload for e in evs if e.type == "reply.reviewed"), {})
+    reply = next((e.payload.get("text", "") for e in reversed(evs) if e.type == "reply.sent"), "")
+    checks = {
+        "same_case": bool(body.case_id) and run_case == body.case_id,
+        "reply_grounded": not review.get("unsupported_after"),
+        "no_new_job": not any(e.type == "job.created" for e in evs),
+        "no_codes_or_phone_numbers": not CODE_OR_PHONE.search(re.sub(r"\b\d{1,2}[:.]\d{2}\b", "", reply)),
+    }
+    return {"checks": checks, "case_id": run_case, "unsupported": review.get("unsupported_after", [])}
