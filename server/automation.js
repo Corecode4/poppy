@@ -46,7 +46,14 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
   }
   async function retry(job, reason) {
     const attempts = Number(job.attempts) + 1;
-    const issue = await one('SELECT property_code,owner_id FROM poppy_issues WHERE id=?', job.issue_id);
+    const issue = await one('SELECT property_code,owner_id,role,worker_handle FROM poppy_issues WHERE id=?', job.issue_id);
+    if (attempts === 1 && issue?.role) {
+      const route = await one('SELECT backup_handle FROM poppy_worker_routes WHERE owner_id=? AND role=?', issue.owner_id, issue.role);
+      if (route?.backup_handle && route.backup_handle !== issue.worker_handle) {
+        await run('UPDATE poppy_issues SET worker_handle=?,updated_at=? WHERE id=?', route.backup_handle, clock(), job.issue_id);
+        await update(job.issue_id, 'office', 'backup_worker', `Poppy is calling backup @${route.backup_handle} for ${issue.property_code} after ${reason}.`);
+      }
+    }
     if (attempts >= MAX_ATTEMPTS) {
       await run("UPDATE poppy_automation_jobs SET state='needs_attention',attempts=?,call_id=NULL,last_result=?,updated_at=? WHERE job_key=?", attempts, reason, clock(), job.job_key);
       if (issue) await update(job.issue_id, 'office', 'escalation', `Poppy could not reach the assigned worker for ${issue.property_code} after ${attempts} attempts (${reason}). Assign another worker or retry.`);
@@ -71,7 +78,7 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
     if (!issue.worker_handle) return retry(job, 'no_worker_route');
     const result = await calls.dial(issue, job.kind);
     if (result.state === 'ringing' || result.state === 'already_calling') {
-      const timeout = result.call.status === 'accepted' ? 180000 : 60000;
+      const timeout = result.call.status === 'accepted' ? 180000 : 120000;
       await run("UPDATE poppy_automation_jobs SET state='waiting',call_id=?,run_at=?,last_result=?,updated_at=? WHERE job_key=?", result.call.id, clock() + timeout, result.state, clock(), job.job_key);
       await update(issue.id, 'office', 'call_attempt', `Poppy called @${issue.worker_handle} for ${issue.property_code} (${job.kind}).`);
       return;
@@ -139,7 +146,7 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
     const key = `dispatch:${call.issue_id}`;
     await run(`INSERT INTO poppy_automation_jobs VALUES (?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(job_key) DO UPDATE SET state='waiting',run_at=excluded.run_at,call_id=excluded.call_id,last_result='manual_call',updated_at=excluded.updated_at`,
-      key, call.issue_id, 'dispatch', 'waiting', now + 60000, 0, call.id, 'manual_call', now, now);
+      key, call.issue_id, 'dispatch', 'waiting', now + 120000, 0, call.id, 'manual_call', now, now);
   }
   const timer = setInterval(() => void tick().catch((error) => console.error('Poppy automation tick failed:', error.message)), intervalMs);
   timer.unref?.();

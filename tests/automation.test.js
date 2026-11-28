@@ -54,3 +54,27 @@ test('offline retries persist, worker response schedules work and guest update',
     assert.equal((await db.prepare('SELECT state FROM poppy_automation_jobs WHERE job_key=?').get(`followup:${issue}`)).state, 'pending');
   } finally { automation?.stop(); db.close(); }
 });
+
+test('an unanswered primary call moves to the backup username', async () => {
+  const db = openDatabase({ DB_PATH: ':memory:' });
+  let automation;
+  try {
+    const auth = await createAuth(db, {});
+    await createPoppyOps(db, auth);
+    const calls = await createCalls(db, auth);
+    let now = Date.now();
+    automation = await createAutomation(db, calls, { clock: () => now, intervalMs: 3600000 });
+    const office = randomUUID(), issue = randomUUID();
+    await db.prepare('INSERT INTO users (id,email,handle,allow_ai) VALUES (?,?,?,?)').run(office, 'office@poppy.test', 'officepoppy', 0);
+    for (const handle of ['plumber1', 'plumber2']) await db.prepare('INSERT INTO users (id,email,handle,allow_ai) VALUES (?,?,?,?)').run(randomUUID(), `${handle}@poppy.test`, handle, 1);
+    await db.prepare('INSERT INTO poppy_worker_routes (owner_id,role,handle,backup_handle) VALUES (?,?,?,?)').run(office, 'Plumbing', 'plumber1', 'plumber2');
+    await db.prepare('INSERT INTO poppy_issues VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(issue, office, 'BER-204', 'Guest', null, 'Leaking sink', 'Plumbing', 'plumber1', 'normal', 'waiting', now + 240000, null, now, now);
+    await automation.enqueue(issue);
+    await automation.tick();
+    assert.equal((await db.prepare('SELECT worker_handle FROM poppy_issues WHERE id=?').get(issue)).worker_handle, 'plumber2');
+    await db.prepare('INSERT INTO poppy_presence VALUES (?,?)').run('plumber2', Date.now());
+    now += 60000;
+    await automation.tick();
+    assert.equal((await db.prepare('SELECT to_handle FROM poppy_calls WHERE issue_id=?').get(issue)).to_handle, 'plumber2');
+  } finally { automation?.stop(); db.close(); }
+});

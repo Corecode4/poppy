@@ -1,7 +1,8 @@
 const $ = (id) => document.getElementById(id);
-const state = { user: null, snapshot: { issues: [], routes: [], updates: [] }, status: null, transport: null, call: null, voiceBusy: false, lastReply: "", voiceEnabled: false, activeIssueId: null, seenUpdates: new Set() };
+const state = { user: null, authConfig: null, snapshot: { issues: [], routes: [], updates: [] }, status: null, transport: null, call: null, voiceBusy: false, lastReply: "", voiceEnabled: false, activeIssueId: null, seenUpdates: new Set() };
 const ROLE_NAMES = ["Heating & HVAC", "Plumbing", "Electrical", "Field operations"];
 let toastTimer;
+const alertedCalls = new Set();
 function toast(message) { const el = $("toast"); el.textContent = message; el.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.hidden = true, 4400); }
 function safe(text) { return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
 async function api(path, body, method) {
@@ -30,7 +31,7 @@ function render() {
   $("greenCount").textContent = issues.filter((x) => urgency(x) === "green").length;
   $("homeIssues").innerHTML = issues.slice(0, 3).map(issueCard).join("") || '<div class="empty">No service records yet. Report the first guest issue to begin.</div>';
   $("allIssues").innerHTML = issues.map(issueCard).join("") || '<div class="empty">No service records yet.</div>';
-  $("routeList").innerHTML = ROLE_NAMES.map((role) => { const route = state.snapshot.routes.find((r) => r.role === role); return `<div class="route"><div><b>${safe(role)}</b><small>${route ? "Worker ready for role based calls" : "No username assigned"}</small></div><span class="username">${route ? "@" + safe(route.handle) : "Add route"}</span></div>`; }).join("");
+  $("routeList").innerHTML = ROLE_NAMES.map((role) => { const route = state.snapshot.routes.find((r) => r.role === role); return `<div class="route"><div><b>${safe(role)}</b><small>${route?.backupHandle ? `Backup @${safe(route.backupHandle)} ready` : route ? "No backup assigned" : "No username assigned"}</small></div><span class="username">${route ? "@" + safe(route.handle) : "Add route"}</span></div>`; }).join("");
   const issueById = new Map(issues.map((x) => [x.id, x]));
   $("updateList").innerHTML = state.snapshot.updates.map((u) => `<article class="update"><small>${formatTime(u.createdAt)}</small><p>${safe(u.body)}</p><b>${safe(issueById.get(u.issueId)?.propertyCode || "Property")} · ${safe(u.audience)} update</b></article>`).join("") || '<div class="empty">Updates will appear after issues are created and workers respond.</div>';
 }
@@ -41,9 +42,33 @@ async function refresh({ notify = false } = {}) {
   next.updates.forEach((item) => state.seenUpdates.add(item.id));
   state.snapshot = next; render();
 }
+async function enableClosedAppCalls() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) throw new Error("This browser cannot receive closed-app alerts.");
+  const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+  if (permission !== "granted") throw new Error("Allow Poppy notifications to receive closed-app calls.");
+  const config = await api("/push/config");
+  if (!config.enabled) throw new Error("Closed-app calls are not configured on this Poppy server.");
+  const registration = await navigator.serviceWorker.register("/poppy-sw.js", { scope: "/" });
+  const base64 = config.publicKey.replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="));
+  const key = Uint8Array.from(raw, (char) => char.charCodeAt(0));
+  let subscription = await registration.pushManager.getSubscription();
+  if (subscription?.options.applicationServerKey) {
+    const old = new Uint8Array(subscription.options.applicationServerKey);
+    if (old.length !== key.length || old.some((byte, index) => byte !== key[index])) { await subscription.unsubscribe(); subscription = null; }
+  }
+  subscription ||= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  await api("/push/subscribe", { subscription: subscription.toJSON() });
+  $("pushStatus").textContent = "Closed-app calls are enabled on this device. Keep notifications allowed.";
+  $("enablePush").textContent = "Calls enabled on this device";
+}
 async function bootSignedIn(user) {
   state.user = user; $("authView").hidden = true; $("workspace").hidden = false; $("bottomNav").hidden = false;
   $("accountButton").title = "Signed in as @" + user.handle;
+  if (state.authConfig?.production && user.email === state.authConfig.officeEmail && !$("officeInvite")) {
+    document.querySelector("#teamView .permission").insertAdjacentHTML("beforeend", '<div class="panel"><h2>Invite a worker</h2><p>Create a one-time code and share it privately with the worker.</p><button class="solid" id="officeInvite" type="button">Create invitation</button><p id="officeInviteResult"></p></div>');
+    $("officeInvite").onclick = async () => { try { const result = await api("/auth/invites", {}); $("officeInviteResult").textContent = `Invitation code: ${result.code} · valid for 7 days. Share privately with one worker.`; } catch (error) { toast(error.message); } };
+  }
   state.status = await api("/status");
   await window.GradiumVoice.init(state.status);
   state.voiceEnabled = window.GradiumVoice.isEnabled();
@@ -51,13 +76,21 @@ async function bootSignedIn(user) {
   $("connection").innerHTML = `<i></i> ${state.voiceEnabled ? "Gradium connected" : "Voice offline"}`;
   $("connection").className = "connection " + (state.voiceEnabled ? "ready" : "error");
   document.querySelector(".voice-card").classList.toggle("ready", state.voiceEnabled);
-  try { const settings = await api("/settings"); $("allowAI").checked = Boolean(settings.allowAI); } catch {}
+  try { const settings = await api("/settings"); $("allowAI").checked = Boolean(settings.allowAI); if (settings.allowAI && "Notification" in window && Notification.permission === "granted") void enableClosedAppCalls().catch(() => {}); } catch {}
   await refresh(); connectCalls();
+  const active = await api("/calls/incoming").catch(() => ({ calls: [] }));
+  for (const call of active.calls) onCall(call);
   setInterval(() => { if (!document.hidden) void refresh({ notify: true }).catch(() => {}); }, 20000);
 }
 async function init() {
+  state.authConfig = await api("/auth/config").catch(() => ({ production: false }));
   try { const result = await api("/auth/me"); if (result.user) return await bootSignedIn(result.user); } catch {}
   $("authView").hidden = false; $("connection").innerHTML = "<i></i> Sign in for voice";
+  $("emailForm").hidden = Boolean(state.authConfig.production);
+  $("passwordForm").hidden = !state.authConfig.production || !state.authConfig.officeReady;
+  $("registerForm").hidden = !state.authConfig.production || !state.authConfig.officeReady;
+  $("setupForm").hidden = !state.authConfig.production || state.authConfig.officeReady;
+  if (state.authConfig.officeEmail) $("setupEmail").value = state.authConfig.officeEmail;
 }
 function connectCalls() {
   if (state.transport) return;
@@ -72,10 +105,7 @@ function connectCalls() {
 }
 function showCall() { const dialog = $("callDialog"); if (!dialog.open) dialog.showModal(); }
 function onCall(call) {
-  if (call.direction === "incoming" && call.status === "ringing" && document.hidden && "Notification" in window && Notification.permission === "granted") {
-    const notice = new Notification("Incoming Poppy call", { body: "Open Poppy to accept your worker call.", tag: `poppy-call-${call.id}` });
-    notice.onclick = () => { window.focus(); notice.close(); };
-  }
+  if (call.direction === "incoming" && call.status === "ringing" && !alertedCalls.has(call.id)) { alertedCalls.add(call.id); toast("Incoming Poppy worker call"); }
   state.call = call;
   if (!["ringing", "accepted"].includes(call.status)) {
     $("callState").textContent = call.status === "completed" ? "Worker replied" : `Call ${call.status}`;
@@ -102,7 +132,7 @@ async function callWorker(issue) {
   if (!state.voiceEnabled) return toast("Gradium must be connected for agent calls.");
   const found = await api("/lookup", { handle: issue.workerHandle });
   if (!found.user?.allowAI) return toast("This worker has not enabled Poppy agent calls.");
-  if (!found.user?.online) return toast("This worker is offline. The follow up remains on the dashboard.");
+  if (!found.user?.online && !found.user?.closedAppCalls) return toast("This worker has not enabled closed-app calls.");
   const instructions = `Poppy property task. Property ${issue.propertyCode}. Guest reported: ${issue.problem}. Your role is ${issue.role || "maintenance"}. Please confirm if you can take this task and when you can attend. Do not claim completion until you have finished the work.`;
   state.activeIssueId = issue.id;
   await sendSignal({ type: "dial", issueId: issue.id, handle: issue.workerHandle });
@@ -144,11 +174,16 @@ document.addEventListener("click", async (event) => {
 $("addIssue").onclick = () => $("issueDialog").showModal();
 $("problem").oninput = () => { const role = roleFor($("problem").value); $("roleSuggestion").textContent = role ? `Suggested worker role: ${role}. Poppy will use the username assigned to that role.` : "No clear worker role. This issue will wait for office review."; };
 $("issueForm").onsubmit = async (event) => { event.preventDefault(); try { const f = new FormData(event.target); const image = f.get("image"); let imageData; if (image?.size) { if (image.size > 2 * 1024 * 1024) throw new Error("Choose a photo under 2 MB."); imageData = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error("The photo could not be read.")); reader.readAsDataURL(image); }); } const result = await api("/poppy/issues", { propertyCode: f.get("propertyCode"), guestName: f.get("guestName"), guestHandle: f.get("guestHandle"), problem: f.get("problem"), urgency: f.get("urgent") ? "urgent" : "normal", imageData }); $("issueDialog").close(); event.target.reset(); await refresh(); selectTab("issues"); if (result.issue.workerHandle) { toast(`Routed to @${result.issue.workerHandle}. Checking call availability…`); try { await callWorker(result.issue); } catch (error) { toast(`Task saved. Call pending: ${error.message}`); } } else toast("Issue saved. Assign a worker username to this role."); } catch (error) { toast(error.message); } };
-$("routeForm").onsubmit = async (event) => { event.preventDefault(); try { await api("/poppy/routes", { role: $("routeRole").value, handle: $("routeHandle").value }); $("routeHandle").value = ""; await refresh(); toast("Role based username saved."); } catch (error) { toast(error.message); } };
+$("routeHandle").closest("label").insertAdjacentHTML("afterend", '<label>Backup worker username (optional)<input id="routeBackup" placeholder="@backup_username" autocomplete="off"></label>');
+$("routeForm").onsubmit = async (event) => { event.preventDefault(); try { await api("/poppy/routes", { role: $("routeRole").value, handle: $("routeHandle").value, backupHandle: $("routeBackup").value }); $("routeHandle").value = ""; $("routeBackup").value = ""; await refresh(); toast("Role based usernames saved."); } catch (error) { toast(error.message); } };
 $("customerForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api(`/poppy/issues/${state.activeIssueId}/update`, { body: $("customerMessage").value.trim() }); $("customerDialog").close(); state.activeIssueId = null; await refresh(); toast(result.queuedInApp ? "Update saved in the guest’s Poppy app." : "Update saved for the office. Add a guest username for in-app delivery."); } catch (error) { toast(error.message); } };
-$("allowAI").onchange = async (event) => { try { await api("/settings", { allowAI: event.target.checked }, "PATCH"); if (event.target.checked && "Notification" in window && Notification.permission === "default") void Notification.requestPermission(); toast(event.target.checked ? "You can receive Poppy agent calls." : "Poppy agent calls are off for your username."); } catch (error) { event.target.checked = !event.target.checked; toast(error.message); } };
+$("allowAI").onchange = async (event) => { const enabling = event.target.checked; if (enabling) void enableClosedAppCalls().catch((error) => toast(error.message)); try { await api("/settings", { allowAI: enabling }, "PATCH"); toast(enabling ? "You can receive Poppy agent calls." : "Poppy agent calls are off for your username."); } catch (error) { event.target.checked = !enabling; toast(error.message); } };
+$("enablePush").onclick = () => void enableClosedAppCalls().catch((error) => toast(error.message));
 $("emailForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/email/start", { email: $("email").value }); $("codeForm").hidden = false; $("authNote").textContent = result.devCode ? `Local sign-in code: ${result.devCode}` : "Check your email for the six-digit code."; } catch (error) { toast(error.message); } };
 $("codeForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/email/verify", { email: $("email").value, code: $("code").value, handle: $("handle").value || undefined }); if (result.needsHandle) return toast("Enter a username for this new Poppy account."); await bootSignedIn(result.user); } catch (error) { toast(error.message); } };
+$("passwordForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/password", { email: $("loginEmail").value, password: $("loginPassword").value }); await bootSignedIn(result.user); } catch (error) { toast(error.message); } };
+$("setupForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/setup", { email: $("setupEmail").value, handle: $("setupHandle").value, password: $("setupPassword").value, setupToken: $("setupToken").value }); await bootSignedIn(result.user); } catch (error) { toast(error.message); } };
+$("registerForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/register", { email: $("registerEmail").value, handle: $("registerHandle").value, password: $("registerPassword").value, inviteCode: $("inviteCode").value }); await bootSignedIn(result.user); } catch (error) { toast(error.message); } };
 $("talkButton").onclick = async () => { if (state.voiceBusy) return; if (!state.voiceEnabled) return toast("Sign in and connect Gradium to use live voice."); state.voiceBusy = true; $("voiceTitle").textContent = "Listening with Gradium…"; document.querySelector(".voice-card").classList.add("listening"); $("stopVoice").hidden = false; try { const text = await window.GradiumVoice.listen({ language: "en", onPartial: (partial) => $("transcript").textContent = partial }); if (text) await voiceTurn(text); else $("voiceTitle").textContent = "I didn’t catch that. Try again."; } catch (error) { toast(error.message); $("voiceTitle").textContent = "Tap to try again"; } finally { state.voiceBusy = false; $("stopVoice").hidden = true; document.querySelector(".voice-card").classList.remove("listening"); } };
 $("stopVoice").onclick = () => window.GradiumVoice.stopListening();
 $("speakReply").onclick = () => { if (state.lastReply) void window.GradiumVoice.speak(state.lastReply, { language: "en" }); };

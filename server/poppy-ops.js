@@ -17,7 +17,7 @@ export function suggestPoppyRole(input) {
 export async function createPoppyOps(db, auth, env = {}, automation = {}) {
   await db.exec(`
     CREATE TABLE IF NOT EXISTS poppy_worker_routes (
-      owner_id TEXT NOT NULL, role TEXT NOT NULL, handle TEXT NOT NULL,
+      owner_id TEXT NOT NULL, role TEXT NOT NULL, handle TEXT NOT NULL, backup_handle TEXT,
       PRIMARY KEY (owner_id, role)
     );
     CREATE TABLE IF NOT EXISTS poppy_issues (
@@ -46,6 +46,8 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
   const one = (sql, ...args) => db.prepare(sql).get(...args);
   const all = (sql, ...args) => db.prepare(sql).all(...args);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
+  const routeColumns = await all('PRAGMA table_info(poppy_worker_routes)');
+  if (!routeColumns.some((column) => column.name === 'backup_handle')) await run('ALTER TABLE poppy_worker_routes ADD COLUMN backup_handle TEXT');
   async function addUpdate(issueId, audience, kind, body, now = Date.now()) {
     await run("INSERT INTO poppy_updates VALUES (?,?,?,?,?,?)", randomUUID(), issueId, audience, kind, body, now);
   }
@@ -80,7 +82,7 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
       const issues = await all(`SELECT i.*, EXISTS(SELECT 1 FROM poppy_issue_images p WHERE p.issue_id=i.id) AS has_image,
         (SELECT scheduled_at FROM poppy_task_schedule s WHERE s.issue_id=i.id) AS task_scheduled_at
         FROM poppy_issues i WHERE owner_id=? OR worker_handle=? OR guest_handle=? ORDER BY updated_at DESC`, req.user.id, req.user.handle, req.user.handle);
-      const routes = await all("SELECT role,handle FROM poppy_worker_routes WHERE owner_id=? ORDER BY role", req.user.id);
+      const routes = await all("SELECT role,handle,backup_handle AS backupHandle FROM poppy_worker_routes WHERE owner_id=? ORDER BY role", req.user.id);
       const ids = issues.map((issue) => issue.id);
       const updates = ids.length ? await all(`SELECT * FROM poppy_updates WHERE issue_id IN (${ids.map(() => "?").join(",")}) ORDER BY created_at DESC LIMIT 100`, ...ids) : [];
       const visible = updates.filter((update) => {
@@ -95,16 +97,19 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
     try {
       const role = String(req.body?.role || "");
       const handle = String(req.body?.handle || "").trim().toLowerCase().replace(/^@/, "");
+      const backupHandle = String(req.body?.backupHandle || "").trim().toLowerCase().replace(/^@/, "") || null;
       if (!ROLES.includes(role) || !HANDLE.test(handle)) return res.status(400).json({ error: "Choose a role and a valid worker username." });
+      if (backupHandle && (!HANDLE.test(backupHandle) || backupHandle === handle)) return res.status(400).json({ error: "Choose a different valid backup username." });
       const user = await one("SELECT id FROM users WHERE handle=?", handle);
       if (!user) return res.status(404).json({ error: "That worker username has not joined Poppy." });
-      await run("INSERT INTO poppy_worker_routes VALUES (?,?,?) ON CONFLICT(owner_id,role) DO UPDATE SET handle=excluded.handle", req.user.id, role, handle);
-      const waiting = await all("SELECT id FROM poppy_issues WHERE owner_id=? AND role=? AND state!='done'", req.user.id, role);
+      if (backupHandle && !(await one('SELECT id FROM users WHERE handle=?', backupHandle))) return res.status(404).json({ error: 'Backup worker has not joined Poppy.' });
+      await run("INSERT INTO poppy_worker_routes (owner_id,role,handle,backup_handle) VALUES (?,?,?,?) ON CONFLICT(owner_id,role) DO UPDATE SET handle=excluded.handle,backup_handle=excluded.backup_handle", req.user.id, role, handle, backupHandle);
+      const waiting = await all("SELECT id FROM poppy_issues WHERE owner_id=? AND role=? AND state='waiting'", req.user.id, role);
       for (const issue of waiting) {
         await run("UPDATE poppy_issues SET worker_handle=?,updated_at=? WHERE id=?", handle, Date.now(), issue.id);
         await automation.enqueue?.(issue.id, 'dispatch');
       }
-      res.json({ role, handle });
+      res.json({ role, handle, backupHandle });
     } catch (error) { next(error); }
   });
   router.post("/issues", async (req, res, next) => {

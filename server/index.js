@@ -7,12 +7,13 @@ import { openDatabase } from './database.js';
 import { createAuth } from './auth.js';
 import { createCalls } from './calls.js';
 import { createAutomation } from './automation.js';
+import { createPush } from './push.js';
 import { createPoppyOps } from './poppy-ops.js';
 import { createPoppyPublic } from './poppy-public.js';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const env = process.env;
-if (env.NODE_ENV === 'production') throw new Error('Production sign-in and abuse controls must be configured before launch.');
+if (env.NODE_ENV === 'production' && (!env.POPPY_OFFICE_EMAIL || !env.POPPY_SETUP_TOKEN || !env.PUSH_PUBLIC_KEY || !env.PUSH_PRIVATE_KEY || !env.GRADIUM_API_KEY)) throw new Error('Poppy production credentials are incomplete.');
 mkdirSync(resolve(root, 'data'), { recursive: true });
 const db = openDatabase(env);
 const app = express();
@@ -54,13 +55,19 @@ const gradium = {
 };
 
 const publicAgent = await createPoppyPublic(db, gradium, env, hooks);
-const calls = await createCalls(db, auth);
+const push = await createPush(db, auth, env);
+const calls = await createCalls(db, auth, push);
 const automation = await createAutomation(db, calls);
 calls.setAutomation(automation);
 Object.assign(hooks, { enqueue: automation.enqueue, jobs: automation.jobs });
 
 app.use('/api/auth', auth.router);
+app.use('/api', push.router);
 app.use('/api', calls.router);
+app.get('/api/health', async (_req, res, next) => {
+  try { await db.prepare('SELECT 1 AS ok').get(); res.json({ ok: true }); }
+  catch (error) { next(error); }
+});
 app.get('/api/status', (_req, res) => res.json({ gradium: { enabled: gradium.enabled } }));
 app.use('/api/poppy', ops);
 app.use('/api/poppy-public', publicAgent);

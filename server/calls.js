@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 
-export async function createCalls(db, auth) {
+export async function createCalls(db, auth, push = null) {
   await db.exec(`
     CREATE TABLE IF NOT EXISTS poppy_presence (handle TEXT PRIMARY KEY, seen_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS poppy_call_events (id INTEGER PRIMARY KEY AUTOINCREMENT, handle TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL);
@@ -46,7 +46,8 @@ export async function createCalls(db, auth) {
     if (!issue.worker_handle) return { state: 'unassigned' };
     const worker = await one('SELECT allow_ai FROM users WHERE handle=?', issue.worker_handle);
     if (!worker?.allow_ai) return { state: 'not_opted_in' };
-    if (!(await online(issue.worker_handle))) return { state: 'offline' };
+    const workerOnline = await online(issue.worker_handle);
+    if (!workerOnline && !(await push?.hasSubscription(issue.worker_handle))) return { state: 'offline' };
     const office = await one('SELECT handle FROM users WHERE id=?', issue.owner_id);
     if (!office) return { state: 'office_unavailable' };
     const existing = await one("SELECT * FROM poppy_calls WHERE issue_id=? AND purpose=? AND status IN ('ringing','accepted') ORDER BY created_at DESC LIMIT 1", issue.id, purpose);
@@ -58,6 +59,10 @@ export async function createCalls(db, auth) {
     const call = { id: randomUUID(), issue_id: issue.id, from_handle: office.handle, to_handle: issue.worker_handle, purpose, status: 'ringing', instructions, summary: null, created_at: now, updated_at: now, appointment_at: null };
     await run('INSERT INTO poppy_calls VALUES (?,?,?,?,?,?,?,?,?,?,?)', call.id, call.issue_id, call.from_handle, call.to_handle, call.purpose, call.status, call.instructions, call.summary, now, now, null);
     await announce(call);
+    if (push) {
+      const delivered = await push.send(issue.worker_handle, call);
+      if (!workerOnline && delivered === 0) { await expire(call.id); return { state: 'push_failed' }; }
+    }
     return { state: 'ringing', call };
   }
   async function expire(callId) {
@@ -78,11 +83,17 @@ export async function createCalls(db, auth) {
       res.json({ cursor, events: events.map((row) => JSON.parse(row.payload)) });
     } catch (error) { next(error); }
   });
+  router.get('/calls/incoming', auth.requireUser, async (req, res, next) => {
+    try {
+      const calls = await all("SELECT * FROM poppy_calls WHERE to_handle=? AND status IN ('ringing','accepted') ORDER BY created_at DESC LIMIT 5", req.user.handle);
+      res.json({ calls: calls.map((call) => view(call, req.user.handle)) });
+    } catch (error) { next(error); }
+  });
   router.post('/lookup', auth.requireUser, async (req, res, next) => {
     try {
       const handle = String(req.body?.handle || '').trim().toLowerCase().replace(/^@/, '');
       const user = await one('SELECT handle,allow_ai FROM users WHERE handle=?', handle);
-      res.json({ user: user ? { handle, allowAI: Boolean(user.allow_ai), online: await online(handle) } : null });
+      res.json({ user: user ? { handle, allowAI: Boolean(user.allow_ai), online: await online(handle), closedAppCalls: await push?.hasSubscription(handle) || false } : null });
     } catch (error) { next(error); }
   });
   router.get('/settings', auth.requireUser, (req, res) => res.json({ allowAI: Boolean(req.user.allow_ai) }));
