@@ -463,6 +463,8 @@
               <button id="send">Send</button
               ><button id="reset" title="Delete all cases and events">Reset board</button>
             </div>
+            <div id="customBusy" class="small" aria-live="polite"></div>
+            <div id="customReply"></div>
           </details>
         </section>
 
@@ -725,6 +727,15 @@
         if (!text) return;
         $("busy").textContent = "working…";
         $("send").disabled = true;
+        $("customReply").innerHTML = "";
+        // The agents run one after another; with the model on a run takes 20-30 s, so show that it is alive.
+        const t0 = Date.now();
+        const tick = () => {
+          const s = Math.round((Date.now() - t0) / 1000);
+          $("customBusy").textContent = `Working… ${s} s (with the model on, an answer takes about 20–30 s)`;
+        };
+        tick();
+        const timer = setInterval(tick, 1000);
         runEvents = [];
         runId = "pending";
         try {
@@ -733,15 +744,25 @@
             role,
             reservation_id: role === "guest" ? $("rsv").value : null,
           });
-          $("replies").innerHTML = `<div class="reply">${esc(res.answer)}</div>`;
+          const answer = `<div class="reply">${esc(res.answer)}</div>`;
+          $("replies").innerHTML = answer;
+          $("customReply").innerHTML = answer;
           $("check").innerHTML = "";
           await showRun(res);
         } catch (err) {
-          $("replies").innerHTML = `<div class="no">Error: ${esc(err.message)}</div>`;
+          const msg = `<div class="no">Error: ${esc(err.message)}</div>`;
+          $("replies").innerHTML = msg;
+          $("customReply").innerHTML = msg;
         }
+        clearInterval(timer);
+        $("customBusy").textContent = "";
+        $("customReply").scrollIntoView({ block: "nearest" });
         $("busy").textContent = "";
         $("send").disabled = false;
       };
+      $("text").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) $("send").click(); // Cmd/Ctrl+Enter sends
+      });
       $("reset").onclick = async () => {
         await post("/api/reset", {});
         runEvents = [];
