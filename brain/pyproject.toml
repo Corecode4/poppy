@@ -1,0 +1,38 @@
+[project]
+name = "spare-key-brain"
+version = "0.1.0"
+description = "Event-sourced case brain with a Neo4j knowledge graph, ADK agents and MCP tools"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "google-adk>=2.15.1",
+  "fastmcp>=4.2.6",
+  "neo4j>=6.4.1",
+  "tavily-python>=0.8.5",
+  "fastapi>=0.165.0",
+  "uvicorn>=0.55.0",
+  "sse-starlette>=3.7.1",
+  "pyyaml>=6.0.3",
+  "pydantic>=2.13",
+  "fastembed>=0.9.1",
+  "openinference-instrumentation-google-adk>=1.1.9",
+  "arize-phoenix-otel>=0.14",
+  "httpx>=0.28",
+]
+
+[dependency-groups]
+dev = ["pytest>=9", "ruff>=0.15"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM"]
+ignore = ["S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

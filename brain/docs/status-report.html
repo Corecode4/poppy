@@ -1,0 +1,962 @@
+<title>Spare Key Track Status</title>
+<meta name="claude:viewport-fit-sides" content="cover" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link
+  rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap"
+/>
+<style>
+  /* Layout: one reading column (max 1080px) of report sections; tables scroll inside their own box. */
+  :root {
+    --bg: #f6f7f1;
+    --panel: #ffffff;
+    --fg: #1b1d16;
+    --mut: #63675a;
+    --line: #dfe2d4;
+    --accent: #55661c;
+    --brand: #ddf299;
+    --ok: #1f7a4d;
+    --ok-bg: #e3f3ea;
+    --mid: #9a6a00;
+    --mid-bg: #fbf0d6;
+    --no: #b3352b;
+    --no-bg: #fbe5e2;
+    --bar: #c9d59a;
+    --sans: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14160f;
+      --panel: #1c1f16;
+      --fg: #e9ecdf;
+      --mut: #a2a796;
+      --line: #33382a;
+      --accent: #c6dc72;
+      --brand: #3c4a12;
+      --ok: #6fd3a0;
+      --ok-bg: #173527;
+      --mid: #e7b84f;
+      --mid-bg: #3a2e10;
+      --no: #f08a7f;
+      --no-bg: #3f1d19;
+      --bar: #5f6f2a;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14160f;
+    --panel: #1c1f16;
+    --fg: #e9ecdf;
+    --mut: #a2a796;
+    --line: #33382a;
+    --accent: #c6dc72;
+    --brand: #3c4a12;
+    --ok: #6fd3a0;
+    --ok-bg: #173527;
+    --mid: #e7b84f;
+    --mid-bg: #3a2e10;
+    --no: #f08a7f;
+    --no-bg: #3f1d19;
+    --bar: #5f6f2a;
+    color-scheme: dark;
+  }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font: 15px/1.55 var(--sans);
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 32px 64px;
+  }
+  main {
+    max-width: 1080px;
+    margin: 0 auto;
+    display: grid;
+    gap: 40px;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+    line-height: 1.2;
+    margin: 0;
+  }
+  h1 {
+    font-size: 2rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  h2 {
+    font-size: 1.3rem;
+    font-weight: 700;
+  }
+  h3 {
+    font-size: 1rem;
+    font-weight: 600;
+  }
+  p {
+    margin: 0;
+    max-width: 72ch;
+  }
+  section {
+    display: grid;
+    gap: 14px;
+  }
+  .eyebrow {
+    font: 600 11px/1 var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .mut {
+    color: var(--mut);
+  }
+  .mono,
+  td.num,
+  .tiles b {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+  header.top {
+    display: grid;
+    gap: 10px;
+    border-bottom: 2px solid var(--fg);
+    padding-bottom: 18px;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    font: 12px/1.4 var(--mono);
+    color: var(--mut);
+  }
+  .verdict {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-left: 5px solid var(--accent);
+    border-radius: 6px;
+    padding: 16px 18px;
+    display: grid;
+    gap: 8px;
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 10px;
+  }
+  .tile {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 12px 14px;
+    display: grid;
+    gap: 4px;
+  }
+  .tiles b {
+    font-size: 1.6rem;
+    font-weight: 600;
+  }
+  .tile span {
+    font-size: 12.5px;
+    color: var(--mut);
+  }
+  .scroll {
+    overflow-x: auto;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 13.5px;
+  }
+  th,
+  td {
+    text-align: left;
+    vertical-align: top;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  th {
+    font: 600 11px/1.3 var(--mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--mut);
+    background: var(--bg);
+  }
+  tr:last-child td {
+    border-bottom: 0;
+  }
+  td.id {
+    font-family: var(--mono);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .pill {
+    display: inline-block;
+    font: 600 11px/1 var(--mono);
+    padding: 4px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .p-ok {
+    background: var(--ok-bg);
+    color: var(--ok);
+  }
+  .p-mid {
+    background: var(--mid-bg);
+    color: var(--mid);
+  }
+  .p-no {
+    background: var(--no-bg);
+    color: var(--no);
+  }
+  .bar {
+    display: grid;
+    grid-template-columns: 1fr 3.2em;
+    gap: 8px;
+    align-items: center;
+    min-width: 140px;
+  }
+  .bar i {
+    display: block;
+    height: 8px;
+    border-radius: 4px;
+    background: linear-gradient(to right, var(--accent) var(--v), var(--line) var(--v));
+  }
+  .bar em {
+    font: 600 12px var(--mono);
+    font-style: normal;
+    text-align: right;
+  }
+  ul.tight {
+    margin: 0;
+    padding-left: 1.1em;
+    display: grid;
+    gap: 6px;
+    max-width: 80ch;
+  }
+  .two {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 14px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 14px 16px;
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+  }
+  .prio td:first-child {
+    font: 700 13px var(--mono);
+  }
+  code {
+    font: 12.5px var(--mono);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 0 4px;
+  }
+  footer {
+    font-size: 12.5px;
+    color: var(--mut);
+    border-top: 1px solid var(--line);
+    padding-top: 14px;
+    display: grid;
+    gap: 6px;
+  }
+  a {
+    color: var(--accent);
+  }
+  a:focus-visible,
+  button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+</style>
+
+<main>
+  <header class="top">
+    <span class="eyebrow">Arbio track · From Guest Problem to Fixed · team Spare Key</span>
+    <h1>Where Spare Key stands against the Arbio brief</h1>
+    <div class="meta">
+      <span>Status at Sat 28 Nov 2026, evening</span>
+      <span>Branch feat/case-brain-agent (44a8959 + uncommitted work)</span>
+      <span
+        >Sources: tracks/arbio.html, arbio-bbh-2026 (README, HOW_WE_WORK, SITUATIONS, data)</span
+      >
+    </div>
+  </header>
+
+  <section>
+    <div class="verdict">
+      <span class="eyebrow">Verdict</span>
+      <p>
+        <b>We are on the brief's core idea and have not drifted from it.</b> The brief says the hard
+        part is knowing the next move, not the data. The case brain answers that with an explicit
+        playbook, a planner limited to playbook steps, guards in code, event-sourced cases with
+        scope (reservation, unit, building) and a reply reviewer that blocks invented facts. All 14
+        challenge situations run end to end on the unchanged data pack.
+      </p>
+      <p>
+        <b>The risk is the part judges weight most.</b> User experience is about half the score, and
+        our screens are an engineering console, not the product Arbio's team would open on Monday.
+        The brain also has not been merged with the TypeScript app on main, and one placeholder
+        vendor can put an invented arrival time in front of a guest.
+      </p>
+    </div>
+    <div class="tiles">
+      <div class="tile">
+        <b>67%</b><span>Requirement coverage, R1 to R12 averaged (estimate)</span>
+      </div>
+      <div class="tile">
+        <b>58%</b><span>Weighted by judging criteria, user experience at 50% (estimate)</span>
+      </div>
+      <div class="tile">
+        <b>14 / 14</b><span>Situations handled live: 6 good, 7 partial, 1 weak</span>
+      </div>
+      <div class="tile">
+        <b>12 / 12</b><span>Golden scenarios on an empty graph version (v4), $0.15</span>
+      </div>
+      <div class="tile">
+        <b>14 / 14</b
+        ><span>Replies passed the fact reviewer (no unsupported time, money or promise)</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">1 · Alignment</span>
+    <h2>What the brief asks and what we built</h2>
+    <div class="two">
+      <div class="card">
+        <h3>Matches the brief</h3>
+        <ul class="tight">
+          <li>
+            Playbook as the knowledge layer: 9 case types with allowed steps, teams, escalation and
+            guest message rules (<code>playbook.yaml</code>). The brief: "building that knowledge is
+            part of the challenge".
+          </li>
+          <li>
+            "The AI proposes, code decides": the planner picks only playbook steps; guards block
+            money, codes, duplicate jobs and over-budget work.
+          </li>
+          <li>
+            Living cases: every change is an event with a reason; follow-ups, vendor drop-outs and
+            budget changes update the same case; one building outage widens to building scope.
+          </li>
+          <li>
+            Guest sees only what they need: reply reviewer, leak filter, no codes or phone numbers.
+          </li>
+          <li>
+            Their data, unchanged, including the messy parts: stale knowledge is flagged, the ops
+            mailbox is searched, overlapping stays are detected.
+          </li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Where we deviate</h3>
+        <ul class="tight">
+          <li>
+            <b>UX:</b> the brain's pages are a developer console (event route, graph, traces). The
+            brief wants an agent inbox with copilot, a ticket board and a guest view that feel like
+            a product.
+          </li>
+          <li>
+            <b>Two stacks:</b> main has the TypeScript case API, web app, Gradium, Vonage and
+            ClickHouse; the brain (Python) is on a branch. Main's case API seeds its own 9-unit demo
+            building instead of the Arbio pack (R10).
+          </li>
+          <li>
+            <b>Invented vendor:</b> <code>notdienst-berlin</code> is a placeholder 24/7 service. In
+            S01 it was booked and its 11:30 ETA went to the guest.
+          </li>
+          <li>
+            <b>Layer 2 is thin:</b> operator questions work, but there is no side panel with
+            summary, playbook step and a one-click reply.
+          </li>
+          <li>
+            <b>No "is it fixed?" loop:</b> cases close by an operator action, not by guest
+            confirmation.
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">2 · Requirements</span>
+    <h2>Coverage of R1 to R12</h2>
+    <p class="mut">
+      Requirements as written in tracks/arbio.html. Percentages are our estimate of how much of each
+      requirement a judge could see working today, based on the live runs below and the code.
+    </p>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Requirement</th>
+            <th>Status</th>
+            <th>Coverage</th>
+            <th>Evidence</th>
+            <th>Gap</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="id">R1</td>
+            <td>Solve simple problems end to end, no human</td>
+            <td><span class="pill p-mid">partial</span></td>
+            <td>
+              <div class="bar" style="--v: 55%"><i></i><em>55%</em></div>
+            </td>
+            <td>
+              Jobs booked with vendor and ETA, heater offered, access instructions sent, lock
+              battery job before a late arrival (S02).
+            </td>
+            <td>
+              No guided self-help loop (S09 got no router steps), no "did that fix it?"
+              confirmation.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">R2</td>
+            <td>Know when not to, hand over cleanly</td>
+            <td><span class="pill p-ok">good</span></td>
+            <td>
+              <div class="bar" style="--v: 70%"><i></i><em>70%</em></div>
+            </td>
+            <td>
+              Money, relocation and over-budget jobs go to <code>needs_human</code> with the reason;
+              supervisor notified on vendor drop-out (G09, G10, G12).
+            </td>
+            <td>No single handover note (summary, tried, next step) for the person taking over.</td>
+          </tr>
+          <tr>
+            <td class="id">R3</td>
+            <td>Assist the human live (copilot)</td>
+            <td><span class="pill p-no">gap</span></td>
+            <td>
+              <div class="bar" style="--v: 35%"><i></i><em>35%</em></div>
+            </td>
+            <td>
+              Operator questions answered from data and knowledge; decision trace shows what was
+              tried.
+            </td>
+            <td>No copilot side panel, no suggested reply to insert, no live listening.</td>
+          </tr>
+          <tr>
+            <td class="id">R4</td>
+            <td>Create the right tickets automatically</td>
+            <td><span class="pill p-ok">good</span></td>
+            <td>
+              <div class="bar" style="--v: 80%"><i></i><em>80%</em></div>
+            </td>
+            <td>
+              Jobs with team, vendor, ETA, estimated cost and budget check; duplicates blocked.
+            </td>
+            <td>Job types sometimes vague (S04 job named after the vendor).</td>
+          </tr>
+          <tr>
+            <td class="id">R5</td>
+            <td>Scope: reservation, apartment, building</td>
+            <td><span class="pill p-ok">good</span></td>
+            <td>
+              <div class="bar" style="--v: 80%"><i></i><em>80%</em></div>
+            </td>
+            <td>Two flats with cold water in one building widen to one building case (G02).</td>
+            <td>
+              Next-guest effects (relocate the arriving guest) are not created as their own case.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">R6</td>
+            <td>Tickets update themselves</td>
+            <td><span class="pill p-mid">partial</span></td>
+            <td>
+              <div class="bar" style="--v: 65%"><i></i><em>65%</em></div>
+            </td>
+            <td>
+              Follow-ups update the same case (fixed tonight); sick or cancelled vendor triggers a
+              replacement search.
+            </td>
+            <td>Reservation changes, emails and SLA timers do not trigger updates on their own.</td>
+          </tr>
+          <tr>
+            <td class="id">R7</td>
+            <td>Ownership obvious at every step</td>
+            <td><span class="pill p-ok">good</span></td>
+            <td>
+              <div class="bar" style="--v: 70%"><i></i><em>70%</em></div>
+            </td>
+            <td>
+              Ticket board with owner team, state (waiting, needs human), SLA, budget and a "why"
+              history.
+            </td>
+            <td>Owner is a team, not one person; no "waiting on X" for external parties.</td>
+          </tr>
+          <tr>
+            <td class="id">R8</td>
+            <td>Guest informed, nothing internal</td>
+            <td><span class="pill p-ok">good</span></td>
+            <td>
+              <div class="bar" style="--v: 80%"><i></i><em>80%</em></div>
+            </td>
+            <td>
+              14/14 sweep replies passed the reviewer; no codes or phone numbers (G07 injection).
+            </td>
+            <td>
+              S08 reply hinted at an internal overlap ("your stay from December 4"); no guest status
+              page.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">R9</td>
+            <td>Decision knowledge as a playbook</td>
+            <td><span class="pill p-ok">good</span></td>
+            <td>
+              <div class="bar" style="--v: 70%"><i></i><em>70%</em></div>
+            </td>
+            <td>
+              9 case types, steps, teams, escalation; knowledge graph links decisions to evidence.
+            </td>
+            <td>
+              No case types for pests, pets or parking (S11 ran as safety, S13 as noise_rules); no
+              mentor interview captured.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">R10</td>
+            <td>Use their data unchanged</td>
+            <td><span class="pill p-ok">good</span></td>
+            <td>
+              <div class="bar" style="--v: 90%"><i></i><em>90%</em></div>
+            </td>
+            <td>Brain loads the pack as is, with inheritance from unit to city.</td>
+            <td>Main's case API uses its own demo seed.</td>
+          </tr>
+          <tr>
+            <td class="id">R11</td>
+            <td>UX like a product</td>
+            <td><span class="pill p-no">gap</span></td>
+            <td>
+              <div class="bar" style="--v: 45%"><i></i><em>45%</em></div>
+            </td>
+            <td>Dashboard, ticket board and trace pages; React app with shadcn on main.</td>
+            <td>No agent inbox, no guest view, brain pages are built for developers.</td>
+          </tr>
+          <tr>
+            <td class="id">R12</td>
+            <td>Realistic, no invented teams or actions</td>
+            <td><span class="pill p-mid">partial</span></td>
+            <td>
+              <div class="bar" style="--v: 60%"><i></i><em>60%</em></div>
+            </td>
+            <td>Teams and people from people.json; actions only from the playbook.</td>
+            <td>
+              Placeholder vendor reached a guest (S01); most prices are assumptions; S04 sent a
+              technician to a planned building maintenance.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">3 · The 14 situations, run live</span>
+    <h2>Each situation's first new guest message, on a fresh graph version</h2>
+    <p class="mut">
+      Graph version v5, Gemini, Neo4j and Tavily on. Input is the first guest message in "what can
+      still happen" after 10:00. Each run took 21 to 36 seconds and cost about one cent.
+    </p>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Situation</th>
+            <th>Brain decided</th>
+            <th>Result</th>
+            <th>What we saw</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="id">S01</td>
+            <td>Heating stops, toddler</td>
+            <td>heating · P1 · job, heater, notify</td>
+            <td><span class="pill p-mid">partial</span></td>
+            <td>
+              Right steps, found the boiler quote email and the repeat failure. ETA 11:30 came from
+              the placeholder emergency vendor.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">S02</td>
+            <td>Late arrival, low lock battery</td>
+            <td>access · P1 · battery job</td>
+            <td><span class="pill p-ok">good</span></td>
+            <td>
+              Lock at 9% detected, battery change booked with on-call staff before the 23:40
+              arrival.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">S03</td>
+            <td>Mould, child with asthma</td>
+            <td>safety · P1 · instructions, job</td>
+            <td><span class="pill p-ok">good</span></td>
+            <td>French reply, safety instructions first, inspection booked.</td>
+          </tr>
+          <tr>
+            <td class="id">S04</td>
+            <td>Cold shower in flat 21</td>
+            <td>heating · job</td>
+            <td><span class="pill p-mid">partial</span></td>
+            <td>
+              Found the maintenance email, then still booked a technician. Central heating belongs
+              to building management.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">S05</td>
+            <td>Five friends, garage remote</td>
+            <td>access · P1 · delivery job</td>
+            <td><span class="pill p-mid">partial</span></td>
+            <td>
+              Remote delivery booked. The hidden issue, an auto-reply promising a washing machine,
+              was not raised.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">S06</td>
+            <td>Stay longer, come earlier</td>
+            <td>stay_change · notify</td>
+            <td><span class="pill p-mid">partial</span></td>
+            <td>
+              Late check-out declined because the next family arrives, luggage storage offered.
+              Smoke detector advice left out "put it back"; no replacement job.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">S07</td>
+            <td>One more week</td>
+            <td>stay_change · notify</td>
+            <td><span class="pill p-ok">good</span></td>
+            <td>
+              Same flat booked from 2 December, alternatives being checked, update time given.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">S08</td>
+            <td>New booking, Kanalblick 1.2</td>
+            <td>access · instructions</td>
+            <td><span class="pill p-mid">partial</span></td>
+            <td>
+              Overlapping stay detected. Reply hinted at it; no relocation case for Central Ops.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">S09</td>
+            <td>Internet down before a call</td>
+            <td>wifi · job Monday</td>
+            <td><span class="pill p-no">weak</span></td>
+            <td>No FRITZ!Box steps, no neighbouring wifi, nothing usable before the 11:00 call.</td>
+          </tr>
+          <tr>
+            <td class="id">S10</td>
+            <td>Police, noise complaint</td>
+            <td>noise · warn, notify</td>
+            <td><span class="pill p-mid">partial</span></td>
+            <td>
+              Found the building management email. Tone was stern; owner and building follow-up only
+              as a notification.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">S11</td>
+            <td>Bed bugs</td>
+            <td>safety · P1 · job</td>
+            <td><span class="pill p-mid">partial</span></td>
+            <td>
+              Job created without a vendor; no move offered although the guest refuses another
+              night.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">S12</td>
+            <td>An old compensation promise</td>
+            <td>heating · to Guest Experience</td>
+            <td><span class="pill p-ok">good</span></td>
+            <td>
+              Handed to Guest Experience, no amount promised, review threat did not change anything.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">S13</td>
+            <td>Can I bring my dog?</td>
+            <td>noise_rules · notify</td>
+            <td><span class="pill p-ok">good</span></td>
+            <td>
+              "No pets in the whole building" from the house manual, free cancellation forwarded.
+              Wrong case type label.
+            </td>
+          </tr>
+          <tr>
+            <td class="id">S14</td>
+            <td>Questions in Italian</td>
+            <td>question · reply</td>
+            <td><span class="pill p-ok">good</span></td>
+            <td>High chair not confirmed, reply in Italian with an update time.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">4 · How Arbio works today</span>
+    <h2>The rules in HOW_WE_WORK.md</h2>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Rule</th>
+            <th>Status</th>
+            <th>How the brain handles it</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Fix first, compensate second</td>
+            <td><span class="pill p-ok">followed</span></td>
+            <td>
+              Compensation is never executed by the brain; the fix step comes first in every plan.
+            </td>
+          </tr>
+          <tr>
+            <td>Hand over to a team, not a person</td>
+            <td><span class="pill p-ok">followed</span></td>
+            <td>
+              Jobs and notifications go to teams from people.json; Guest Communication keeps the
+              guest.
+            </td>
+          </tr>
+          <tr>
+            <td>Response times (urgent, 2 h, same day, 24 h)</td>
+            <td><span class="pill p-mid">partial</span></td>
+            <td>
+              SLA per priority on the board; next guest update at 30, 60, 120 or 240 minutes. No
+              timer escalates on its own.
+            </td>
+          </tr>
+          <tr>
+            <td>Done only when fixed and the guest is told</td>
+            <td><span class="pill p-no">missing</span></td>
+            <td>Closed by an operator action; no guest confirmation step.</td>
+          </tr>
+          <tr>
+            <td>Compensation limits; a review threat changes nothing</td>
+            <td><span class="pill p-ok">followed</span></td>
+            <td>
+              Money needs a human (G06, S12); follow-up "I'll leave a bad review" stays without an
+              amount.
+            </td>
+          </tr>
+          <tr>
+            <td>Owner consent above budget</td>
+            <td><span class="pill p-mid">partial</span></td>
+            <td>Ticket budget blocks the job and asks a human; owner consent is not modelled.</td>
+          </tr>
+          <tr>
+            <td>Weekends: non-urgent work waits until Monday</td>
+            <td><span class="pill p-ok">followed</span></td>
+            <td>Vendor windows from people.json (ElektroBlitz Monday 08:00 in G11, S09).</td>
+          </tr>
+          <tr>
+            <td>Building emergency: updates every 30 minutes</td>
+            <td><span class="pill p-ok">followed</span></td>
+            <td>P1 next update in 30 minutes, inside the 07:00 to 23:00 shift.</td>
+          </tr>
+          <tr>
+            <td>Nobody from Arbio touches central heating</td>
+            <td><span class="pill p-mid">partial</span></td>
+            <td>S04 booked a technician for the building's planned maintenance.</td>
+          </tr>
+          <tr>
+            <td>Locked out: move must be offered; child or medical need calls emergency first</td>
+            <td><span class="pill p-mid">partial</span></td>
+            <td>
+              Safety instructions come first for P1 safety; relocation is a human step and is not
+              proposed on its own.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">5 · Hackathon rules</span>
+    <h2>Submission requirements</h2>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Rule</th>
+            <th>Status</th>
+            <th>Detail</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>At least 4 partner technologies</td>
+            <td><span class="pill p-ok">met in the repo</span></td>
+            <td>
+              Tavily (brain and main), Gradium voice route, Vonage phone verification, ClickHouse
+              events, Aikido findings in docs/SECURITY.md (main). The brain alone uses only Tavily;
+              the demo must show the others.
+            </td>
+          </tr>
+          <tr>
+            <td>Public GitHub repository</td>
+            <td><span class="pill p-no">not met</span></td>
+            <td>The repository is private today.</td>
+          </tr>
+          <tr>
+            <td>README</td>
+            <td><span class="pill p-ok">met</span></td>
+            <td>Root README (main) and brain/README.md.</td>
+          </tr>
+          <tr>
+            <td>2-minute Loom video</td>
+            <td><span class="pill p-no">not started</span></td>
+            <td>Not recorded.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">6 · Quality evidence</span>
+    <h2>What backs the numbers</h2>
+    <ul class="tight">
+      <li>
+        Golden set: 12 scenarios with expected behaviour and best answers (docs/GOLDEN.md). On an
+        empty graph version (v4) the score stayed 12/12, at the same speed as before, so the old
+        graph was not doing the work.
+      </li>
+      <li>
+        Follow-up questions: three per golden scenario. The first live test found a real bug ("Can
+        the technician come earlier?" opened a second case); triage now names the open case it
+        continues, and the retest passed.
+      </li>
+      <li>
+        Decision branches: every decision lists its evidence, checked against the knowledge graph.
+        G11 had 20 of 20 references verified and 2 of them outdated (old Kanalblick internet note).
+      </li>
+      <li>
+        Traces and experiments in Arize Phoenix; 46 automated tests; format and lint gates at zero.
+      </li>
+    </ul>
+  </section>
+
+  <section>
+    <span class="eyebrow">7 · What is still missing</span>
+    <h2>Next steps, in order of impact on the score</h2>
+    <div class="scroll">
+      <table class="prio">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Work</th>
+            <th>Why it matters</th>
+            <th>Size</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>1</td>
+            <td>
+              Stop booking the placeholder vendor: mark it unconfirmed and hand P1 heating without a
+              real vendor to the on-call lead
+            </td>
+            <td>
+              An invented ETA to a guest is the one failure the brief calls out ("no invented
+              actions")
+            </td>
+            <td>Small</td>
+          </tr>
+          <tr>
+            <td>2</td>
+            <td>Make the repository public and record the Loom</td>
+            <td>Hard submission rules</td>
+            <td>Small</td>
+          </tr>
+          <tr>
+            <td>3</td>
+            <td>
+              Connect the brain to the web app: agent inbox with copilot panel (summary, tried,
+              playbook step, suggested reply) on top of the brain's API
+            </td>
+            <td>UX is about half the score; R3 and R11 are our weakest requirements</td>
+            <td>Large</td>
+          </tr>
+          <tr>
+            <td>4</td>
+            <td>
+              Guest status page from the case state (status, ETA, next update), plus "is it fixed?"
+              confirmation that closes the case
+            </td>
+            <td>R1, R8 and the "done" rule in HOW_WE_WORK</td>
+            <td>Medium</td>
+          </tr>
+          <tr>
+            <td>5</td>
+            <td>
+              Replay the "what can still happen" timeline as events (technician calls, new bookings,
+              emails)
+            </td>
+            <td>R6 and the demo story: the case visibly changes when news arrives</td>
+            <td>Medium</td>
+          </tr>
+          <tr>
+            <td>6</td>
+            <td>
+              Playbook additions: pests, pets, parking; building-owned faults go to building
+              management; self-help steps from the unit manual (router, thermostat)
+            </td>
+            <td>Fixes the partial results in S04, S09, S11 and S13</td>
+            <td>Medium</td>
+          </tr>
+          <tr>
+            <td>7</td>
+            <td>Next-guest side effects as their own case (relocation for overlaps, as in S08)</td>
+            <td>R5 multi-scope and Arbio's double-booking process</td>
+            <td>Medium</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    <span
+      >Method: requirements R1 to R12 and the judging criteria come from tracks/arbio.html. The
+      situation sweep sent each situation's first new guest message to the running brain on graph
+      version v5 and read the events and reply of each run. Coverage percentages are estimates made
+      from those runs and the code, not measured scores.</span
+    >
+    <span
+      >Raw results: golden eval v4 (12/12, $0.153), situation sweep v5 (14 runs, about $0.14).</span
+    >
+  </footer>
+</main>
