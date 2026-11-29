@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#281642">
+  <title>Poppy · Customer Portal (DE/EN)</title>
+  <link rel="icon" href="/poppy-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/poppy-portal.css">
+  <script type="module" src="/poppy-portal-app.js"></script>
+</head>
+<body>
+  <a class="skip-link" id="skipLink" href="#portalMain">Zum Hauptinhalt springen</a>
+
+  <section id="authView" class="auth-wrap" aria-labelledby="authHeading" hidden>
+    <div class="auth-card">
+      <div class="brand" style="padding:0;margin-bottom:16px">
+        <div class="brand-mark" aria-hidden="true">p</div>
+        <div>
+          <div class="brand-name">poppy<span>.</span></div>
+          <small id="authBrandSub" style="color:#6c637d">Kundenportal</small>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">
+        <h1 id="authHeading" style="margin:0;font-size:22px">Bei Poppy anmelden</h1>
+        <select id="authLangSelect" class="lang-select" aria-label="Language / Sprache">
+          <option value="de">DE</option>
+          <option value="en">EN</option>
+        </select>
+      </div>
+      <p id="authSub" class="card-sub" style="margin-bottom:16px"></p>
+      <div id="authError" class="error-state" role="alert" hidden></div>
+      <form id="authStartForm" class="form-grid">
+        <label class="form-label">
+          <span id="authEmailLbl">E-Mail-Adresse</span>
+          <input id="authEmail" class="field-input" type="email" required autocomplete="email" placeholder="name@example.test">
+        </label>
+        <label id="authPasswordWrap" class="form-label" hidden>
+          <span id="authPasswordLbl">Passwort</span>
+          <input id="authPassword" class="field-input" type="password" autocomplete="current-password">
+        </label>
+        <button id="authStartBtn" class="btn-primary" type="submit">Anmeldecode anfordern</button>
+      </form>
+      <form id="authVerifyForm" class="form-grid" style="margin-top:12px" hidden>
+        <label class="form-label">
+          <span id="authCodeLbl">Einmalcode (Dev/Staging)</span>
+          <input id="authCode" class="field-input" type="text" required autocomplete="one-time-code" placeholder="123456">
+        </label>
+        <button id="authVerifyBtn" class="btn-primary" type="submit">Anmelden</button>
+      </form>
+    </div>
+  </section>
+
+  <div id="portalShell" class="portal-shell" hidden>
+    <aside class="sidebar" aria-label="Portal sidebar">
+      <a href="/portal" class="brand" aria-label="Poppy portal home">
+        <div class="brand-mark" aria-hidden="true">p</div>
+        <div>
+          <div class="brand-name">poppy<span>.</span></div>
+          <small id="sidebarBrandSub">Kundenportal</small>
+        </div>
+      </a>
+
+      <div>
+        <p class="nav-label" id="navSectionLabel">Navigation</p>
+        <nav id="roleNav" class="role-nav" role="tablist" aria-label="Role portal sections"></nav>
+      </div>
+
+      <div class="side-bottom">
+        <div id="demoBanner" class="demo-pill" hidden></div>
+        <div class="profile-chip">
+          <div class="avatar" id="profileAvatar" aria-hidden="true">PP</div>
+          <div>
+            <strong id="profileName"></strong>
+            <small id="profileOrg"></small>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <span id="rolePill" class="role-pill"></span>
+          <span id="orgHeading" style="font-weight:700;font-size:15px"></span>
+        </div>
+        <div class="topbar-actions">
+          <span id="syncPill" class="sync-pill" data-connection="disconnected" role="status" aria-live="polite">
+            <span class="sync-dot" aria-hidden="true"></span>
+            <span id="syncPillText"></span>
+          </span>
+          <select id="portalLangSelect" class="lang-select" aria-label="Language / Sprache">
+            <option value="de">Deutsch (DE)</option>
+            <option value="en">English (EN)</option>
+          </select>
+          <button id="notifShortcutBtn" class="btn-secondary btn-sm" type="button" aria-label="Notifications">
+            <span id="notifShortcutText">0</span>
+          </button>
+          <button id="signOutBtn" class="btn-secondary btn-sm" type="button">Abmelden</button>
+        </div>
+      </header>
+
+      <div id="mutationBanner" class="mutation-banner" role="status" aria-live="polite" hidden>
+        <span id="mutationBannerText"></span>
+        <button id="dismissBannerBtn" class="btn-secondary btn-sm" type="button" aria-label="Close">×</button>
+      </div>
+
+      <main id="portalMain" tabindex="-1"></main>
+    </div>
+  </div>
+</body>
+</html>

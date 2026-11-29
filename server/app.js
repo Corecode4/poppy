@@ -22,9 +22,11 @@ import {
   createDispatchRouter,
   createPoppyInngestServeMiddleware
 } from '../src/dispatch/router.ts';
+import { createPortalRouter } from '../src/portal/router.ts';
+import { PortalRealtimeHub } from '../src/portal/realtime-hub.ts';
 
 const root = resolve(process.cwd());
-export async function createApp(env = process.env, { serverless = false, openDatabase } = {}) {
+export async function createApp(env = process.env, { serverless = false, openDatabase, postgresExecutor = null } = {}) {
 if (!openDatabase) throw new Error('Poppy database adapter is missing.');
 if (env.NODE_ENV === 'production' && (!env.POPPY_OFFICE_EMAIL || !env.POPPY_SETUP_TOKEN || !env.PUSH_PUBLIC_KEY || !env.PUSH_PRIVATE_KEY || !env.GRADIUM_API_KEY)) throw new Error('Poppy production credentials are incomplete.');
 if (env.NODE_ENV === 'production' && serverless && (!env.TURSO_DATABASE_URL || !env.TURSO_AUTH_TOKEN)) throw new Error('Poppy hosted database credentials are incomplete.');
@@ -181,11 +183,15 @@ app.use(
   })
 );
 const getPostgresExecutor = async () => {
+  if (postgresExecutor) {
+    return { executor: postgresExecutor, release: async () => {} };
+  }
   const databaseUrl = String(env.DATABASE_URL || '').trim();
   if (!databaseUrl) return null;
   const pg = createPgPoolExecutor(databaseUrl);
   return { executor: pg, release: () => pg.close() };
 };
+const realtimeHub = new PortalRealtimeHub();
 const inngestServe = createPoppyInngestServeMiddleware({
   foundation,
   rawEnv: env,
@@ -200,6 +206,19 @@ app.use(
     getExecutor: getPostgresExecutor
   })
 );
+app.use(
+  '/api/portal',
+  createPortalRouter({
+    requireUser: auth.requireUser,
+    foundation,
+    realtimeHub,
+    getExecutor: getPostgresExecutor,
+    runtimeSecrets: collectRuntimeSecretsFromEnv(env)
+  })
+);
+app.get(['/portal', '/portal/tenant', '/portal/contractor', '/portal/manager'], (_req, res) => {
+  res.sendFile(resolve(root, 'public/poppy-portal.html'));
+});
 app.use('/api/native-workers', nativeWorkers);
 app.use('/api/native-workers', nativePush.router);
 app.use('/api/poppy', ops);
@@ -216,5 +235,5 @@ app.use((error, _req, res, _next) => {
   res.status(error.status || 500).json({ error: error.status ? error.message : 'Poppy could not complete this request.' });
 });
 
-return { app, automation, db, foundation };
+return { app, automation, db, foundation, realtimeHub };
 }

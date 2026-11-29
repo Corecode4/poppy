@@ -316,6 +316,46 @@ export interface DataSyncHealthRow extends QueryResultRow {
   readonly last_published_at: string | null;
 }
 
+export interface NotificationPreferenceRow extends QueryResultRow {
+  readonly id: string;
+  readonly organization_id: string;
+  readonly user_id: string;
+  readonly in_app_enabled: boolean;
+  readonly push_enabled: boolean;
+  readonly email_enabled: boolean;
+  readonly urgent_only: boolean;
+  readonly quiet_hours_start: string | null;
+  readonly quiet_hours_end: string | null;
+  readonly version: number;
+  readonly updated_at: string;
+}
+
+export interface OrganizationInviteRow extends QueryResultRow {
+  readonly id: string;
+  readonly organization_id: string;
+  readonly email: string;
+  readonly role: 'manager' | 'contractor' | 'tenant';
+  readonly unit_id: string | null;
+  readonly company_name: string | null;
+  readonly status: 'pending' | 'accepted' | 'revoked' | 'expired';
+  readonly invited_by_user_id: string;
+  readonly expires_at: string;
+  readonly accepted_at: string | null;
+  readonly created_at: string;
+}
+
+export interface CaseFeedbackRow extends QueryResultRow {
+  readonly id: string;
+  readonly organization_id: string;
+  readonly complaint_id: string;
+  readonly work_order_id: string | null;
+  readonly submitted_by_user_id: string;
+  readonly action: 'verify_resolution' | 'reopen' | 'feedback';
+  readonly rating: number | null;
+  readonly comment: string | null;
+  readonly created_at: string;
+}
+
 export interface MigrationLedgerEntry extends QueryResultRow {
   readonly migration_id: string;
   readonly checksum: string;

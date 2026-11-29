@@ -14,3 +14,4 @@ export * from './voice/index.ts';
 export * from './audio-gateway/index.ts';
 export * from './intake/index.ts';
 export * from './dispatch/index.ts';
+export * from './portal/index.ts';
