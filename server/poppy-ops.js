@@ -16,7 +16,7 @@ export function suggestPoppyRole(input) {
   return null;
 }
 
-export async function createPoppyOps(db, auth, env = {}, automation = {}) {
+export async function createPoppyOps(db, auth, _env = {}, automation = {}) {
   await db.exec(`
     CREATE TABLE IF NOT EXISTS poppy_worker_routes (
       owner_id TEXT NOT NULL, role TEXT NOT NULL, handle TEXT NOT NULL, backup_handle TEXT,
@@ -70,9 +70,10 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
   router.use(auth.requireUser);
   router.get("/snapshot", async (req, res, next) => {
     try {
-      const workerView = req.query.scope === 'worker';
-      const { id, handle, email } = req.user;
-      if (!workerView && env.POPPY_OFFICE_EMAIL && email?.toLowerCase() === env.POPPY_OFFICE_EMAIL.trim().toLowerCase()) {
+      const compactWorker = req.query.scope === 'worker';
+      const workerView = compactWorker || req.query.scope === 'field' || !auth.isOffice(req.user);
+      const { id, handle } = req.user;
+      if (!workerView) {
         const assignable = `FROM poppy_issues i JOIN poppy_worker_routes r ON r.owner_id=i.owner_id AND r.role=i.role
           WHERE i.owner_id=? AND i.worker_handle IS NULL AND i.state='waiting'`;
         const work = await one(`SELECT EXISTS(SELECT 1 FROM poppy_issues WHERE owner_id='poppy_public_pending') AS unclaimed,
@@ -100,10 +101,10 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
       const issuesQuery = all(`SELECT i.*, EXISTS(SELECT 1 FROM poppy_issue_images p WHERE p.issue_id=i.id) AS has_image,
         (SELECT scheduled_at FROM poppy_task_schedule s WHERE s.issue_id=i.id) AS task_scheduled_at
         FROM poppy_issues i WHERE ${visibleIssues}
-        ORDER BY ${workerView ? "i.state='done', " : ''}i.updated_at DESC, i.id${workerView ? ' LIMIT 20' : ''}`, ...issueParams);
+        ORDER BY ${workerView ? "i.state='done', " : ''}i.updated_at DESC, i.id${compactWorker ? ' LIMIT 20' : ''}`, ...issueParams);
       const updatesQuery = workerView
         ? all(`SELECT u.* FROM poppy_updates u JOIN (
-            SELECT id FROM poppy_issues WHERE worker_handle=? ORDER BY state='done',updated_at DESC,id LIMIT 20
+            SELECT id FROM poppy_issues WHERE worker_handle=?${compactWorker ? " ORDER BY state='done',updated_at DESC,id LIMIT 20" : ''}
           ) i ON i.id=u.issue_id WHERE u.audience='worker' AND u.kind='guest_message'
           ORDER BY u.created_at DESC,u.rowid DESC LIMIT 100`, handle)
         : all(`SELECT u.* FROM poppy_updates u JOIN poppy_issues i ON i.id=u.issue_id
@@ -115,10 +116,10 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
         workerView ? [] : automation.jobs?.(id) || []
       ]);
       res.set('Cache-Control', 'private, no-store');
-      res.json({ user: { handle: req.user.handle }, issues: issues.map((issue) => ({ ...view(issue), canUpdateGuest: issue.owner_id === req.user.id })), routes, jobs, updates: visible.map((u) => ({ id: u.id, issueId: u.issue_id, audience: u.audience, kind: u.kind, body: u.body, createdAt: u.created_at })) });
+      res.json({ user: { handle: req.user.handle }, issues: issues.map((issue) => ({ ...view(issue), canUpdateGuest: !workerView && issue.owner_id === req.user.id })), routes, jobs, updates: visible.map((u) => ({ id: u.id, issueId: u.issue_id, audience: u.audience, kind: u.kind, body: u.body, createdAt: u.created_at })) });
     } catch (error) { next(error); }
   });
-  router.post("/routes", async (req, res, next) => {
+  router.post("/routes", auth.requireOffice, async (req, res, next) => {
     try {
       const role = String(req.body?.role || "");
       const handle = String(req.body?.handle || "").trim().toLowerCase().replace(/^@/, "");
@@ -137,7 +138,7 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
       res.json({ role, handle, backupHandle });
     } catch (error) { next(error); }
   });
-  router.post("/issues", async (req, res, next) => {
+  router.post("/issues", auth.requireOffice, async (req, res, next) => {
     try {
       const propertyCode = String(req.body?.propertyCode || "").trim().toUpperCase();
       const guestName = String(req.body?.guestName || "").trim();
@@ -166,7 +167,7 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
       res.status(201).json({ issue: { ...view(await one("SELECT * FROM poppy_issues WHERE id=?", id)), hasImage: Boolean(imageMatch) } });
     } catch (error) { next(error); }
   });
-  router.post('/issues/:id/retry', async (req, res, next) => {
+  router.post('/issues/:id/retry', auth.requireOffice, async (req, res, next) => {
     try {
       const issue = await one("SELECT id,state,worker_handle FROM poppy_issues WHERE id=? AND owner_id=?", req.params.id, req.user.id);
       if (!issue) return res.status(404).json({ error: 'Task not found.' });
@@ -180,7 +181,7 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
     try {
       const issue = await one("SELECT * FROM poppy_issues WHERE id=?", req.params.id);
       if (!issue) return res.status(404).json({ error: "Issue not found." });
-      const owner = issue.owner_id === req.user.id, worker = issue.worker_handle === req.user.handle;
+      const owner = auth.isOffice(req.user) && issue.owner_id === req.user.id, worker = issue.worker_handle === req.user.handle;
       if (!owner && !worker) return res.status(403).json({ error: "You cannot update this issue." });
       const state = String(req.body?.state || "");
       if (!["waiting", "progress", "done"].includes(state)) return res.status(400).json({ error: "Choose a valid status." });
@@ -194,7 +195,7 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
       res.json({ issue: view(await one("SELECT * FROM poppy_issues WHERE id=?", issue.id)) });
     } catch (error) { next(error); }
   });
-  router.post("/issues/:id/update", async (req, res, next) => {
+  router.post("/issues/:id/update", auth.requireOffice, async (req, res, next) => {
     try {
       const issue = await one("SELECT * FROM poppy_issues WHERE id=? AND owner_id=?", req.params.id, req.user.id);
       if (!issue) return res.status(404).json({ error: "Issue not found." });
@@ -206,7 +207,7 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
       res.json({ queuedInApp: guestVisible, deliveredExternally: false });
     } catch (error) { next(error); }
   });
-  router.post("/issues/:id/followup", async (req, res, next) => {
+  router.post("/issues/:id/followup", auth.requireOffice, async (req, res, next) => {
     try {
       const issue = await one("SELECT * FROM poppy_issues WHERE id=? AND owner_id=?", req.params.id, req.user.id);
       if (!issue) return res.status(404).json({ error: "Issue not found." });
@@ -218,7 +219,7 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
       res.json({ scheduled: true, nextFollowupAt: nextAt });
     } catch (error) { next(error); }
   });
-  router.post("/issues/:id/schedule", async (req, res, next) => {
+  router.post("/issues/:id/schedule", auth.requireOffice, async (req, res, next) => {
     try {
       const issue = await one("SELECT id,state,property_code FROM poppy_issues WHERE id=? AND owner_id=?", req.params.id, req.user.id);
       if (!issue) return res.status(404).json({ error: "Issue not found." });

@@ -95,8 +95,8 @@ app.use('/api/poppy', ops);
 app.use('/api/poppy-public', publicAgent);
 app.get('/', (_req, res) => res.sendFile(resolve(root, 'public/poppy-app.html')));
 app.get(['/worker', '/poppy-staff.html'], (_req, res) => res.sendFile(resolve(root, 'public/poppy-staff.html')));
-app.get('/poppy.html', auth.requireUser, (req, res) => {
-  if (!env.POPPY_OFFICE_EMAIL || req.user.email !== env.POPPY_OFFICE_EMAIL.trim().toLowerCase()) return res.status(403).send('Office access is limited to the configured account.');
+app.get('/operator-login', (_req, res) => res.sendFile(resolve(root, 'public/poppy-office-login.html')));
+app.get('/poppy.html', auth.requireUser, auth.requireOffice, (_req, res) => {
   res.sendFile(resolve(root, 'public/poppy.html'));
 });
 app.use(express.static(resolve(root, 'public'), { index: false }));

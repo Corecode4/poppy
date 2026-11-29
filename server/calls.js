@@ -146,6 +146,7 @@ export async function createCalls(db, auth, push = null, { timezone, interpretWo
       const type = String(req.body?.type || '');
       const actor = req.user.handle;
       if (type === 'dial') {
+        if (!auth.isOffice(req.user)) return res.status(403).json({ error: 'Office access required.' });
         const issue = await one('SELECT * FROM poppy_issues WHERE id=? AND owner_id=?', String(req.body?.issueId || ''), req.user.id);
         if (!issue) return res.status(404).json({ error: 'Task not found.' });
         if (issue.worker_handle !== String(req.body?.handle || '').trim().toLowerCase()) return res.status(403).json({ error: 'This username is not assigned to the task.' });

@@ -95,12 +95,16 @@ function setupDemo() {
   select(0);
 }
 
+export function scheduledVisits(issues, handle) {
+  return issues
+    .filter(issue => issue.workerHandle === handle && issue.state !== 'done' && Number(issue.taskScheduledAt) > 0)
+    .sort((a, b) => a.taskScheduledAt - b.taskScheduledAt);
+}
+
 export function renderVisitMap(issues, handle, formatTime) {
   setupDemo();
   const now = Date.now();
-  const visits = issues
-    .filter(issue => issue.workerHandle === handle && issue.state !== 'done' && Number(issue.taskScheduledAt) > 0)
-    .sort((a, b) => a.taskScheduledAt - b.taskScheduledAt);
+  const visits = scheduledVisits(issues, handle);
   const nextVisit = visits.find(visit => visit.taskScheduledAt >= now);
   const list = document.getElementById('workerVisitSchedule');
   const note = document.getElementById('visitScheduleNote');

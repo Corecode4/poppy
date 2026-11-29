@@ -5,7 +5,7 @@ let activeView = 'overview', searchFrame, nativeWorkersPending;
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle:'medium', timeStyle:'short' });
 const roles = ['Heating & HVAC','Plumbing','Electrical','Field operations'];
 function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4500); }
-async function api(path, body) { const res = await fetch('/api/poppy' + path, { method: body === undefined ? 'GET' : 'POST', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); if (res.status === 401) window.location.replace('/poppy-staff.html'); const data = await res.json(); if (!res.ok) throw new Error(data.error || 'Could not update Poppy.'); return data; }
+async function api(path, body) { const res = await fetch('/api/poppy' + path, { method: body === undefined ? 'GET' : 'POST', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); if (res.status === 401) window.location.replace('/operator-login'); const data = await res.json(); if (!res.ok) throw new Error(data.error || 'Could not update Poppy.'); return data; }
 function roleFor(value) { const text = value.toLowerCase(); if (/heat|radiator|boiler|air.?con|hvac|heizung/.test(text)) return roles[0]; if (/leak|water|tap|sink|toilet|pipe|drain|plumb/.test(text)) return roles[1]; if (/light|power|socket|electric|wiring|lamp/.test(text)) return roles[2]; if (/key|lock|door|clean|handover|access/.test(text)) return roles[3]; return 'Review needed'; }
 function tone(issue) { return issue.state === 'done' ? 'done' : issue.followupDue || issue.urgency === 'urgent' ? 'urgent' : issue.state === 'progress' ? 'progress' : 'waiting'; }
 function status(issue) { return issue.state === 'done' ? 'Confirmed done' : issue.followupDue ? 'Follow-up due' : issue.urgency === 'urgent' ? 'Urgent' : issue.state === 'progress' ? 'In progress' : 'Awaiting action'; }
@@ -282,7 +282,7 @@ $('officeLogout').onclick = async event => {
   try {
     const response = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
     if (!response.ok) throw new Error('Sign-out is temporarily unavailable. Please try again.');
-    window.location.replace('/poppy-staff.html');
+    window.location.replace('/operator-login');
   } catch (error) { toast(error.message); button.disabled = false; }
 };
 window.addEventListener('pageshow', event => { if (event.persisted) window.location.reload(); });

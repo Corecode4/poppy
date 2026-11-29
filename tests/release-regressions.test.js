@@ -47,6 +47,29 @@ test('a clean server boots and keeps worker polling and CRM history scoped', asy
     assert.equal(office.issues.find(x=>x.id==='legacy unassigned').workerHandle,'worker');
     assert.ok(office.jobs.some(x=>x.issue_id==='unclaimed' && x.kind==='dispatch'));
     assert.equal(office.updates.length,100);
+
+    // A task owner from the older shared view no longer has operator privileges.
+    await writeCase('legacy worker case','worker',null,'waiting',now);
+    const post = (path, body, actor) => fetch(base+'/api'+path, {
+      method:'POST', headers:{...auth(actor),'Content-Type':'application/json'}, body:JSON.stringify(body)
+    });
+    const field = await (await fetch(base+'/api/poppy/snapshot?scope=field',{headers:auth('worker')})).json();
+    assert.equal(field.issues.length,27);
+    assert.ok(field.issues.every(issue=>issue.workerHandle==='worker' && !issue.canUpdateGuest));
+    assert.deepEqual(field.routes,[]);
+    assert.deepEqual(field.jobs,[]);
+    for (const [path, body] of [
+      ['/poppy/routes',{ role:'Plumbing', handle:'worker' }],
+      ['/auth/invites',{}],
+      ['/poppy/issues',{ propertyCode:'BER-204', guestName:'Guest', problem:'Leaking sink' }],
+      ['/poppy/issues/legacy%20worker%20case/update',{ body:'Guest update' }],
+      ['/poppy/issues/legacy%20worker%20case/schedule',{ when:new Date(now+86400000).toISOString() }],
+      ['/signal',{ type:'dial', issueId:'legacy worker case', handle:'worker' }]
+    ]) {
+      assert.equal((await post(path,body,'worker')).status,403,path);
+    }
+    assert.equal((await post('/poppy/issues/current/status',{ state:'progress' },'worker')).status,200);
+    assert.equal((await post('/poppy/issues/current/update',{ body:'Guest update' },'office')).status,200);
     const poll = () => fetch(base+'/api/calls/incoming?presence=1',{headers:auth('worker')}).then(res=>res.json());
     assert.deepEqual(await poll(), { calls:[], presence:true });
     const presence = () => query('SELECT seen_at FROM poppy_presence WHERE handle=?').get('worker');

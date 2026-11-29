@@ -40,6 +40,12 @@ export async function createAuth(db, env) {
   if (!columns.some((column) => column.name === 'password_hash')) await run('ALTER TABLE users ADD COLUMN password_hash TEXT');
   const cookieName = 'poppy_session';
   const secure = env.NODE_ENV === 'production';
+  const officeEmail = String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase();
+  const isOffice = (user) => Boolean(officeEmail && user?.email?.toLowerCase() === officeEmail);
+  function requireOffice(req, res, next) {
+    if (!isOffice(req.user)) return res.status(403).json({ error: 'Office access required.' });
+    next();
+  }
   const router = Router();
   async function issueSession(res, user) {
     const token = randomBytes(32).toString('base64url');
@@ -90,20 +96,21 @@ export async function createAuth(db, env) {
       res.json({ user: await issueSession(res, user) });
     } catch (error) { next(error); }
   });
-  router.post('/password', async (req, res, next) => {
+  router.post(['/password', '/office-password'], async (req, res, next) => {
     try {
       if (env.NODE_ENV !== 'production' || !throttle(req)) return res.status(429).json({ error: 'Sign-in is temporarily unavailable.' });
       const email = String(req.body?.email || '').trim().toLowerCase();
       const password = String(req.body?.password || '');
       if (!EMAIL.test(email) || password.length > 200) return res.status(401).json({ error: 'Invalid email or password.' });
       const user = await one('SELECT * FROM users WHERE email=?', email);
-      if (!user || !passwordMatches(password, user.password_hash)) return res.status(401).json({ error: 'Invalid email or password.' });
+      if (!user || (req.path === '/office-password' && !isOffice(user)) || !passwordMatches(password, user.password_hash)) {
+        return res.status(401).json({ error: 'Invalid email or password.' });
+      }
       res.json({ user: await issueSession(res, user) });
     } catch (error) { next(error); }
   });
-  router.post('/invites', requireUser, async (req, res, next) => {
+  router.post('/invites', requireUser, requireOffice, async (req, res, next) => {
     try {
-      if (req.user.email !== String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase()) return res.status(403).json({ error: 'Office access required.' });
       const role = String(req.body?.role || '');
       const slot = String(req.body?.slot || 'primary');
       if (role && (!ROLES.includes(role) || !['primary','backup'].includes(slot))) return res.status(400).json({ error: 'Choose a role and route slot.' });
@@ -183,5 +190,5 @@ export async function createAuth(db, env) {
       res.json({ user: await issueSession(res, user) });
     } catch (error) { next(error); }
   });
-  return { router, current, requireUser, issueSession, throttle, one, run };
+  return { router, current, isOffice, requireUser, requireOffice, issueSession, throttle, one, run };
 }
