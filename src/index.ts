@@ -15,3 +15,4 @@ export * from './audio-gateway/index.ts';
 export * from './intake/index.ts';
 export * from './dispatch/index.ts';
 export * from './portal/index.ts';
+export * from './closure/index.ts';

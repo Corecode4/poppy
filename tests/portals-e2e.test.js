@@ -347,8 +347,8 @@ test('Playwright desktop & mobile E2E: role portals, cross-role denial, dual-cli
       )
     );
 
-    // Verify Manager tabs (Properties, Team/Invites, Vendors, Policy, Audit) load real DB records with zero placeholder buttons
-    for (const tabId of ['properties', 'team', 'vendors', 'policy', 'audit']) {
+    // Verify Manager tabs (Properties, Team/Invites, Vendors, Policy, Reports, Audit) load real DB records with zero placeholder buttons
+    for (const tabId of ['properties', 'team', 'vendors', 'policy', 'reports', 'audit']) {
       await managerPage.click(`#tab-${tabId}`);
       await managerPage.waitForSelector('#portalMain section.card');
       const placeholderCount = await managerPage.evaluate(() => {

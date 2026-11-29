@@ -356,6 +356,66 @@ export interface CaseFeedbackRow extends QueryResultRow {
   readonly created_at: string;
 }
 
+export interface CaseClosureSummaryRow extends QueryResultRow {
+  readonly id: string;
+  readonly organization_id: string;
+  readonly complaint_id: string;
+  readonly work_order_id: string | null;
+  readonly verification_pathway: 'tenant_confirmed' | 'approved_manager_exception';
+  readonly tenant_feedback_id: string | null;
+  readonly exception_approval_id: string | null;
+  readonly opened_at: string;
+  readonly contractor_completed_at: string | null;
+  readonly verified_at: string;
+  readonly closed_at: string;
+  readonly resolution_duration_minutes: number;
+  readonly sla_due_at: string | null;
+  readonly sla_met: boolean | null;
+  readonly summary_text: string;
+  readonly actions_timeline: readonly Record<string, unknown>[];
+  readonly evidence_references: readonly Record<string, unknown>[];
+  readonly finance_scope_status: 'deferred_by_owner';
+  readonly closed_by_user_id: string;
+  readonly superseded_at: string | null;
+  readonly correlation_id: string;
+  readonly idempotency_key: string;
+  readonly created_at: string;
+}
+
+export interface OpsReportOverviewRow extends QueryResultRow {
+  readonly organization_id: string;
+  readonly organization_slug: string;
+  readonly organization_name: string;
+  readonly total_cases: number;
+  readonly open_cases: number;
+  readonly intake_cases: number;
+  readonly awaiting_assignment_cases: number;
+  readonly active_field_cases: number;
+  readonly awaiting_verification_cases: number;
+  readonly escalated_cases: number;
+  readonly resolved_or_closed_cases: number;
+  readonly closed_cases: number;
+  readonly reopened_cases_count: number;
+  readonly avg_resolution_minutes: number;
+  readonly median_resolution_minutes: number;
+  readonly sla_met_closures: number;
+  readonly sla_missed_closures: number;
+  readonly pending_exceptions_count: number;
+  readonly open_dead_letters_count: number;
+}
+
+export interface OpsReportCategoryRow extends QueryResultRow {
+  readonly organization_id: string;
+  readonly category: ComplaintCategory;
+  readonly total_cases: number;
+  readonly open_cases: number;
+  readonly closed_cases: number;
+  readonly escalated_cases: number;
+  readonly avg_resolution_minutes: number;
+  readonly sla_met_count: number;
+  readonly sla_missed_count: number;
+}
+
 export interface MigrationLedgerEntry extends QueryResultRow {
   readonly migration_id: string;
   readonly checksum: string;

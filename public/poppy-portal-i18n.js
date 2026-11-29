@@ -47,6 +47,7 @@ export const PORTAL_I18N = {
         ['team', 'Einladungen & Rollen'],
         ['vendors', 'Dienstleister'],
         ['policy', 'Richtlinien & Budgets'],
+        ['reports', 'Betriebsberichte'],
         ['audit', 'Audit-Protokoll'],
         ['notifications', 'Benachrichtigungen']
       ]
@@ -100,6 +101,8 @@ export const PORTAL_I18N = {
     rejectBtn: 'Ablehnen',
     replayBtn: 'Dead-Letter erneut ausführen',
     overrideBtn: 'Status manuell setzen',
+    closeCaseBtn: 'Geprüften Vorgang abschließen',
+    closeSummaryPlaceholder: 'Abschlusszusammenfassung (nicht-finanziell, min. 5 Zeichen)',
     markAllRead: 'Alle als gelesen markieren',
     savePrefsBtn: 'Einstellungen speichern',
     prefsHeading: 'Benachrichtigungseinstellungen'
@@ -152,6 +155,7 @@ export const PORTAL_I18N = {
         ['team', 'Invites & Roles'],
         ['vendors', 'Vendor Directory'],
         ['policy', 'Policy & Budgets'],
+        ['reports', 'Operational Reports'],
         ['audit', 'Audit Trail'],
         ['notifications', 'Notifications']
       ]
@@ -205,6 +209,8 @@ export const PORTAL_I18N = {
     rejectBtn: 'Reject',
     replayBtn: 'Replay dead letter',
     overrideBtn: 'Apply manual status override',
+    closeCaseBtn: 'Close verified case',
+    closeSummaryPlaceholder: 'Non-financial closure summary (min 5 chars)',
     markAllRead: 'Mark all read',
     savePrefsBtn: 'Save preferences',
     prefsHeading: 'Notification preferences'

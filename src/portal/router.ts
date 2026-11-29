@@ -12,6 +12,13 @@ import {
   respondToWorkOrderOffer
 } from '../dispatch/service.ts';
 import { createVoiceCallSession, setCallRecordingOptIn } from '../voice/call-sessions.ts';
+import {
+  closeVerifiedComplaint,
+  formatOperationalReportCsv,
+  getCaseClosureSummary,
+  getManagerOperationalReports,
+  reopenOrDisputeComplaint
+} from '../closure/service.ts';
 import type { PortalRealtimeHub } from './realtime-hub.ts';
 import {
   addContractorAvailabilitySlot,
@@ -1059,6 +1066,109 @@ export function createPortalRouter(deps: {
           page: Number(req.query.page || 1),
           pageSize: Number(req.query.pageSize || 15)
         });
+        res.json(data);
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/manager/reports', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      await withPortalSession(req, res, async ({ executor, session }) => {
+        const report = await getManagerOperationalReports(executor, session.actor);
+        if (req.query.format === 'csv') {
+          res.type('text/csv; charset=utf-8').send(formatOperationalReportCsv(report));
+          return;
+        }
+        res.json(report);
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/manager/cases/:complaintId/close', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const complaintId = String(req.params.complaintId || '');
+      const parsed = z
+        .object({
+          expectedVersion: z.number().int().min(1),
+          summaryNote: z.string().trim().min(5).max(2000),
+          exceptionApprovalId: UUID.optional().nullable()
+        })
+        .strict()
+        .safeParse(req.body ?? {});
+      if (!UUID.safeParse(complaintId).success || !parsed.success) {
+        return res.status(400).json({ error: 'Provide expectedVersion and summaryNote (min 5 chars).' });
+      }
+      await withPortalSession(req, res, async ({ executor, session }) => {
+        const closed = await closeVerifiedComplaint(executor, session.actor, {
+          complaintId,
+          ...parsed.data
+        });
+        deps.realtimeHub.publishCommitted({
+          organizationId: session.actor.organizationId,
+          entityType: 'complaint',
+          entityId: complaintId,
+          eventType: 'complaint.closed',
+          committedAt: new Date().toISOString(),
+          version: closed.complaintVersion
+        });
+        res.json({ ...closed, syncState: 'confirmed' });
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (/Premature closure blocked|conflict/i.test(msg)) {
+        return res.status(409).json({ error: msg, syncState: 'failed' });
+      }
+      if (/Forbidden/i.test(msg)) return res.status(403).json({ error: msg, syncState: 'failed' });
+      next(error);
+    }
+  });
+
+  router.post('/cases/:complaintId/reopen-dispute', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const complaintId = String(req.params.complaintId || '');
+      const parsed = z
+        .object({
+          expectedVersion: z.number().int().min(1),
+          reason: z.string().trim().min(5).max(2000)
+        })
+        .strict()
+        .safeParse(req.body ?? {});
+      if (!UUID.safeParse(complaintId).success || !parsed.success) {
+        return res.status(400).json({ error: 'Provide expectedVersion and dispute reason (min 5 chars).' });
+      }
+      await withPortalSession(req, res, async ({ executor, session }) => {
+        const result = await reopenOrDisputeComplaint(executor, session.actor, {
+          complaintId,
+          ...parsed.data
+        });
+        deps.realtimeHub.publishCommitted({
+          organizationId: session.actor.organizationId,
+          entityType: 'complaint',
+          entityId: complaintId,
+          eventType: 'complaint.reopened_dispute',
+          committedAt: new Date().toISOString(),
+          version: result.complaintVersion
+        });
+        res.json({ ...result, syncState: 'confirmed' });
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (/Forbidden/i.test(msg)) return res.status(403).json({ error: msg, syncState: 'failed' });
+      if (/conflict/i.test(msg)) return res.status(409).json({ error: msg, syncState: 'failed' });
+      next(error);
+    }
+  });
+
+  router.get('/cases/:complaintId/closure-summary', async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const complaintId = String(req.params.complaintId || '');
+      if (!UUID.safeParse(complaintId).success) return res.status(400).json({ error: 'Invalid complaintId.' });
+      await withPortalSession(req, res, async ({ executor, session }) => {
+        const data = await getCaseClosureSummary(executor, session.actor, complaintId);
         res.json(data);
       });
     } catch (error) {

@@ -24,6 +24,7 @@ import {
 } from '../src/dispatch/router.ts';
 import { createPortalRouter } from '../src/portal/router.ts';
 import { PortalRealtimeHub } from '../src/portal/realtime-hub.ts';
+import { createClosureRouter } from '../src/closure/router.ts';
 
 const root = resolve(process.cwd());
 export async function createApp(env = process.env, { serverless = false, openDatabase, postgresExecutor = null } = {}) {
@@ -214,6 +215,13 @@ app.use(
     realtimeHub,
     getExecutor: getPostgresExecutor,
     runtimeSecrets: collectRuntimeSecretsFromEnv(env)
+  })
+);
+app.use(
+  '/api/closure',
+  createClosureRouter({
+    requireUser: auth.requireUser,
+    getExecutor: getPostgresExecutor
   })
 );
 app.get(['/portal', '/portal/tenant', '/portal/contractor', '/portal/manager'], (_req, res) => {

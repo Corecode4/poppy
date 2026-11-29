@@ -16,6 +16,7 @@ const state = {
   contractorQuery: { q: '', status: 'all', page: 1, pageSize: 5 },
   contractorData: null,
   managerData: null,
+  reportsData: null,
   auditQuery: { q: '', page: 1, pageSize: 10 },
   auditData: null,
   notificationsData: null,
@@ -269,6 +270,11 @@ async function loadActiveTabData() {
       } else if (state.activeTab === 'audit') {
         await fetchManagerAudit();
         renderManagerAuditView(main);
+      } else if (state.activeTab === 'reports') {
+        const r = await apiJson('/api/portal/manager/reports');
+        if (!r.ok) throw new Error(r.data.error || 'Failed to load operational reports');
+        state.reportsData = r.data;
+        renderManagerReportsView(main);
       } else {
         await fetchManagerOverview();
         if (state.activeTab === 'dashboard') renderManagerDashboardView(main);
@@ -492,6 +498,12 @@ function renderCaseDetailPanel(isManager) {
       value: 'Manager operational review'
     });
 
+    const closeNote = el('input', {
+      className: 'field-input',
+      placeholder: t('closeSummaryPlaceholder'),
+      'data-testid': 'close-summary-input'
+    });
+
     children.push(
       el('div', { className: 'card', style: 'padding:12px;background:#fbf9fe' }, [
         el('label', { className: 'form-label' }, [el('span', { textContent: t('caseAutonomyLabel') }), autonomySelect]),
@@ -516,7 +528,30 @@ function renderCaseDetailPanel(isManager) {
               if (r.ok) await loadActiveTabData();
             }
           })
-        ])
+        ]),
+        c.status !== 'closed' && c.status !== 'cancelled'
+          ? el('div', { className: 'toolbar', style: 'margin-top:10px;margin-bottom:0' }, [
+              closeNote,
+              el('button', {
+                type: 'button',
+                className: 'btn-primary btn-sm',
+                textContent: t('closeCaseBtn'),
+                'data-testid': 'close-case-btn',
+                onClick: async () => {
+                  const r = await runMutation(() =>
+                    apiJson(`/api/portal/manager/cases/${c.id}/close`, {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        expectedVersion: Number(c.version),
+                        summaryNote: closeNote.value.trim() || 'Verified maintenance repair closed.'
+                      })
+                    })
+                  );
+                  if (r.ok) await loadActiveTabData();
+                }
+              })
+            ])
+          : null
       ])
     );
   }
@@ -610,6 +645,19 @@ function renderCaseDetailPanel(isManager) {
       [5, 4, 3, 2, 1].map((n) => el('option', { value: String(n), textContent: `${n} ★` }))
     );
     const sendVerifyAction = async (action) => {
+      if (action === 'reopen') {
+        const r = await runMutation(() =>
+          apiJson(`/api/portal/cases/${c.id}/reopen-dispute`, {
+            method: 'POST',
+            body: JSON.stringify({
+              expectedVersion: Number(c.version),
+              reason: fbComment.value.trim() || 'Tenant reopened case: issue not yet resolved.'
+            })
+          })
+        );
+        if (r.ok) await loadActiveTabData();
+        return;
+      }
       const r = await runMutation(() =>
         apiJson(`/api/portal/cases/${c.id}/verify`, {
           method: 'POST',
@@ -631,7 +679,7 @@ function renderCaseDetailPanel(isManager) {
           c.status === 'awaiting_verification'
             ? el('button', { type: 'button', className: 'btn-primary btn-sm', textContent: t('verifyBtn'), onClick: () => sendVerifyAction('verify_resolution') })
             : null,
-          ['awaiting_verification', 'resolved', 'scheduled', 'in_progress'].includes(c.status)
+          ['awaiting_verification', 'resolved', 'closed', 'scheduled', 'in_progress'].includes(c.status)
             ? el('button', { type: 'button', className: 'btn-danger btn-sm', textContent: t('reopenBtn'), onClick: () => sendVerifyAction('reopen') })
             : null,
           el('button', { type: 'button', className: 'btn-secondary btn-sm', textContent: t('feedbackBtn'), onClick: () => sendVerifyAction('feedback') })
@@ -1512,7 +1560,7 @@ function renderManagerAuditView(container) {
   container.textContent = '';
   container.append(
     el('section', { className: 'card' }, [
-      el('div', { className: 'card-head' }, [el('h2', { textContent: t('tabs').manager[7][1] })]),
+      el('div', { className: 'card-head' }, [el('h2', { textContent: 'Audit' })]),
       el('div', { className: 'toolbar' }, [
         search,
         el('button', {
@@ -1533,6 +1581,51 @@ function renderManagerAuditView(container) {
         ])
       ]),
       buildPagination(a.page, a.totalPages, a.total, (p) => { state.auditQuery.page = p; void loadActiveTabData(); })
+    ])
+  );
+}
+
+function renderManagerReportsView(container) {
+  const r = state.reportsData;
+  const ov = r?.overview || {};
+  const dm = r?.derivedMetrics || {};
+  const catRows = (r?.byCategory || []).map((row) =>
+    el('tr', {}, [
+      el('td', { textContent: row.category }),
+      el('td', { textContent: String(row.total_cases) }),
+      el('td', { textContent: String(row.open_cases) }),
+      el('td', { textContent: String(row.closed_cases) }),
+      el('td', { textContent: String(row.escalated_cases) }),
+      el('td', { textContent: `${row.avg_resolution_minutes} min` }),
+      el('td', { textContent: `${row.sla_met_count} / ${row.sla_missed_count}` })
+    ])
+  );
+  container.textContent = '';
+  container.append(
+    el('div', { className: 'notice-box', textContent: t('financeDeferred') }),
+    el('div', { className: 'metrics-grid' }, [
+      el('div', { className: 'metric-tile' }, [el('span', { textContent: 'Total / Open Cases' }), el('strong', { textContent: `${ov.total_cases ?? 0} / ${ov.open_cases ?? 0}` })]),
+      el('div', { className: 'metric-tile ok' }, [el('span', { textContent: 'Avg / Median Resolution' }), el('strong', { textContent: `${ov.avg_resolution_minutes ?? 0}m / ${ov.median_resolution_minutes ?? 0}m` })]),
+      el('div', { className: 'metric-tile' }, [el('span', { textContent: 'SLA Compliance' }), el('strong', { textContent: dm.slaCompliancePct === null || dm.slaCompliancePct === undefined ? '—' : `${dm.slaCompliancePct}%` })]),
+      el('div', { className: 'metric-tile warn' }, [el('span', { textContent: 'Reopened / Pending Exceptions' }), el('strong', { textContent: `${ov.reopened_cases_count ?? 0} (${dm.reopenRatePct ?? 0}%) / ${ov.pending_exceptions_count ?? 0}` })])
+    ]),
+    el('section', { className: 'card' }, [
+      el('div', { className: 'card-head' }, [
+        el('h2', { textContent: state.lang === 'de' ? 'Betriebsbericht nach Kategorie' : 'Operational Report by Category' }),
+        el('a', {
+          className: 'btn-secondary btn-sm',
+          href: '/api/portal/manager/reports?format=csv',
+          download: 'poppy-operational-report.csv',
+          style: 'text-decoration:none;display:inline-flex;align-items:center',
+          textContent: 'Export CSV'
+        })
+      ]),
+      el('div', { className: 'table-scroll' }, [
+        el('table', { className: 'data-table' }, [
+          el('thead', {}, [el('tr', {}, ['Category', 'Total', 'Open', 'Closed', 'Escalated', 'Avg Resolution', 'SLA Met / Missed'].map((h) => el('th', { textContent: h })))]),
+          el('tbody', {}, catRows)
+        ])
+      ])
     ])
   );
 }
