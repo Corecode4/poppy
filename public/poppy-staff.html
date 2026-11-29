@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/poppy-staff.css">
   <link rel="stylesheet" href="/poppy-workspace.css">
   <link rel="stylesheet" href="/poppy-ui.css">
+  <link rel="stylesheet" href="/poppy-worker-map.css">
   <title>Poppy Worker</title>
   <script src="/poppy-web-install.js" defer></script>
   <script src="/poppy-transport.js" defer></script>
@@ -47,10 +48,35 @@
         </section>
         <section id="issuesView" class="view"><div class="page-head"><p class="kicker">SERVICE RECORDS</p><h1>Guest issues</h1><p>Each record carries the property code, assigned username and follow up.</p></div><button class="solid wide" id="addIssue">+ Report a guest issue</button><div class="legend"><span class="red">● Urgent / overdue</span><span class="yellow">● Awaiting action</span><span class="green">● Confirmed done</span></div><div id="allIssues" class="issue-list"></div></section>
         <section id="updatesView" class="view"><div class="page-head"><p class="kicker">SHARED PROGRESS</p><h1>Updates</h1><p>Worker confirmations and guest updates stay attached to the service record.</p></div><div id="updateList" class="updates"></div></section>
+        <section id="mapView" class="view" aria-labelledby="workerMapTitle">
+          <div class="page-head">
+            <h1 id="workerMapTitle">Plan your visits</h1>
+            <p>See which property is next and leave time to travel between appointments.</p>
+          </div>
+          <section class="panel visit-schedule" aria-labelledby="visitScheduleTitle">
+            <h2 id="visitScheduleTitle">Your scheduled visits</h2>
+            <p id="visitScheduleNote">No visits scheduled yet.</p>
+            <ol id="workerVisitSchedule" class="visit-list"></ol>
+          </section>
+          <section class="visit-demo" aria-labelledby="demoMapTitle">
+            <header class="visit-demo-header">
+              <div><h2 id="demoMapTitle">Demo route</h2><p>Illustrated map · Sample stops in Berlin</p></div>
+              <a id="demoRouteLink" class="visit-link" target="_blank" rel="noopener noreferrer">Preview route in Maps</a>
+            </header>
+            <div class="visit-demo-layout">
+              <div class="visit-map" id="demoMap" role="group" aria-label="Demo map of three Berlin stops">
+                <canvas id="demoMapCanvas" width="720" height="540" aria-hidden="true"></canvas>
+                <span class="visit-map-city" aria-hidden="true">Berlin Mitte</span>
+                <span class="visit-map-compass" aria-hidden="true">↑ N</span>
+              </div>
+              <div class="visit-demo-stops"><ol id="demoStops" class="visit-list" aria-label="Demo stops in appointment order"></ol></div>
+            </div>
+          </section>
+        </section>
         <section id="teamView" class="view"><div class="page-head"><p class="kicker">USERNAME ROUTING</p><h1>Worker roles</h1><p>Assign a Poppy username to each trade. Workers must have their own Poppy account and accept agent calls.</p></div><div id="routeList" class="routes"></div><form id="routeForm" class="panel"><h2>Set a role route</h2><label>Worker role<select id="routeRole"><option>Heating & HVAC</option><option>Plumbing</option><option>Electrical</option><option>Field operations</option></select></label><label>Worker username<input id="routeHandle" placeholder="@worker_username" autocomplete="off" required></label><button class="solid" type="submit">Save route</button></form><div class="panel permission"><h2>Agent calls</h2><p>Allow Poppy to call you by username with a task summary. You choose whether to accept each call.</p><label class="switch-row"><span>Accept Poppy agent calls</span><input id="allowAI" type="checkbox"></label><p id="pushStatus">Closed-app alerts are not enabled on this device.</p><button class="solid" id="enablePush" type="button">Enable closed-app calls</button></div></section>
       </div>
     </main>
-    <nav class="bottom-nav" id="bottomNav" aria-label="App navigation" hidden><button class="selected" data-tab="home"><span>⌂</span>Home</button><button data-tab="issues"><span>▤</span>Issues</button><button data-tab="updates"><span>◷</span>Updates</button><button data-tab="team"><span>♙</span>Team</button></nav>
+    <nav class="bottom-nav" id="bottomNav" aria-label="App navigation" hidden><button class="selected" data-tab="home"><span>⌂</span>Home</button><button data-tab="issues"><span>▤</span>Issues</button><button data-tab="map"><span aria-hidden="true">◎</span>Map</button><button data-tab="updates"><span>◷</span>Updates</button><button data-tab="team"><span>♙</span>Team</button></nav>
   </div>
   <dialog id="issueDialog"><form id="issueForm"><div class="dialog-head"><h2>Report a guest issue</h2><button class="x" type="button" data-close="issueDialog" aria-label="Close">×</button></div><div class="dialog-body"><label>Property code<input name="propertyCode" id="propertyCode" placeholder="BER-204" required maxlength="10" autocapitalize="characters"></label><label>Guest name<input name="guestName" placeholder="Guest name" required maxlength="100"></label><label>Guest Poppy username <small>(optional)</small><input name="guestHandle" placeholder="@guest_username" autocomplete="off"></label><label>What happened?<textarea name="problem" id="problem" placeholder="Describe the guest's problem…" required maxlength="1200"></textarea></label><label>Problem photo <small>(optional, up to 2 MB)</small><input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label><div class="suggested" id="roleSuggestion">Describe the issue to see a suggested worker role.</div><label class="switch-row">Urgent issue<input name="urgent" type="checkbox"></label></div><div class="dialog-actions"><button class="soft" type="button" data-close="issueDialog">Cancel</button><button class="solid" type="submit">Save and route</button></div></form></dialog>
   <dialog id="callDialog"><div class="dialog-head"><h2 id="callHeading">Poppy call</h2><button class="x" type="button" id="closeCall" aria-label="Close">×</button></div><div class="dialog-body"><div class="call-symbol">✳</div><h3 id="callState">Connecting…</h3><p id="callContext"></p><p class="transcript" role="status" id="callTranscript"></p><div id="quickReply" class="quick-reply" hidden><button type="button" data-call-reply="resolved">Fixed</button><button type="button" data-call-reply="visit">Set visit time</button><button type="button" data-call-reply="progress">Still working</button></div><label id="replyLabel" hidden>Your reply<textarea id="callReply" maxlength="1000" placeholder="Your update for Poppy"></textarea></label><label id="appointmentLabel" hidden>Confirmed visit time (optional)<input id="callAppointment" type="datetime-local"></label></div><div class="dialog-actions" id="callActions"><button class="soft" id="declineCall" type="button" hidden>Decline</button><button class="solid" id="acceptCall" type="button" hidden>Accept call</button><button class="soft" id="recordReply" type="button" hidden>Speak reply</button><button class="solid" id="sendReply" type="button" hidden>Send update</button><button class="soft" id="endCall" type="button" hidden>End call</button></div></dialog>

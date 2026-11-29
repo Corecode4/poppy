@@ -1,4 +1,5 @@
 import { propertyCode } from './poppy-dialogue.js';
+import { renderVisitMap } from './poppy-worker-map.js';
 
 const $ = (id) => document.getElementById(id);
 const state = { user: null, authConfig: null, snapshot: { issues: [], routes: [], updates: [] }, status: null, transport: null, call: null, voiceBusy: false, lastReply: "", voiceEnabled: false, activeIssueId: null, seenUpdates: new Set() };
@@ -48,6 +49,10 @@ function render() {
     $("allIssues").innerHTML = issues.map(issueCard).join("") || '<div class="empty">No service records yet.</div>';
     return;
   }
+  if (activeTab === 'map') {
+    renderVisitMap(issues, state.user?.handle, formatTime);
+    return;
+  }
   if (activeTab === 'team') {
     $("routeList").innerHTML = ROLE_NAMES.map((role) => { const route = state.snapshot.routes.find((r) => r.role === role); return `<div class="route"><div><b>${safe(role)}</b><small>${route?.backupHandle ? `Backup @${safe(route.backupHandle)} ready` : route ? "No backup assigned" : "No username assigned"}</small></div><span class="username">${route ? "@" + safe(route.handle) : "Add route"}</span></div>`; }).join("");
     return;
@@ -59,6 +64,10 @@ function selectTab(name) {
   activeTab = name;
   document.querySelectorAll('.view').forEach(view => view.classList.toggle('active', view.id === name + 'View'));
   document.querySelectorAll('[data-tab]').forEach(button => button.classList.toggle('selected', button.dataset.tab === name));
+  document.querySelectorAll('#bottomNav [data-tab]').forEach(button => {
+    if (button.dataset.tab === name) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
   if (state.snapshot) render();
   window.scrollTo(0, 0);
 }
@@ -69,7 +78,7 @@ async function refresh({ notify = false } = {}) {
   if (notify) for (const item of next.updates) if (item.kind === 'followup_due' && !state.seenUpdates.has(item.id)) toast(item.body);
   next.updates.forEach(item => state.seenUpdates.add(item.id));
   const serialized = JSON.stringify(next);
-  if (serialized === loadedSnapshot) return;
+  if (serialized === loadedSnapshot && activeTab !== 'map') return;
   loadedSnapshot = serialized;
   state.snapshot = next;
   render();
