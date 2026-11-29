@@ -15,6 +15,8 @@
     "db:migrate:dry-run": "node --env-file-if-exists=.env scripts/db-migrate.mjs --target=staging --dry-run",
     "db:migrate:staging": "node --env-file-if-exists=.env scripts/db-migrate.mjs --target=staging --apply",
     "gemini:verify": "node --env-file-if-exists=.env scripts/verify-gemini.mjs",
+    "gradium:verify": "node --env-file-if-exists=.env scripts/verify-gradium.mjs",
+    "audio-gateway": "node --env-file-if-exists=.env scripts/audio-gateway.mjs",
     "test": "node --test tests/*.test.js",
     "verify": "npm run lint && npm run typecheck && npm run build && npm test"
   },
@@ -29,13 +31,16 @@
     "pg": "8.23.1",
     "serverless-http": "^4.0.0",
     "web-push": "^3.6.7",
+    "ws": "8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.1",
     "@eslint/js": "10.0.1",
+    "@types/express": "5.0.6",
     "@types/node": "26.6.11",
     "@types/pg": "8.23.1",
+    "@types/ws": "8.18.2",
     "eslint": "10.16.0",
     "globals": "17.14.0",
     "typescript": "6.0.3",

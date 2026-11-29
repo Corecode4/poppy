@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#281641">
+  <title>Poppy · In-App Voice &amp; Username Calling</title>
+  <style>
+    :root { --bg:#160b24; --panel:#24133a; --accent:#c69cf9; --text:#f7f3ff; --muted:#c8badb; --ok:#4ade80; --warn:#facc15; --err:#fb7185; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); min-height:100vh; }
+    .skip { position:absolute; left:-9999px; } .skip:focus { left:1rem; top:1rem; background:var(--accent); color:#160b24; padding:.5rem .75rem; border-radius:.5rem; }
+    .wrap { max-width:760px; margin:0 auto; padding:1.25rem; display:grid; gap:1rem; }
+    header, .card { background:var(--panel); border:1px solid rgba(198,156,249,.22); border-radius:16px; padding:1rem 1.25rem; }
+    header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.75rem; }
+    h1 { margin:0; font-size:1.25rem; } h2 { margin:0 0 .5rem; font-size:1rem; }
+    .disclosure { background:rgba(198,156,249,.12); border-left:4px solid var(--accent); padding:.75rem 1rem; border-radius:8px; font-size:.92rem; }
+    .row { display:flex; gap:.6rem; flex-wrap:wrap; align-items:center; }
+    label { font-size:.9rem; color:var(--muted); display:grid; gap:.3rem; }
+    input, select, button { font:inherit; border-radius:10px; padding:.55rem .85rem; }
+    input, select { background:#13091f; color:var(--text); border:1px solid rgba(198,156,249,.35); }
+    button { background:var(--accent); color:#1a0c2b; border:none; font-weight:600; cursor:pointer; }
+    button.secondary { background:transparent; color:var(--text); border:1px solid rgba(198,156,249,.4); }
+    button.danger { background:var(--err); color:#1a0c2b; }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline:3px solid #fff; outline-offset:2px; }
+    .badge { display:inline-block; padding:.2rem .6rem; border-radius:999px; font-size:.82rem; background:rgba(255,255,255,.12); }
+    .log { min-height:140px; max-height:280px; overflow:auto; background:#13091f; border-radius:10px; padding:.75rem; display:grid; gap:.5rem; }
+    .optin { display:flex; align-items:center; gap:.5rem; color:var(--text); font-size:.9rem; margin-top:.5rem; }
+    .metrics { font-size:.82rem; color:var(--muted); }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#voiceMain">Skip to voice controls</a>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>poppy<span style="color:#c69cf9">.</span> In-App Voice</h1>
+        <small style="color:var(--muted)">Authenticated username calling · no phone numbers</small>
+      </div>
+      <div class="row">
+        <label>
+          <span>Language / Sprache</span>
+          <select id="langSelect" aria-label="Select call language">
+            <option value="de">Deutsch (DE)</option>
+            <option value="en">English (EN)</option>
+          </select>
+        </label>
+        <span id="callStatusBadge" class="badge" role="status" aria-live="polite">Bereit</span>
+      </div>
+    </header>
+
+    <main id="voiceMain" class="wrap" style="padding:0">
+      <section class="card" aria-labelledby="disclosureTitle">
+        <h2 id="disclosureTitle">Transparenz &amp; Aufnahme / AI Disclosure</h2>
+        <div id="aiDisclosureBox" class="disclosure" role="note"></div>
+        <label class="optin">
+          <input id="recordingOptIn" type="checkbox">
+          <span>Separate optional recording consent (OFF by default / Aufnahme optional)</span>
+        </label>
+      </section>
+
+      <section class="card" aria-labelledby="dialTitle">
+        <h2 id="dialTitle">Directory &amp; Username Call</h2>
+        <div class="row">
+          <label style="flex:1">
+            <span>Organization ID</span>
+            <input id="orgIdInput" placeholder="Organization UUID" autocomplete="off">
+          </label>
+          <label style="flex:1">
+            <span>Username (@poppy_ai or org member)</span>
+            <input id="targetUsername" value="poppy_ai" autocomplete="off">
+          </label>
+        </div>
+        <div class="row" style="margin-top:.75rem">
+          <button id="startCallBtn" type="button">Start Voice Call</button>
+          <button id="interruptBtn" type="button" class="secondary">Interrupt</button>
+          <button id="cancelBtn" type="button" class="secondary">Cancel Turn</button>
+          <button id="endCallBtn" type="button" class="danger">End Call</button>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="transcriptTitle">
+        <h2 id="transcriptTitle">Live Transcript &amp; Text Fallback</h2>
+        <div id="transcriptLog" class="log" role="log" aria-live="polite" tabindex="0"></div>
+        <form id="textFallbackForm" class="row" style="margin-top:.75rem">
+          <input id="textFallbackInput" style="flex:1" maxlength="2000" aria-label="Text fallback message" placeholder="Continue via text fallback anytime…">
+          <button type="submit">Send Text</button>
+        </form>
+        <p id="telemetryLine" class="metrics" aria-live="polite"></p>
+      </section>
+    </main>
+  </div>
+  <script type="module">
+    import { PoppyVoiceCallController, VOICE_COPY } from '/poppy-voice-client.js';
+    const $ = (id) => document.getElementById(id);
+    const addLog = (who, text) => {
+      const div = document.createElement('div');
+      div.textContent = `${who}: ${text}`;
+      $('transcriptLog').append(div);
+      $('transcriptLog').scrollTop = $('transcriptLog').scrollHeight;
+    };
+    const controller = new PoppyVoiceCallController({
+      language: 'de',
+      onEvent(ev) {
+        $('callStatusBadge').textContent = VOICE_COPY[ev.language].states[ev.state] || ev.state;
+        $('aiDisclosureBox').textContent = VOICE_COPY[ev.language].aiDisclosure;
+        if (ev.type === 'mic_denied' || ev.type === 'disconnected') addLog('System', ev.message);
+        if (ev.type === 'gateway_message') {
+          const p = ev.payload;
+          if (p.type === 'transcript.final') addLog('You', p.text);
+          if (p.type === 'assistant.reply') addLog('Poppy', p.text);
+          if (p.type === 'fallback.text_only') addLog('Fallback', p.message);
+          if (p.type === 'telemetry.metrics') {
+            $('telemetryLine').textContent = `Latency: ${p.endToEndLatencyMs} ms (STT ${p.sttLatencyMs} ms, TTS ${p.ttsLatencyMs} ms) · Est. Gradium credits: ${p.totalSessionEstimatedCredits}`;
+          }
+        }
+      }
+    });
+    $('aiDisclosureBox').textContent = VOICE_COPY.de.aiDisclosure;
+    $('langSelect').onchange = () => {
+      document.documentElement.lang = $('langSelect').value;
+      controller.setLanguage($('langSelect').value);
+    };
+    $('recordingOptIn').onchange = () => controller.setRecordingOptIn($('recordingOptIn').checked);
+    $('interruptBtn').onclick = () => controller.interrupt();
+    $('cancelBtn').onclick = () => controller.cancel();
+    $('endCallBtn').onclick = () => controller.endCall();
+    $('textFallbackForm').onsubmit = (e) => {
+      e.preventDefault();
+      const text = $('textFallbackInput').value.trim();
+      if (!text) return;
+      $('textFallbackInput').value = '';
+      controller.sendTextFallback(text);
+    };
+    $('startCallBtn').onclick = async () => {
+      await controller.requestMicrophonePermission();
+      const res = await fetch('/api/voice/sessions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId: $('orgIdInput').value.trim(),
+          targetUsername: $('targetUsername').value.trim(),
+          language: $('langSelect').value
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) return addLog('Error', data.error || 'Could not start call.');
+      if (data.gateway?.url && data.gateway?.ticket) {
+        controller.connectGateway({
+          sessionId: data.session.id,
+          wsUrl: data.gateway.url,
+          ticket: data.gateway.ticket
+        });
+      } else {
+        addLog('System', 'Call session created; Audio Gateway URL not configured — using text fallback.');
+      }
+    };
+    void controller.restoreActiveSession().catch(() => {});
+  </script>
+</body>
+</html>

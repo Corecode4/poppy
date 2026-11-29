@@ -16,6 +16,7 @@ import { createPgPoolExecutor } from '../src/db/client.ts';
 import { checkMigrationStatus, loadMigrationFiles } from '../src/db/migrator.ts';
 import { collectRuntimeSecretsFromEnv } from '../src/agent/security.ts';
 import { runMasterAgent } from '../src/agent/master-agent.ts';
+import { createVoiceRouter } from '../src/voice/router.ts';
 
 const root = resolve(process.cwd());
 export async function createApp(env = process.env, { serverless = false, openDatabase } = {}) {
@@ -142,6 +143,25 @@ app.post('/api/agent/turn', auth.requireUser, async (req, res, next) => {
     next(error);
   }
 });
+app.use(
+  '/api/voice',
+  createVoiceRouter({
+    requireUser: auth.requireUser,
+    async getExecutor() {
+      const databaseUrl = String(env.DATABASE_URL || '').trim();
+      if (!databaseUrl) return null;
+      const pg = createPgPoolExecutor(databaseUrl);
+      return { executor: pg, release: () => pg.close() };
+    },
+    getGatewaySigningSecret() {
+      return String(env.VOICE_GATEWAY_SIGNING_SECRET || env.POPPY_SETUP_TOKEN || '').trim() || null;
+    },
+    getGatewayUrl() {
+      return foundation.config.audioGateway.url;
+    },
+    runtimeSecrets: collectRuntimeSecretsFromEnv(env)
+  })
+);
 app.use('/api/native-workers', nativeWorkers);
 app.use('/api/native-workers', nativePush.router);
 app.use('/api/poppy', ops);
