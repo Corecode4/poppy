@@ -15,10 +15,13 @@ from google import genai
 from google.genai import errors, types
 from pydantic import ValidationError
 
+from case_brain.agents.models import model_for, thinking_for
 from case_brain.agents.schemas import PhotoFinding
 from case_brain.config import SETTINGS
 from case_brain.domain.guardrails import RunBudget, price_for
+from case_brain.domain.inference import tokens_per_second
 from case_brain.infrastructure.guardrail_store import guardrails
+from case_brain.infrastructure.observability import tracing
 from case_brain.shared.privacy import redact
 
 AGENT = "vision_agent"
@@ -64,8 +67,8 @@ async def extract(
     data: bytes, mime: str, text: str = "", *, context: str = "", budget: RunBudget | None = None
 ) -> tuple[PhotoFinding | None, dict]:
     """Run the vision model on one photo. Returns the cleaned finding (None on failure) and the usage."""
-    model = SETTINGS.gemini_model
-    level = SETTINGS.gemini_thinking_level.strip().lower()
+    model = model_for(AGENT)
+    level = thinking_for(AGENT)
     config = types.GenerateContentConfig(
         system_instruction=SYSTEM,
         response_mime_type="application/json",
@@ -77,6 +80,24 @@ async def extract(
     usage = {"model": model, "input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cost_usd": 0.0}
     t0 = time.perf_counter()
     timeout = budget.timeout_for(AGENT) if budget else 30.0
+    with tracing.stage(f"agent.{AGENT}", agent=AGENT, model=model) as span:
+        finding = await _call(data, mime, prompt, model, config, usage, timeout, budget, t0)
+        tracing.annotate(span, **{k: v for k, v in usage.items() if k not in ("model", "error")})
+    return finding, usage
+
+
+async def _call(
+    data: bytes,
+    mime: str,
+    prompt: str,
+    model: str,
+    config: types.GenerateContentConfig,
+    usage: dict,
+    timeout: float,
+    budget: RunBudget | None,
+    t0: float,
+) -> PhotoFinding | None:
+    """The model request; fills `usage` with tokens, cost, latency and throughput."""
     try:
         r = await asyncio.wait_for(
             _client().aio.models.generate_content(
@@ -86,22 +107,28 @@ async def extract(
         )
     except (errors.APIError, TimeoutError) as exc:
         usage["error"] = f"{type(exc).__name__}: {getattr(exc, 'code', '') or 'timeout'}"
-        return None, usage
+        usage["seconds"] = round(time.perf_counter() - t0, 2)
+        return None
     um = r.usage_metadata
     inp, out = (um.prompt_token_count or 0) if um else 0, (um.candidates_token_count or 0) if um else 0
     think = (getattr(um, "thoughts_token_count", 0) or 0) if um else 0
     price = price_for(model, guardrails())
+    seconds = time.perf_counter() - t0
     usage.update(
+        llm_calls=1,
+        model_seconds=round(seconds, 2),
+        first_response_ms=round(seconds * 1000),
+        tokens_per_second=tokens_per_second(out, think, seconds),
         input_tokens=inp,
         output_tokens=out,
         thinking_tokens=think,
         cost_usd=round((inp * price.input + (out + think) * price.output) / 1e6, 6),
-        seconds=round(time.perf_counter() - t0, 2),
+        seconds=round(seconds, 2),
     )
     if budget is not None:
-        budget.add(AGENT, model, inp=inp, out=out, think=think, tools=0, seconds=time.perf_counter() - t0)
+        budget.add(AGENT, model, inp=inp, out=out, think=think, tools=0, seconds=seconds)
     try:
-        return clean(PhotoFinding.model_validate_json(r.text or "")), usage
+        return clean(PhotoFinding.model_validate_json(r.text or ""))
     except ValidationError:
         usage["error"] = "unparseable finding"
-        return None, usage
+        return None

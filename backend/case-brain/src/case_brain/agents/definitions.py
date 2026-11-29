@@ -9,6 +9,7 @@ from google.adk.planners import BuiltInPlanner
 from google.adk.tools.mcp_tool import McpToolset, StreamableHTTPConnectionParams
 from google.genai import types
 
+from case_brain.agents.models import model_for, thinking_for
 from case_brain.agents.schemas import JanitorReview, Plan, ReplyReview, Triage
 from case_brain.config import SETTINGS
 from case_brain.domain.playbook import case_types
@@ -24,10 +25,12 @@ def _mcp_toolsets() -> list[McpToolset]:
     ]
 
 
-def _thinking() -> BuiltInPlanner | None:
-    """Thinking level for Gemini 3 models (low cuts latency a lot); empty GEMINI_THINKING_LEVEL = model default."""
-    level = SETTINGS.gemini_thinking_level.strip().lower()
-    return BuiltInPlanner(thinking_config=types.ThinkingConfig(thinking_level=level)) if level else None
+def _thinking(agent: str) -> BuiltInPlanner | None:
+    """Thinking level from the reasoning profile (low cuts latency a lot); "" or "none" = the model's default."""
+    level = thinking_for(agent)
+    if not level or level == "none":
+        return None
+    return BuiltInPlanner(thinking_config=types.ThinkingConfig(thinking_level=level))
 
 
 def build_agents() -> dict[str, LlmAgent]:
@@ -35,8 +38,8 @@ def build_agents() -> dict[str, LlmAgent]:
     return {
         "triage_agent": LlmAgent(
             name="triage_agent",
-            planner=_thinking(),
-            model=SETTINGS.gemini_fast_model,
+            planner=_thinking("triage_agent"),
+            model=model_for("triage_agent"),
             description="Classifies a guest message and extracts facts.",
             instruction=(
                 "You triage guest messages for a short-term rental operator. Case types:\n"
@@ -50,8 +53,8 @@ def build_agents() -> dict[str, LlmAgent]:
         ),
         "investigator_agent": LlmAgent(
             name="investigator_agent",
-            planner=_thinking(),
-            model=SETTINGS.gemini_model,
+            planner=_thinking("investigator_agent"),
+            model=model_for("investigator_agent"),
             description="Collects evidence from the data pack, knowledge graph, mailbox and web via MCP tools.",
             instruction=(
                 "You investigate one case or answer one operator question using ONLY the tools. Start from the "
@@ -67,8 +70,8 @@ def build_agents() -> dict[str, LlmAgent]:
         ),
         "planner_agent": LlmAgent(
             name="planner_agent",
-            planner=_thinking(),
-            model=SETTINGS.gemini_model,
+            planner=_thinking("planner_agent"),
+            model=model_for("planner_agent"),
             description="Chooses the next playbook steps from the allowed set.",
             instruction=(
                 "Choose at most 4 next steps for the case, ONLY from the allowed steps listed in the input, in "
@@ -82,8 +85,8 @@ def build_agents() -> dict[str, LlmAgent]:
         ),
         "writer_agent": LlmAgent(
             name="writer_agent",
-            planner=_thinking(),
-            model=SETTINGS.gemini_fast_model,
+            planner=_thinking("writer_agent"),
+            model=model_for("writer_agent"),
             description="Writes the guest reply.",
             instruction=(
                 "Write a short, warm reply to the guest in their language (max 70 words). Say what happens next. "
@@ -97,8 +100,8 @@ def build_agents() -> dict[str, LlmAgent]:
         ),
         "reviewer_agent": LlmAgent(
             name="reviewer_agent",
-            planner=_thinking(),
-            model=SETTINGS.gemini_fast_model,
+            planner=_thinking("reviewer_agent"),
+            model=model_for("reviewer_agent"),
             description="Checks a draft guest reply against the facts and rewrites unsupported claims.",
             instruction=(
                 "You review a draft reply to a guest. Every time, day, amount, duration and promise (technician, "
@@ -112,8 +115,8 @@ def build_agents() -> dict[str, LlmAgent]:
         ),
         "janitor_agent": LlmAgent(
             name="janitor_agent",
-            planner=_thinking(),
-            model=SETTINGS.gemini_fast_model,
+            planner=_thinking("janitor_agent"),
+            model=model_for("janitor_agent"),
             description="Reviews knowledge graph branches flagged as outdated or irrelevant and decides what to prune.",
             instruction=(
                 "You keep a property-operations knowledge graph clean so other agents are not misled. For each "

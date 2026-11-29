@@ -11,7 +11,7 @@ checks that against the playbook, the ticket budget and the evidence before anyt
 | classifier           | TypeSafe Jev 1.13          | the message (and the thread when vague)                                      | `Category`: case type, urgency, confidence        | none                     | 4 s     | local MiniLM embeddings, then keywords         |
 | `vision_agent`       | `gemini-flash-latest`      | the guest's photo, message and flat name                                     | `PhotoFinding`: description, damage, visible text, safety risk, matches message, facts | none | 30 s    | none: photo stored, a person looks at it        |
 | `triage_agent`       | `gemini-flash-lite-latest` | thread, message, classifier guess, language, the guest's open cases          | `Triage`: type, urgency, vulnerable, facts, `continues_case_id` | none          | 10 s    | classifier type + playbook priority            |
-| `investigator_agent` | `gemini-flash-latest`      | case, ids, thread, detector findings, precedents                             | bullet list of evidence with tool and id          | 12 data tools + web      | 25 s    | fixed tool calls (`agents/fallbacks.py`)       |
+| `investigator_agent` | `gemini-flash-lite-latest` | case, ids, thread, detector findings, precedents                             | bullet list of evidence with tool and id          | 12 data tools + web      | 25 s    | fixed tool calls (`agents/fallbacks.py`)       |
 | `planner_agent`      | `gemini-flash-latest`      | allowed and required steps, teams, evidence ids, precedents, budget, vendors | `Plan`: up to 4 `PlannedStep`s with `refs`        | none                     | 15 s    | playbook default order                         |
 | `writer_agent`       | `gemini-flash-lite-latest` | guest name and language, thread, executed steps, facts it may state         | reply text                                        | none                     | 10 s    | per-language template                          |
 | `reviewer_agent`     | `gemini-flash-lite-latest` | draft, facts, unsupported claims found by code                               | `ReplyReview`: ok or a revised reply              | none                     | 20 s    | template reply                                 |
@@ -21,8 +21,9 @@ Definitions: `src/case_brain/agents/definitions.py` (instructions, models, schem
 Schemas: `agents/schemas.py`. Runner: `agents/runner.py`. Fallbacks: `agents/fallbacks.py`.
 The vision agent is a direct Gemini call with a response schema (`agents/vision.py`), not an ADK agent: it takes an
 image, has no tools, and runs before the classifier.
-Models are set with `GEMINI_MODEL` and `GEMINI_FAST_MODEL`; `GEMINI_THINKING_LEVEL` (default `low`) sets Gemini's
-thinking budget through ADK's `BuiltInPlanner`.
+The model column shows the default `balanced` profile. Which model and thinking level each agent uses is set by the
+reasoning profile (`REASONING`, `resources/reasoning.yaml`), resolved in `agents/models.py`; see "Models, latency and
+metrics" below.
 
 ## One guest message, step by step
 
@@ -140,4 +141,66 @@ A guest photo goes through the same evidence path as text, with one model step i
 
 Without a model (no `GEMINI_API_KEY`, `USE_LLM=0` or a run limit hit) the photo is stored and attached and
 `photo.unread` says a person has to look at it.
+
+## Models, latency and metrics
+
+### Reasoning profiles
+
+`REASONING` picks one profile from `resources/reasoning.yaml`; `GEMINI_FAST_MODEL` (small) and `GEMINI_MODEL` (main)
+fill its tiers; `AGENT_MODELS` pins single agents. A profile changes only how the brain thinks: playbook, guards,
+budgets and the reply review are the same in all of them. `/api/status` and the dashboard header show the active one.
+
+| Agent                | fast  | balanced (default) | standard | deep        |
+| -------------------- | ----- | ------------------ | -------- | ----------- |
+| `triage_agent`       | small | small, or skipped by Jev | small | main, high |
+| `investigator_agent` | small | small              | main     | main, high  |
+| `planner_agent`      | small | **main**           | main     | main, high  |
+| `writer_agent`, `reviewer_agent`, `janitor_agent` | small | small | small | main, high |
+| `vision_agent`       | small | **main**           | main     | main, high  |
+
+Thinking is `low` everywhere except `deep`; `deep` also doubles the run time limit and triples the cost limit.
+`rules` runs no model.
+
+Why `balanced` is the default: the investigator only routes tool calls and summarises their results. On the main
+model it was the slowest step (16 s); the small model does the same in under 3 s. The planner decides money,
+compensation and hand-over to a human, and the vision agent has to read small text such as error codes, so those two
+keep the main model. A teammate's stress run saw the `fast` planner pay compensation itself (within the playbook's
+limit) where `standard` handed it to a human.
+
+### Jev fast path
+
+TypeSafe Jev returns a typed case type and urgency in about 0.2 s. In `fast` and `balanced`, when Jev is at least
+`JEV_FAST_CONFIDENCE` (0.85) sure about a guest's first message, the triage model is skipped
+(`agent.output` from `triage(jev)`, with the reason). It is not taken when the guest has an open case (the triage
+agent decides whether the message continues it), for questions, or without a Jev urgency. A booking with children
+counts as a vulnerable guest on the fast path, so priority can only go up.
+
+Jev used to take 8 s per call: a new HTTPS client per call, and on hosts with a broken IPv6 route the connect hung on
+IPv6 first. It now uses one keep-alive client over IPv4 (`JEV_FORCE_IPV4`), connected when the app starts.
+
+### Measured (29 Nov, live models, MCP and Neo4j from `make up`)
+
+`make bench`: the same 4 messages (a first message, a follow-up, another flat, an operator question) per profile.
+
+| Profile  | Mean run | p95    | Cost per run | Investigator | Planner | Jev skipped triage |
+| -------- | -------- | ------ | ------------ | ------------ | ------- | ------------------ |
+| fast     | 5.9 s    | 9.8 s  | $0.0019      | 2.9 s        | 1.7 s   | 2 of 3 guest runs  |
+| balanced | 10.2 s   | 12.9 s | $0.0028      | 2.7 s        | 7.3 s   | 2 of 3 guest runs  |
+| standard | 23.5 s   | 25.3 s | $0.0082      | 16.1 s       | 7.1 s   | not used           |
+
+Golden evaluation with live models (12 scenarios): `fast` 1.0 and `balanced` 1.0 (12 of 12 each), `standard` 0.983 (11 of 12; one reply used a phrase the scenario forbids). One run per profile, so a single miss is within noise. The golden set checks
+routing, guards, budgets and reply claims; it does not judge how generous a decision was, so compensation and
+hand-over choices still need the stress comparison.
+
+Where tokens go: the investigator uses about 11 000 to 13 000 tokens per call (2 to 3 model requests carrying tool
+results); the planner about 2 400; triage and writer about 900 to 1 400. Trimming tool results is the next saving.
+
+### Metrics
+
+Every agent call writes `usage.recorded` with tokens, cost, `seconds`, `model_seconds` (wall time minus time waiting
+for tools), `tool_seconds`, `llm_calls` (model requests), `first_response_ms` and `tokens_per_second` (output and
+thinking tokens per model second). The same values are attributes of an `agent.<name>` span in Phoenix. Each run's
+meter and `run.completed` carry the profile, the time per pipeline stage, total model time and throughput, also set
+on the root span (`case_brain.stage_seconds.*`). `GET /api/metrics/inference` summarises the last runs per run,
+stage, agent and model (mean, p50, p95), and `make bench PROFILES="fast balanced"` compares profiles live.
 

@@ -7,7 +7,7 @@ OFFLINE := ARBIO_DATA_DIR=$(ARBIO_DATA_HOST_DIR) GRAPH_ENABLED=0 USE_LLM=0 CLASS
 PORT ?= 8000
 API ?= http://localhost:$(PORT)
 
-.PHONY: help env setup test lint format dev run eval eval-offline janitor reset ontology-sqlite ontology-bootstrap clean
+.PHONY: help env setup test lint format dev run eval eval-offline bench janitor reset ontology-sqlite ontology-bootstrap clean
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-20s %s\n", $$1, $$2}'
@@ -45,6 +45,14 @@ eval-offline: ## golden eval without keys or containers (deterministic path)
 	unset VIRTUAL_ENV; $(OFFLINE) uv run python -c "import asyncio;from case_brain.application import evals;from case_brain.application.pipeline import Brain;\
 	d=asyncio.run(evals.run(lambda s: Brain(s, record_graph=False), publish=False));print('score',d['score']);\
 	[print(r['id'],r['score'],r['failed']) for r in d['results']]"
+
+PROFILES ?= fast balanced standard
+bench: env ## live latency/cost per reasoning profile (keys from .env; Neo4j and MCP from `make up`); PROFILES=, REPEAT=
+	@unset VIRTUAL_ENV; mkdir -p .state; : > .state/bench.jsonl; set -a; source .env; set +a; \
+	for p in $(PROFILES); do echo "running $$p ..."; \
+	  REASONING=$$p ARBIO_DATA_DIR=$(ARBIO_DATA_HOST_DIR) PHOENIX_COLLECTOR_ENDPOINT= \
+	  uv run python -m case_brain.application.bench --repeat $(or $(REPEAT),1) >> .state/bench.jsonl || exit 1; done; \
+	uv run python -m case_brain.application.bench --table .state/bench.jsonl
 
 janitor: ## graph janitor now (prunes); JANITOR_DRY=true previews
 	curl -s -X POST $(API)/api/graph/janitor -H 'content-type: application/json' -d '{"dry_run":$(or $(JANITOR_DRY),false)}'

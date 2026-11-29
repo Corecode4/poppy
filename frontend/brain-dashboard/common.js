@@ -201,10 +201,15 @@ function bar(label, used, limit, usedPct, fmt) {
 function meterHtml(m) {
   if (!m || m.tokens == null) return '<span class="mut">no meter yet</span>';
   const L = m.limits || {};
+  const stages = Object.entries(m.stages || {})
+    .filter(([, s]) => s >= 0.05)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, s]) => `${esc(k)} ${Number(s).toFixed(1)}s`)
+    .join(" · ");
   const rows = (m.by_agent || [])
     .map(
       (a) =>
-        `<tr><td>${esc(a.agent)}</td><td class="num">${a.input_tokens}</td><td class="num">${a.output_tokens}</td><td class="num">${a.thinking_tokens}</td><td class="num">${a.tool_calls}</td><td class="num">${a.seconds}s</td><td class="num">${money(a.cost_usd)}</td></tr>`,
+        `<tr><td>${esc(a.agent)}</td><td class="mut">${esc(a.model || "")}</td><td class="num">${a.input_tokens}</td><td class="num">${a.output_tokens}</td><td class="num">${a.thinking_tokens}</td><td class="num">${a.tool_calls}</td><td class="num">${a.llm_calls ?? ""}</td><td class="num">${a.seconds}s</td><td class="num">${a.tokens_per_second ?? ""}</td><td class="num">${money(a.cost_usd)}</td></tr>`,
     )
     .join("");
   return `<div class="meter">
@@ -212,7 +217,8 @@ function meterHtml(m) {
     ${bar("tokens", m.tokens, L.max_tokens, m.used_pct?.tokens ?? 0, (x) => Number(x).toLocaleString())}
     ${bar("cost", m.cost_usd, L.max_cost_usd, m.used_pct?.cost ?? 0, money)}
     ${(m.tripped || []).length ? `<div class="bad">guardrails tripped: ${m.tripped.map(esc).join("; ")}</div>` : ""}
-    ${rows ? `<table class="mt"><tr><th>agent</th><th>in</th><th>out</th><th>think</th><th>tools</th><th>time</th><th>cost</th></tr>${rows}</table>` : ""}
+    ${rows ? `<table class="mt"><tr><th>agent</th><th>model</th><th>in</th><th>out</th><th>think</th><th>tools</th><th title="model requests">calls</th><th>time</th><th title="generated tokens per second of model time">tok/s</th><th>cost</th></tr>${rows}</table>` : ""}
+    ${stages ? `<div class="small mut">stages: ${stages}</div>` : ""}
   </div>`;
 }
 

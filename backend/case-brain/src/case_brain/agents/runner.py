@@ -21,6 +21,8 @@ from case_brain.agents.definitions import build_agents
 from case_brain.agents.schemas import OnEvent
 from case_brain.config import SETTINGS
 from case_brain.domain.guardrails import RunBudget
+from case_brain.domain.inference import tokens_per_second
+from case_brain.infrastructure.observability import tracing
 from case_brain.shared.readable import compact, describe, unwrap
 
 
@@ -63,22 +65,34 @@ class AgentRunner:
             return ""
 
     async def _run(self, name: str, prompt: str, on_event: OnEvent, budget: RunBudget | None) -> str:
+        with tracing.stage(f"agent.{name}", agent=name, model=self.model_of(name)) as span:
+            return await self._run_measured(name, prompt, on_event, budget, span)
+
+    async def _run_measured(self, name: str, prompt: str, on_event: OnEvent, budget: RunBudget | None, span) -> str:
         runner = self.runners[name]
         final = ""
-        inp = out = think = tools = 0
+        inp = out = think = tools = llm_calls = 0
         t0 = time.perf_counter()
+        first_response: float | None = None
+        tool_seconds = 0.0
+        waiting_since: float | None = None  # a tool call is out; the model is not working meanwhile
         max_tools = budget.rails.run.max_tool_calls if budget else 10_000
         msg = types.Content(role="user", parts=[types.Part(text=prompt)])
         try:
             async for ev in runner.run_async(user_id="brain", session_id=uuid.uuid4().hex, new_message=msg):
                 um = getattr(ev, "usage_metadata", None)
                 if um:
+                    llm_calls += 1
+                    if first_response is None:
+                        first_response = time.perf_counter() - t0
                     inp += um.prompt_token_count or 0
                     out += um.candidates_token_count or 0
                     think += getattr(um, "thoughts_token_count", 0) or 0
                 for part in ev.content.parts if ev.content and ev.content.parts else []:
                     if part.function_call:
                         tools += 1
+                        if waiting_since is None:
+                            waiting_since = time.perf_counter()
                         args = dict(part.function_call.args or {})
                         on_event(
                             "tool.called",
@@ -88,6 +102,9 @@ class AgentRunner:
                             _ids(args),
                         )
                     elif part.function_response:
+                        if waiting_since is not None:
+                            tool_seconds += time.perf_counter() - waiting_since
+                            waiting_since = None
                         resp = unwrap(part.function_response.response or {})
                         raw = json.dumps(resp, default=str)
                         on_event(
@@ -117,6 +134,24 @@ class AgentRunner:
                     final = ""
                     break
         finally:
+            seconds = time.perf_counter() - t0
+            model_seconds = max(0.0, seconds - tool_seconds)
+            tps = tokens_per_second(out, think, model_seconds)
+            metrics = {
+                "agent": name,
+                "model": self.model_of(name),
+                "input_tokens": inp,
+                "output_tokens": out,
+                "thinking_tokens": think,
+                "tool_calls": tools,
+                "llm_calls": llm_calls,
+                "seconds": round(seconds, 2),
+                "model_seconds": round(model_seconds, 2),
+                "tool_seconds": round(tool_seconds, 2),
+                "first_response_ms": round(first_response * 1000) if first_response is not None else None,
+                "tokens_per_second": tps,
+            }
+            tracing.annotate(span, **{k: v for k, v in metrics.items() if k not in ("agent", "model")})
             if budget is not None:
                 u = budget.add(
                     name,
@@ -125,23 +160,16 @@ class AgentRunner:
                     out=out,
                     think=think,
                     tools=tools,
-                    seconds=time.perf_counter() - t0,
+                    seconds=seconds,
+                    model_seconds=model_seconds,
+                    llm_calls=llm_calls,
                 )
                 on_event(
                     "usage.recorded",
                     "meter",
-                    f"{name}: {inp + out + think} tokens · ${u.cost_usd:.5f} so far",
-                    {
-                        "agent": name,
-                        "model": self.model_of(name),
-                        "input_tokens": inp,
-                        "output_tokens": out,
-                        "thinking_tokens": think,
-                        "tool_calls": tools,
-                        "seconds": round(time.perf_counter() - t0, 2),
-                        "run_tokens": budget.tokens,
-                        "run_cost_usd": round(budget.cost, 6),
-                    },
+                    f"{name}: {inp + out + think} tokens in {seconds:.1f}s ({llm_calls} model call(s), "
+                    f"{tps:.0f} tok/s) · ${u.cost_usd:.5f} so far",
+                    metrics | {"run_tokens": budget.tokens, "run_cost_usd": round(budget.cost, 6)},
                     [],
                 )
         return final

@@ -53,7 +53,9 @@ backend/case-brain/
       schedule.py             next guest update inside the communication shift; time wording
       vendors.py              vendor directory, availability windows, prices, search under a budget
       reply_review.py         claim-by-claim check of a reply; contact-data leak filter
-      guardrails.py           run limits, prices, RunBudget meter
+      guardrails.py           run limits, prices, RunBudget meter (model time, tok/s, stage times)
+      reasoning.py            reasoning profiles: model tier and thinking level per agent
+      inference.py            tokens per second, percentiles, latency summaries
       disruption.py           vendor drop-out kinds
     application/
       pipeline/               the case use case, one module per stage (see AGENTIC_SYSTEM.md)
@@ -63,6 +65,8 @@ backend/case-brain/
         intake.py, triage.py, case_manager.py, detection.py, investigation.py,
         planning.py, execution.py, booking.py, money.py, reply.py, question.py, disruption.py, photo.py
       photo_evidence.py       photo finding → related knowledge and jobs, evidence note, recall from events
+      inference_metrics.py    latency, throughput and cost per run, stage, agent and model (from events)
+      bench.py                live benchmark per reasoning profile (`make bench`)
       memory.py               conversation memory per reservation (pack thread + earlier runs)
       precedents.py           similar earlier cases and past jobs
       detectors.py            rules over the data pack
@@ -76,6 +80,7 @@ backend/case-brain/
       definitions.py          LlmAgent definitions (models, instructions, schemas, MCP toolsets)
       schemas.py              Triage, Plan, PlannedStep, ReplyReview, JanitorReview, PhotoFinding
       vision.py               vision agent: one Gemini call per photo, typed and redacted finding
+      models.py               active reasoning profile → model and thinking level per agent
       runner.py               runs an agent under the budget, streams turns and tool calls as events
       fallbacks.py            deterministic investigator, planner and reply templates
       classifier.py           Jev (OpenRouter) → local MiniLM → keywords
@@ -94,8 +99,8 @@ backend/case-brain/
     interfaces/http/
       app.py                  create_app(): lifespan, CORS, request log, routers
       schemas.py              request bodies and id patterns
-      routers/                messages, photos, cases, events, graph, scenarios, evals, versions, system, pages
-  tests/                      64 tests: domain rules, pipeline end to end, API, layer rules
+      routers/                messages, photos, metrics, cases, events, graph, scenarios, evals, versions, system, pages
+  tests/                      72 tests: domain rules, pipeline end to end, API, layer rules
 
 frontend/brain-dashboard/     index.html (scenarios, chat, decision tree, graph), tickets.html, trace.html, common.*
 deploy/local/compose.yaml     neo4j, phoenix, seed, mcp-data, mcp-tools, brain, poppy-api
@@ -479,17 +484,18 @@ and 3D views remain.
 
 The full HTTP reference for a separate web app is `docs/API.md`; set `CORS_ORIGINS` to allow its origin.
 
-## 7. Latency (live run, 28 Nov)
+## 7. Latency
 
-| Setting                                                         | Guest message end to end |
-| --------------------------------------------------------------- | ------------------------ |
-| Gemini 3.8 Flash default thinking, no tool budget               | 64 s                     |
-| `GEMINI_THINKING_LEVEL=low` (ADK `BuiltInPlanner`), tool budget | 21–25 s                  |
-| Fallback path (no LLM)                                          | under 1 s                |
+| Setting (live, 4 benchmark messages)                                      | Mean run | p95    |
+| ------------------------------------------------------------------------- | -------- | ------ |
+| Gemini 3.8 Flash, default thinking, no tool budget (28 Nov)               | 64 s     |        |
+| `standard`: main model for investigator and planner, thinking low         | 23.5 s   | 25.3 s |
+| `balanced` (default): small model except planner and vision; Jev fast path | 10.2 s   | 12.9 s |
+| `fast`: small model everywhere; Jev fast path                             | 5.9 s    | 9.8 s  |
+| Fallback path (no LLM)                                                    | under 1 s |       |
 
-Most of the remaining time is the investigator's tool rounds and its final answer. `gemini-flash-latest` resolves
-to Gemini 3.8 Flash and `gemini-flash-lite-latest` to Gemini 3.5 Flash Lite (0.7 s per call). Next step: the
-investigator on the lite model, or tool results trimmed further.
+Profiles, the Jev fast path, the measurements and the metrics are described in `docs/AGENTIC_SYSTEM.md`
+("Models, latency and metrics"). `make bench` repeats the measurement.
 
 ## 8. Security and privacy
 

@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, HTTPException, Request
 
+from case_brain.agents import models
 from case_brain.config import SETTINGS
 from case_brain.infrastructure.data_pack import pack
 from case_brain.infrastructure.graph.neo4j_graph import graph
@@ -22,6 +23,7 @@ def status() -> dict:
     return {
         "llm": SETTINGS.use_llm,
         "model": SETTINGS.gemini_model if SETTINGS.use_llm else None,
+        "reasoning": models.summary(),
         "graph": graph().enabled,
         "tavily": bool(SETTINGS.tavily_api_key),
         "classifier": (f"jev ({SETTINGS.jev_model}), local fallback " if jev_on else "")

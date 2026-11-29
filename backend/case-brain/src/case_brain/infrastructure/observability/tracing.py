@@ -34,6 +34,13 @@ def stage(name: str, **attrs: str | int | float | bool):
         yield span
 
 
+def annotate(span, prefix: str = "case_brain", **attrs: str | int | float | bool) -> None:
+    """Set metric attributes on a span (`case_brain.<name>`); None values are left out."""
+    for k, v in attrs.items():
+        if v is not None:
+            span.set_attribute(f"{prefix}.{k}", v)
+
+
 def current_trace_id() -> str | None:
     ctx = trace.get_current_span().get_span_context()
     return format(ctx.trace_id, "032x") if ctx.is_valid else None

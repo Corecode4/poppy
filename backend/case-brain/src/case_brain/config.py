@@ -19,7 +19,9 @@ class Settings:
     gemini_api_key: str
     gemini_model: str
     gemini_fast_model: str
-    gemini_thinking_level: str
+    reasoning: str  # reasoning profile id (resources/reasoning.yaml)
+    agent_models: str  # per-agent model overrides: "planner_agent=gemini-flash-latest,..."
+    jev_fast_confidence: float  # Jev confidence at which the triage model is skipped (0 = never)
     tavily_api_key: str
     neo4j_uri: str
     neo4j_user: str
@@ -35,13 +37,14 @@ class Settings:
     openrouter_decisions_url: str
     jev_model: str
     jev_timeout_s: float
+    jev_force_ipv4: bool
     snapshot_at: str
     dashboard_dir: Path  # the dashboard pages (frontend/brain-dashboard); DASHBOARD_DIR in containers
     cors_origins: tuple[str, ...]  # browser origins allowed to call the API (the web app); empty = same origin only
 
     @property
     def use_llm(self) -> bool:
-        return bool(self.gemini_api_key) and _flag("USE_LLM", "1")
+        return bool(self.gemini_api_key) and _flag("USE_LLM", "1") and self.reasoning != "rules"
 
 
 def load_settings() -> Settings:
@@ -56,7 +59,9 @@ def load_settings() -> Settings:
         gemini_api_key=key,
         gemini_model=os.environ.get("GEMINI_MODEL", "gemini-flash-latest"),
         gemini_fast_model=os.environ.get("GEMINI_FAST_MODEL", "gemini-flash-lite-latest"),
-        gemini_thinking_level=os.environ.get("GEMINI_THINKING_LEVEL", "low"),
+        reasoning=os.environ.get("REASONING", "").strip().lower(),
+        agent_models=os.environ.get("AGENT_MODELS", ""),
+        jev_fast_confidence=float(os.environ.get("JEV_FAST_CONFIDENCE", "0.85")),
         tavily_api_key=os.environ.get("TAVILY_API_KEY", ""),
         neo4j_uri=os.environ.get("NEO4J_URI", "bolt://localhost:7687"),
         neo4j_user=os.environ.get("NEO4J_USER", "neo4j"),
@@ -78,6 +83,7 @@ def load_settings() -> Settings:
         ),
         jev_model=os.environ.get("JEV_MODEL", "typesafe/jev-1.13"),
         jev_timeout_s=float(os.environ.get("JEV_TIMEOUT_S", "4")),
+        jev_force_ipv4=_flag("JEV_FORCE_IPV4", "1"),
         snapshot_at=os.environ.get("SNAPSHOT_AT", "2026-11-28T10:00:00+01:00"),
         dashboard_dir=Path(os.environ.get("DASHBOARD_DIR") or REPO_DASHBOARD),
         cors_origins=tuple(o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()),

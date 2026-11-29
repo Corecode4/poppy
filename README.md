@@ -61,7 +61,7 @@ make down
 | ----------------- | -------------------------------------------------------------------------- |
 | `make setup`      | install dependencies of both backends and create the `.env` files          |
 | `make env`        | create `backend/poppy-api/.env` and `backend/case-brain/.env` from examples |
-| `make test`       | Node tests and the case brain's 64 tests                                   |
+| `make test`       | Node tests and the case brain's 72 tests                                   |
 | `make lint`       | ruff on the case brain, syntax check of the Node sources                   |
 | `make run`        | both backends side by side (`run-api`, `run-brain` start one)              |
 | `make build`      | build the Docker images `poppy-api:dev` and `poppy-case-brain:dev`         |

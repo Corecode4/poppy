@@ -1,0 +1,68 @@
+# Reasoning profiles: which model and thinking level each agent uses. A profile changes how the brain thinks,
+# never what it may do: playbook, guards, budgets and the reply review are the same in every profile.
+# Pick one with REASONING=<id> (default: balanced). `fast` and `main` resolve to GEMINI_FAST_MODEL and GEMINI_MODEL;
+# AGENT_MODELS overrides single agents, e.g. AGENT_MODELS=planner_agent=gemini-flash-latest.
+#
+# Why balanced is the default: the investigator only routes tool calls and summarises their results, which the small
+# model does as well and several times faster (it was the slowest step on the main model). The planner decides
+# money, compensation and hand-over to a human, and the vision agent has to read small text such as error codes;
+# those two keep the main model. Everything else reads or writes short text and uses the small model.
+default: balanced
+
+profiles:
+  rules:
+    label: Rules only
+    how: No model at all; keyword classifier, detectors, playbook fallbacks, template replies.
+    llm: false
+
+  fast:
+    label: Fast
+    how: Small model for every agent, low thinking. Lowest latency and cost; the planner is less careful.
+    jev_fast_triage: true
+    agents:
+      triage_agent: { tier: fast, thinking: low }
+      investigator_agent: { tier: fast, thinking: low }
+      planner_agent: { tier: fast, thinking: low }
+      writer_agent: { tier: fast, thinking: low }
+      reviewer_agent: { tier: fast, thinking: low }
+      janitor_agent: { tier: fast, thinking: low }
+      vision_agent: { tier: fast, thinking: low }
+
+  balanced:
+    label: Balanced
+    how: Small model to read, route tools and write; main model only to plan and to read photos.
+    jev_fast_triage: true
+    agents:
+      triage_agent: { tier: fast, thinking: low }
+      investigator_agent: { tier: fast, thinking: low }
+      planner_agent: { tier: main, thinking: low }
+      writer_agent: { tier: fast, thinking: low }
+      reviewer_agent: { tier: fast, thinking: low }
+      janitor_agent: { tier: fast, thinking: low }
+      vision_agent: { tier: main, thinking: low }
+
+  standard:
+    label: Standard
+    how: The earlier production setting; main model for the investigator, planner and vision agent.
+    agents:
+      triage_agent: { tier: fast, thinking: low }
+      investigator_agent: { tier: main, thinking: low }
+      planner_agent: { tier: main, thinking: low }
+      writer_agent: { tier: fast, thinking: low }
+      reviewer_agent: { tier: fast, thinking: low }
+      janitor_agent: { tier: fast, thinking: low }
+      vision_agent: { tier: main, thinking: low }
+
+  deep:
+    label: Deep thinking
+    how: Main model for every agent with high thinking; run time limit x2, cost and token limits x3.
+    time_scale: 2.0
+    cost_scale: 3.0
+    agents:
+      triage_agent: { tier: main, thinking: high }
+      investigator_agent: { tier: main, thinking: high }
+      planner_agent: { tier: main, thinking: high }
+      writer_agent: { tier: main, thinking: high }
+      reviewer_agent: { tier: main, thinking: high }
+      janitor_agent: { tier: main, thinking: high }
+      vision_agent: { tier: main, thinking: high }

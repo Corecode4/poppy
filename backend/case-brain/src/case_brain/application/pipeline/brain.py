@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 
+from case_brain.agents import models
 from case_brain.agents.runner import AgentRunner
 from case_brain.application.pipeline import case_manager, detection, intake, investigation, photo, planning, triage
 from case_brain.application.pipeline.context import Emitter, RunContext, RunResult
@@ -25,7 +26,7 @@ from case_brain.application.pipeline.state import GuestCase
 from case_brain.config import SETTINGS
 from case_brain.domain import vendors
 from case_brain.domain.case import current
-from case_brain.domain.guardrails import RunBudget
+from case_brain.domain.guardrails import RunBudget, scaled
 from case_brain.domain.schedule import next_update, when_text
 from case_brain.infrastructure.data_pack import snapshot_now
 from case_brain.infrastructure.event_store import EventStore
@@ -36,6 +37,7 @@ from case_brain.infrastructure.observability import phoenix, tracing
 class Brain:
     def __init__(self, store: EventStore, *, record_graph: bool = True) -> None:
         self.store = store
+        models.summary()  # fails fast on an unknown REASONING profile or a bad AGENT_MODELS entry
         self.agents = AgentRunner()
         self.record_graph = record_graph  # False for golden evals: they read the graph but never write to it
 
@@ -61,7 +63,7 @@ class Brain:
 
         `photo` is an already validated guest photo; it is read before the message is classified."""
         if role == "operator" or not reservation_id:
-            return await self._run("brain.run", "question", None, lambda ctx: answer_question(ctx, text), role=role)
+            return await self._run("brain.run", "question", None, lambda ctx: self._question(ctx, text), role=role)
         result = await self._run(
             "brain.run",
             "case",
@@ -94,7 +96,9 @@ class Brain:
     ) -> RunResult:
         run_id = uuid.uuid4().hex[:12]
         emit = Emitter(self.store, run_id, case_id, record_graph=self.record_graph)
-        ctx = RunContext(self.store, self.agents, emit, RunBudget(guardrails()))
+        prof = models.profile()
+        rails = scaled(guardrails(), time_scale=prof.time_scale, cost_scale=prof.cost_scale)
+        ctx = RunContext(self.store, self.agents, emit, RunBudget(rails))
         t0 = time.perf_counter()
         with tracing.stage(span, run_id=run_id, **attrs) as root:
             trace_id = tracing.current_trace_id()
@@ -112,9 +116,18 @@ class Brain:
                 "run.completed",
                 "brain",
                 f"Done in {time.perf_counter() - t0:.1f}s",
-                {"duration_ms": round((time.perf_counter() - t0) * 1000), "trace_id": trace_id, "mode": mode},
+                {
+                    "duration_ms": round((time.perf_counter() - t0) * 1000),
+                    "trace_id": trace_id,
+                    "mode": mode,
+                    "reasoning": prof.id,
+                    "stages": meter["stages"],
+                    "tokens_per_second": meter["tokens_per_second"],
+                    "llm_calls": meter["llm_calls"],
+                },
             )
             root.set_attribute("case_brain.case_id", emit.case_id or "")
+            root.set_attribute("case_brain.reasoning", prof.id)
             self._span_metrics(root, run_id, meter)
         return RunResult(
             run_id,
@@ -125,6 +138,7 @@ class Brain:
             mode,
             SETTINGS.use_llm,
             meter=meter,
+            reasoning=prof.id,
         )
 
     def _span_metrics(self, root, run_id: str, meter: dict) -> None:
@@ -135,31 +149,54 @@ class Brain:
             root.set_attribute(f"case_brain.metric.{name}.label", label)
         root.set_attribute("case_brain.tokens", int(meter.get("tokens") or 0))
         root.set_attribute("case_brain.cost_usd", float(meter.get("cost_usd") or 0))
+        tracing.annotate(
+            root,
+            seconds=float(meter.get("seconds") or 0),
+            model_seconds=float(meter.get("model_seconds") or 0),
+            tokens_per_second=float(meter.get("tokens_per_second") or 0),
+            llm_calls=int(meter.get("llm_calls") or 0),
+        )
+        for stage, seconds in (meter.get("stages") or {}).items():
+            root.set_attribute(f"case_brain.stage_seconds.{stage}", float(seconds))
         if self.record_graph:
             phoenix.annotate_run(tracing.current_trace_id(), evs)
+
+    async def _question(self, ctx: RunContext, text: str) -> str:
+        with ctx.timed("question"):
+            return await answer_question(ctx, text)
 
     # ---------------- the guest case pipeline ----------------
     async def _guest_case(
         self, ctx: RunContext, text: str, rid: str, budget_eur: float | None, shot: Photo | None = None
     ) -> str:
-        case = intake.resolve(ctx, text, rid, self.open_cases(), budget_eur)
+        with ctx.timed("intake"):
+            case = intake.resolve(ctx, text, rid, self.open_cases(), budget_eur)
         if case is None:
             return "Unknown reservation."
         if shot is not None:
-            await photo.read(ctx, case, shot)
-        await triage.classify_message(ctx, case)
-        await triage.triage(ctx, case, self.open_cases())
-        case_manager.open_or_continue(ctx, case)
-        case_manager.find_precedents(ctx, case)
-        case_manager.set_budget(ctx, case)
-        case_manager.widen_to_building(ctx, case, self.open_cases())
-        if shot is not None:
-            photo.attach(ctx, case, shot)
-        detection.run_detectors(ctx, case)
-        await investigation.investigate(ctx, case)
-        await planning.plan(ctx, case)
-        StepExecutor(ctx, case).run()
-        reply = await self._reply(ctx, case)
+            with ctx.timed("vision"):
+                await photo.read(ctx, case, shot)
+        with ctx.timed("classify"):
+            await triage.classify_message(ctx, case)
+        with ctx.timed("triage"):
+            await triage.triage(ctx, case, self.open_cases())
+        with ctx.timed("case_manager"):
+            case_manager.open_or_continue(ctx, case)
+            case_manager.find_precedents(ctx, case)
+            case_manager.set_budget(ctx, case)
+            case_manager.widen_to_building(ctx, case, self.open_cases())
+            if shot is not None:
+                photo.attach(ctx, case, shot)
+        with ctx.timed("detectors"):
+            detection.run_detectors(ctx, case)
+        with ctx.timed("investigate"):
+            await investigation.investigate(ctx, case)
+        with ctx.timed("plan"):
+            await planning.plan(ctx, case)
+        with ctx.timed("execute"):
+            StepExecutor(ctx, case).run()
+        with ctx.timed("reply"):
+            reply = await self._reply(ctx, case)
         self._case_state(ctx, case.case_id)
         return reply
 

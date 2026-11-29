@@ -14,6 +14,7 @@ the local backends (fail closed: Jev never decides alone on a missing answer).
 import threading
 import time
 from dataclasses import dataclass
+from functools import cache
 
 import httpx
 import numpy as np
@@ -123,12 +124,38 @@ def jev_request(text: str) -> dict:
     }
 
 
+@cache
+def _jev_http() -> httpx.Client:
+    """One keep-alive client for every Jev call. A new client per call paid a fresh TLS handshake each time, and on
+    hosts with a broken IPv6 route the connect hung on IPv6 first (measured: 8.2 s per call, 0.2 s warm). The
+    client prefers IPv4 (JEV_FORCE_IPV4=0 turns that off) and gives up connecting after 2 s."""
+    # local_address only picks the outgoing address family (IPv4); nothing listens on it
+    ipv4 = "0.0.0.0"  # noqa: S104
+    transport = httpx.HTTPTransport(local_address=ipv4, retries=1) if SETTINGS.jev_force_ipv4 else None
+    return httpx.Client(
+        timeout=httpx.Timeout(SETTINGS.jev_timeout_s, connect=2.0),
+        transport=transport,
+        limits=httpx.Limits(max_keepalive_connections=4, keepalive_expiry=300),
+    )
+
+
+def warm_up() -> bool:
+    """Open the Jev connection before the first guest message (TLS handshake off the critical path)."""
+    if not (SETTINGS.openrouter_api_key and SETTINGS.classifier_backend == "jev"):
+        return False
+    try:
+        _jev_http().head(SETTINGS.openrouter_decisions_url)
+    except httpx.HTTPError:
+        return False
+    return True
+
+
 def jev_classify(text: str, client: httpx.Client | None = None) -> Category | None:
     """Ask Jev through OpenRouter. Returns None when Jev did not answer (error, refusal, missing key)."""
     if not SETTINGS.openrouter_api_key:
         return None
     t0 = time.perf_counter()
-    http = client or httpx.Client(timeout=SETTINGS.jev_timeout_s)
+    http = client or _jev_http()
     try:
         resp = http.post(
             SETTINGS.openrouter_decisions_url,
@@ -140,9 +167,6 @@ def jev_classify(text: str, client: httpx.Client | None = None) -> Category | No
         body = _JevResponse.model_validate(resp.json())
     except (httpx.HTTPError, ValueError, ValidationError):
         return None
-    finally:
-        if client is None:
-            http.close()
     ct = body.answers.get("case_type")
     if not ct or ct.type != "choice" or ct.choice not in case_types():
         return None  # refusal or missing answer: not a negative verdict, fall through

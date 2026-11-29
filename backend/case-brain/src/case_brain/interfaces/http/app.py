@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from neo4j.exceptions import Neo4jError
 
+from case_brain.agents import classifier
 from case_brain.application import janitor
 from case_brain.application.pipeline import Brain
 from case_brain.config import SETTINGS
@@ -27,6 +28,7 @@ from case_brain.interfaces.http.routers import (
     evals,
     events,
     messages,
+    metrics,
     pages,
     photos,
     scenarios,
@@ -46,6 +48,7 @@ async def lifespan(app: FastAPI):
     app.state.store = store
     graph().gv = store.active_version()["id"]
     app.state.brain = Brain(store)
+    asyncio.get_running_loop().run_in_executor(None, classifier.warm_up)  # Jev connection ready before message one
     app.state.eval_task = None
     app.state.eval_last = None
     cycle = asyncio.create_task(_janitor_cycle(app))
@@ -78,7 +81,7 @@ def create_app() -> FastAPI:
         )
     app.mount("/static", StaticFiles(directory=pages.STATIC), name="static")
     app.middleware("http")(wide_event)
-    for module in (messages, photos, cases, events, graph_routes, scenarios, evals, versions, system, pages):
+    for module in (messages, photos, metrics, cases, events, graph_routes, scenarios, evals, versions, system, pages):
         app.include_router(module.router)
     return app
 

@@ -25,8 +25,10 @@ Other settings, all read from the environment or `backend/case-brain/.env`:
 | Variable                                           | Default                       | Meaning                                                      |
 | -------------------------------------------------- | ----------------------------- | ------------------------------------------------------------ |
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY`                | empty                         | without a key the brain runs its rule-based fallback         |
-| `GEMINI_MODEL`, `GEMINI_FAST_MODEL`                | flash, flash-lite             | models for the planner and writer, and for triage            |
-| `GEMINI_THINKING_LEVEL`                            | `low`                         |                                                              |
+| `GEMINI_MODEL`, `GEMINI_FAST_MODEL`                | flash, flash-lite             | the main and the small model                                 |
+| `REASONING`                                        | `balanced`                    | reasoning profile: model and thinking level per agent        |
+| `AGENT_MODELS`                                     | empty                         | per-agent model pins: `planner_agent=...,writer_agent=...`   |
+| `JEV_FAST_CONFIDENCE`, `JEV_FORCE_IPV4`            | 0.85, on                      | Jev fast path threshold; Jev connects over IPv4              |
 | `TAVILY_API_KEY`                                   | empty                         | web search for vendors and opening hours                     |
 | `OPENROUTER_API_KEY`, `JEV_MODEL`, `JEV_TIMEOUT_S` | empty, `typesafe/jev-1.13`, 4 | TypeSafe Jev classifier; local embedding fallback without it |
 | `PHOENIX_COLLECTOR_ENDPOINT`                       | empty                         | tracing off when empty                                       |
@@ -288,7 +290,7 @@ before `/api/ask` returns.
 | `classified`                                                                      | classifier               | case type and urgency guess, with confidence and method                 |
 | `agent.started`, `agent.output`                                                   | `*_agent`                | an agent ran and what it returned                                       |
 | `tool.called`, `tool.result`                                                      | `*_agent`                | a data or web tool call and its result                                  |
-| `usage.recorded`                                                                  | brain                    | tokens and cost of one model call                                       |
+| `usage.recorded`                                                                  | meter                    | one agent call: tokens, cost, `seconds`, `model_seconds`, `tool_seconds`, `llm_calls`, `first_response_ms`, `tokens_per_second` |
 | `case.opened`                                                                     | case_manager             | new case (`case_type`, `priority`, `owner_team`)                        |
 | `case.updated`, `case.linked`                                                     | case_manager             | message added to an open case, another guest linked                     |
 | `scope.widened`                                                                   | case_manager             | the case now covers the building                                        |
@@ -470,7 +472,24 @@ its checks, score and latency. `GET /api/eval/golden` returns the golden scenari
 - `GET /api/guardrails`: per-run limits (seconds, tokens, cost, tool calls), `on_breach` (`fallback` or `stop`),
   agent timeouts, model prices, ticket budgets per priority, SLA settings, graph and janitor policy.
   `PUT /api/guardrails` takes any subset of those keys; `POST /api/guardrails/reset` restores the defaults.
-- `GET /api/status`: `{ llm, model, graph, tavily, classifier, phoenix, snapshot, graph_version }`.
+- `GET /api/status`: `{ llm, model, reasoning, graph, tavily, classifier, phoenix, snapshot, graph_version }`;
+  `reasoning` is the active profile: `{reasoning, label, how, llm, jev_fast_triage, jev_fast_confidence,
+  agents: {<agent>: {model, thinking}}, available}`.
+
+### GET /api/metrics/inference?runs=50&reasoning=
+
+Latency, throughput and cost of the last `runs` completed runs (1 to 1000), optionally of one profile. Built from the
+event log, so it survives restarts.
+
+| Key | Content |
+| --- | --- |
+| `active` | the active profile, as in `/api/status` |
+| `runs`, `run_seconds`, `by_mode`, `by_reasoning` | run count and `{count, mean, p50, p95, max}` of the run time |
+| `stages` | the same summary per pipeline stage (`classify`, `triage`, `investigate`, `plan`, `reply`, ...), slowest first |
+| `agents` | per agent and model: `calls`, `llm_calls`, `latency`, `model_seconds`, `tool_seconds`, `first_response_ms`, `tokens_per_second`, token counts, `tokens_per_call`, `cost_usd` |
+| `cost_usd` | `{total, per_run}` |
+| `triage` | how often triage ran on the model, took the Jev fast path, or fell back |
+| `guardrails_tripped` | count per agent or limit |
 
 ## Case view
 

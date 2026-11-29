@@ -1,6 +1,8 @@
 """What every pipeline stage shares during one run: the event emitter, the run budget and the agents."""
 
-from collections.abc import Iterable
+import time
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from case_brain.agents.classifier import Category
@@ -24,6 +26,7 @@ class RunResult:
     llm: bool
     notes: list[str] = field(default_factory=list)
     meter: dict = field(default_factory=dict)
+    reasoning: str = ""  # the reasoning profile the run used
     photo: dict | None = None  # what the vision agent saw in the guest's photo (id, finding, related, note)
 
 
@@ -72,6 +75,15 @@ class RunContext:
     @property
     def run_id(self) -> str:
         return self.emit.run_id
+
+    @contextmanager
+    def timed(self, stage: str) -> Iterator[None]:
+        """Measure one pipeline stage into the run meter (`meter.stages`)."""
+        t0 = time.perf_counter()
+        try:
+            yield
+        finally:
+            self.budget.record_stage(stage, time.perf_counter() - t0)
 
     def on_agent_event(self) -> OnEvent:
         """Callback the agent runner and the fallbacks use to log their turns and tool calls."""
@@ -124,7 +136,9 @@ class RunContext:
                 "output_tokens": 0,
                 "thinking_tokens": 0,
                 "tool_calls": 0,
+                "llm_calls": 1,
                 "seconds": round(cat.latency_ms / 1000, 3),
+                "model_seconds": round(cat.latency_ms / 1000, 3),
                 "run_tokens": self.budget.tokens,
                 "run_cost_usd": round(self.budget.cost, 6),
             },

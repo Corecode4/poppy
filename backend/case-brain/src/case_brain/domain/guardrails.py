@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel, Field
 
+from case_brain.domain.inference import tokens_per_second
+
 
 class RunLimits(BaseModel):
     max_seconds: float = Field(gt=0, le=600)
@@ -66,6 +68,21 @@ class Guardrails(BaseModel):
     memory: MemoryRules
 
 
+def scaled(rails: Guardrails, *, time_scale: float = 1.0, cost_scale: float = 1.0) -> Guardrails:
+    """Run limits and agent timeouts scaled for a reasoning profile (deep thinking needs more time and money)."""
+    if time_scale == 1.0 and cost_scale == 1.0:
+        return rails
+    run = rails.run.model_copy(
+        update={
+            "max_seconds": min(600, rails.run.max_seconds * time_scale),
+            "max_tokens": min(2_000_000, int(rails.run.max_tokens * cost_scale)),
+            "max_cost_usd": min(10, rails.run.max_cost_usd * cost_scale),
+        }
+    )
+    timeouts = {k: v * time_scale for k, v in rails.agent_timeout_seconds.items()}
+    return rails.model_copy(update={"run": run, "agent_timeout_seconds": timeouts})
+
+
 def price_for(model: str, rails: Guardrails) -> Price:
     return rails.prices_usd_per_million.get(model) or Price(input=0, output=0)
 
@@ -80,7 +97,13 @@ class Usage:
     tool_calls: int = 0
     seconds: float = 0.0
     cost_usd: float = 0.0
-    calls: int = 0
+    calls: int = 0  # agent runs
+    llm_calls: int = 0  # model requests (an agent with tools makes several)
+    model_seconds: float = 0.0  # wall time minus time spent waiting for tools
+
+    @property
+    def tokens_per_second(self) -> float:
+        return tokens_per_second(self.output_tokens, self.thinking_tokens, self.model_seconds)
 
     @property
     def total_tokens(self) -> int:
@@ -93,6 +116,10 @@ class RunBudget:
     started: float = field(default_factory=time.perf_counter)
     usage: dict[str, Usage] = field(default_factory=dict)
     tripped: list[str] = field(default_factory=list)
+    stages: dict[str, float] = field(default_factory=dict)  # pipeline stage → seconds
+
+    def record_stage(self, name: str, seconds: float) -> None:
+        self.stages[name] = self.stages.get(name, 0.0) + seconds
 
     def add(
         self,
@@ -105,6 +132,8 @@ class RunBudget:
         tools: int,
         seconds: float,
         cost: float | None = None,
+        model_seconds: float | None = None,
+        llm_calls: int = 1,
     ) -> Usage:
         u = self.usage.setdefault(agent, Usage(agent, model))
         price = price_for(model, self.rails)
@@ -113,7 +142,9 @@ class RunBudget:
         u.thinking_tokens += think
         u.tool_calls += tools
         u.seconds += seconds
+        u.model_seconds += seconds if model_seconds is None else model_seconds
         u.calls += 1
+        u.llm_calls += llm_calls
         u.cost_usd += cost if cost is not None else (inp * price.input + (out + think) * price.output) / 1e6
         return u
 
@@ -156,6 +187,14 @@ class RunBudget:
             "cost_usd": round(self.cost, 6),
             "seconds": round(self.elapsed, 2),
             "tool_calls": sum(u.tool_calls for u in self.usage.values()),
+            "llm_calls": sum(u.llm_calls for u in self.usage.values()),
+            "model_seconds": round(sum(u.model_seconds for u in self.usage.values()), 2),
+            "tokens_per_second": tokens_per_second(
+                sum(u.output_tokens for u in self.usage.values()),
+                sum(u.thinking_tokens for u in self.usage.values()),
+                sum(u.model_seconds for u in self.usage.values()),
+            ),
+            "stages": {k: round(v, 2) for k, v in self.stages.items()},
             "limits": r.model_dump(),
             "used_pct": {
                 "time": round(100 * self.elapsed / r.max_seconds, 1),
@@ -172,6 +211,9 @@ class RunBudget:
                     "thinking_tokens": u.thinking_tokens,
                     "tool_calls": u.tool_calls,
                     "seconds": round(u.seconds, 2),
+                    "model_seconds": round(u.model_seconds, 2),
+                    "llm_calls": u.llm_calls,
+                    "tokens_per_second": u.tokens_per_second,
                     "cost_usd": round(u.cost_usd, 6),
                 }
                 for u in self.usage.values()

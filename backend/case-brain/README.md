@@ -13,7 +13,7 @@ It is a Python service in `backend/case-brain`, next to the Poppy API (`backend/
   every proposal against the playbook, the budget and the evidence before anything happens.
 - **Everything is an event.** Each step appends to an event log; cases, tickets, the decision tree and the knowledge
   graph are built from it. Any run can be replayed and traced.
-- **Runs without keys.** Every model step has a deterministic fallback, so the service, its 64 tests and the
+- **Runs without keys.** Every model step has a deterministic fallback, so the service, its 72 tests and the
   offline evaluation work with no API keys and no containers.
 
 Further reading: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (layers, layout, design choices),
@@ -30,7 +30,7 @@ Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), and the Arbio data 
 cd backend/case-brain
 make setup                      # uv sync
 make env                        # .env from the example; all keys are optional
-make test                       # 64 tests, no keys, no containers
+make test                       # 72 tests, no keys, no containers
 make run                        # API and dashboard on http://localhost:8000 (in-memory graph, no models)
 make dev                        # same with hot reload and the keys from .env (needs Neo4j, or GRAPH_ENABLED=0)
 ```
@@ -60,9 +60,11 @@ Copy `.env.example` to `.env`. Every key is optional.
 | Variable                                   | Effect                                                                    |
 | ------------------------------------------ | ------------------------------------------------------------------------- |
 | `GEMINI_API_KEY`                           | turns the agents on; without it the deterministic fallbacks run           |
-| `GEMINI_MODEL`, `GEMINI_FAST_MODEL`        | models for investigator and planner, and for triage, writer, reviewer     |
-| `GEMINI_THINKING_LEVEL`                    | `low` (default), `medium`, `high`, or empty for the model default         |
+| `GEMINI_MODEL`, `GEMINI_FAST_MODEL`        | the main and the small model; the reasoning profile says who uses which   |
+| `REASONING`                                | `balanced` (default), `fast`, `standard`, `deep`, `rules`; see below      |
+| `AGENT_MODELS`                             | pin single agents, e.g. `planner_agent=gemini-flash-lite-latest`          |
 | `OPENROUTER_API_KEY`, `JEV_MODEL`          | TypeSafe Jev classifier; without it a local multilingual model is used    |
+| `JEV_FAST_CONFIDENCE`, `JEV_FORCE_IPV4`    | Jev fast path threshold (0.85, 0 = off); Jev over IPv4 (on)               |
 | `TAVILY_API_KEY`                           | web search for the investigator                                           |
 | `NEO4J_PASSWORD`                           | the local Neo4j container (`make env` generates one)                      |
 | `PHOENIX_SECRET`, `PHOENIX_ADMIN_SECRET`   | Phoenix authentication (`make env` generates them)                        |
@@ -72,7 +74,7 @@ Copy `.env.example` to `.env`. Every key is optional.
 | `DASHBOARD_DIR`, `ONTOLOGY_EXPORTS`        | where the dashboard pages and ontology exports are (set in the image)     |
 
 Policies live in YAML and can be changed without code: `src/case_brain/resources/playbook.yaml` (case types, allowed
-and required steps, teams, SLAs), `guardrails.yaml` (run limits, prices, ticket budgets, graph policy; also editable
+and required steps, teams, SLAs), `reasoning.yaml` (model and thinking level per agent and profile), `guardrails.yaml` (run limits, prices, ticket budgets, graph policy; also editable
 at runtime through `PUT /api/guardrails`), `vendors.yaml` (vendors, windows, prices) and `golden.yaml` (evaluation).
 
 ## How a message is handled
@@ -102,6 +104,17 @@ message (+ photo) → intake → vision agent → classifier → triage agent �
 
 Operator questions go straight to the investigator and open no case. A vendor drop-out releases the money, books a
 replacement (never the same vendor again), tells the supervisor and updates the guest.
+
+## Speed, cost and metrics
+
+Each agent runs on the model its job needs, set by a reasoning profile (`REASONING`, default `balanced`): the small
+model reads, routes tool calls and writes; the main model plans (money, compensation, hand-over) and reads photos.
+When TypeSafe Jev is confident about a guest's first message, the triage model is skipped. Measured live on the same
+four messages: `standard` 23.5 s and $0.0082 per message, `balanced` 10.2 s and $0.0028, `fast` 5.9 s and $0.0019.
+
+Every model call records latency, model and tool time, model requests, time to first response and tokens per second
+(event log and Phoenix spans); every run records the time per stage. `GET /api/metrics/inference` summarises recent
+runs, and `make bench` compares profiles live. Details: `docs/AGENTIC_SYSTEM.md`, "Models, latency and metrics".
 
 ## Code layout
 
@@ -136,7 +149,8 @@ prune and restore nodes from the dashboard.
 
 | Command             | What                                                                          |
 | ------------------- | ----------------------------------------------------------------------------- |
-| `make test`         | 64 tests: domain rules, pipeline end to end, API, layer rules (no keys)       |
+| `make test`         | 72 tests: domain rules, pipeline end to end, API, layer rules (no keys)       |
+| `make bench`        | live latency, throughput and cost per reasoning profile (`PROFILES=`, `REPEAT=`) |
 | `make lint`         | ruff check and format check                                                   |
 | `make eval-offline` | 12 golden scenarios on the deterministic path (score 0.917 today)             |
 | `make eval`         | the golden set against the running stack with models; results go to Phoenix   |

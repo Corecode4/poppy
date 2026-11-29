@@ -1,13 +1,22 @@
-"""Stage 2: fast classifier, then the triage agent; decide case type and priority."""
+"""Stage 2: fast classifier, then the triage agent; decide case type and priority.
+
+Jev fast path: when the reasoning profile allows it and Jev (a typed-decision model, about a second) is confident
+about a first message, the triage model is skipped. Jev already returns the case type and the urgency; the triage
+agent would add facts, a vulnerable-guest flag and the link to an open case. So the fast path is taken only when
+the guest has no open case (nothing to link), and a booking with children counts as a vulnerable guest (priority
+can only go up). Everything after triage (playbook, guards, investigator, planner) runs as usual.
+"""
 
 import asyncio
 
-from case_brain.agents.classifier import classify
+from case_brain.agents import models
+from case_brain.agents.classifier import Category, classify
 from case_brain.agents.runner import parse
 from case_brain.agents.schemas import Triage
 from case_brain.application import memory
 from case_brain.application.pipeline.context import RunContext
 from case_brain.application.pipeline.state import GuestCase
+from case_brain.config import SETTINGS
 from case_brain.domain.priority import decide_priority
 from case_brain.infrastructure.observability import tracing
 
@@ -42,6 +51,10 @@ async def triage(ctx: RunContext, case: GuestCase, open_cases: list[dict]) -> No
         or "none"
     )
     result: Triage | None = None
+    fast = jev_fast_path(cat, case.guest_open_cases)
+    if fast and SETTINGS.use_llm:
+        _decide_from_jev(ctx, case, fast)
+        return
     if ctx.may_call("triage_agent"):
         ctx.emit("agent.started", "triage_agent", "Triage agent checks the category and extracts facts", {})
         with tracing.stage("triage"):
@@ -71,4 +84,34 @@ async def triage(ctx: RunContext, case: GuestCase, open_cases: list[dict]) -> No
         "triage_agent" if result else "triage(fallback)",
         f"{case.case_type}, {case.priority}" + (" (model)" if result else " (classifier + playbook)"),
         {"triage": result.model_dump() if result else None, "priority_reason": case.priority_reason},
+    )
+
+
+def jev_fast_path(cat: Category, guest_open_cases: list[dict]) -> str:
+    """Why the triage model can be skipped, or "" when it has to run."""
+    threshold = SETTINGS.jev_fast_confidence
+    if not (models.profile().jev_fast_triage and threshold > 0):
+        return ""
+    if not cat.method.startswith("jev") or cat.case_type == "question" or not cat.urgency:
+        return ""
+    if cat.confidence < threshold or guest_open_cases:
+        return ""
+    return f"Jev is {cat.confidence:.0%} sure ({cat.case_type}, {cat.urgency}) and the guest has no open case"
+
+
+def _decide_from_jev(ctx: RunContext, case: GuestCase, why: str) -> None:
+    cat = case.category
+    case.case_type = cat.case_type
+    case.priority, case.priority_reason = decide_priority(
+        case.case_type,
+        case.text,
+        jev_urgency=cat.urgency,
+        triage_urgency=None,
+        vulnerable_guest=bool(case.reservation.get("children")),
+    )
+    ctx.emit(
+        "agent.output",
+        "triage(jev)",
+        f"{case.case_type}, {case.priority} (Jev fast path, triage model skipped)",
+        {"triage": None, "priority_reason": case.priority_reason, "fast_path": "jev", "why": why},
     )
