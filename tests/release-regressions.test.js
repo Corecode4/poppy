@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createApp } from '../server/app.js';
+import { createAutomation } from '../server/automation.js';
+import { openDatabase } from '../server/database.js';
+
+test('a clean server boots and keeps worker polling and CRM history scoped', async () => {
+  const { app, db, automation } = await createApp({ DB_PATH: ':memory:', POPPY_OFFICE_EMAIL: 'office@poppy.test' }, {
+    serverless: true, openDatabase
+  });
+  const http = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => http.once('listening', resolve));
+  try {
+    const base = 'http://127.0.0.1:' + http.address().port;
+    const query = sql => db.prepare(sql);
+    const now = Date.now();
+    const auth = handle => ({ Cookie: 'poppy_session=' + handle });
+    for (const handle of ['office','worker','other']) {
+      await query('INSERT INTO users (id,email,handle,allow_ai) VALUES (?,?,?,1)').run(handle, handle + '@poppy.test',handle);
+      const hash = createHash('sha256').update(handle).digest('hex');
+      await query('INSERT INTO sessions VALUES (?,?,?)').run(hash,handle,now+60000);
+    }
+    assert.deepEqual(await (await fetch(base+'/api/health')).json(), { ok:true });
+    assert.equal((await fetch(base+'/')).status,200);
+    assert.equal((await fetch(base+'/poppy.html')).status,401);
+    assert.equal((await fetch(base+'/poppy.html',{headers:auth('office')})).status,200);
+    const writeCase = (id, owner, worker, status, updated) => query('INSERT INTO poppy_issues VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id,owner,'BER-204','Guest',null,'Sink leaking','Plumbing',worker,'normal',status,null,null,now,updated);
+    await writeCase('current','office','worker','waiting',now);
+    await writeCase('legacy unassigned','office',null,'waiting',now);
+    await writeCase('unclaimed','poppy_public_pending',null,'waiting',now);
+    await query('INSERT INTO poppy_worker_routes (owner_id,role,handle) VALUES (?,?,?)').run('office','Plumbing','worker');
+    const note = query('INSERT INTO poppy_updates VALUES (?,?,?,?,?,?)');
+    await note.run('visible','current','worker','guest_message','Keep this note',now);
+    for (let i=0; i<120; i++) await note.run('private'+i,'current','office','office-note','Private note',now+i+1);
+    for (let i=0; i<25; i++) await writeCase('completed'+i,'office','worker','done',now+i+1);
+    const scope = await fetch(base+'/api/poppy/snapshot?scope=worker',{headers:auth('worker')});
+    const worker = await scope.json();
+    assert.match(scope.headers.get('cache-control'), /no-store/);
+    assert.equal(worker.issues[0].id,'current');
+    assert.equal(worker.issues.length,20);
+    assert.deepEqual(worker.updates.map(item=>item.id),['visible']);
+    assert.equal((await (await fetch(base+'/api/poppy/snapshot',{headers:auth('worker')})).json()).updates.length,1);
+    assert.equal((await (await fetch(base+'/api/poppy/snapshot',{headers:auth('other')})).json()).updates.length,0);
+    const office = await (await fetch(base+'/api/poppy/snapshot',{headers:auth('office')})).json();
+    assert.equal(office.issues.find(x=>x.id==='legacy unassigned').workerHandle,'worker');
+    assert.ok(office.jobs.some(x=>x.issue_id==='unclaimed' && x.kind==='dispatch'));
+    assert.equal(office.updates.length,100);
+    const poll = () => fetch(base+'/api/calls/incoming?presence=1',{headers:auth('worker')}).then(res=>res.json());
+    assert.deepEqual(await poll(), { calls:[], presence:true });
+    const presence = () => query('SELECT seen_at FROM poppy_presence WHERE handle=?').get('worker');
+    const first = await presence();
+    await new Promise(resolve=>setTimeout(resolve,10));
+    await poll();
+    assert.deepEqual(await presence(),first);
+  } finally {
+    automation.stop();
+    await new Promise(resolve=>http.close(resolve));
+    db.close();
+  }
+});
+
+test('late dispatch cannot revive a job already closed by guest feedback', async () => {
+  const { db, automation: initial } = await createApp({ DB_PATH: ':memory:' }, { serverless:true, openDatabase });
+  initial.stop();
+  try {
+    await db.prepare('INSERT INTO poppy_issues VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run('case','office','BER-204','Guest',null,'Sink leaking','Plumbing','worker','normal','waiting',null,null,0,0);
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const automation = await createAutomation(db, { async dial() {
+      entered.resolve();
+      await release.promise;
+      return { state:'ringing', call:{ id:'late', status:'ringing' } };
+    } }, { intervalMs:0 });
+    await automation.enqueue('case');
+    const inFlight = automation.tick();
+    await entered.promise;
+    try { await automation.guestFeedback('case','resolved','The guest says it is fixed.'); }
+    finally { release.resolve(); await inFlight; }
+    const job = await db.prepare('SELECT state,last_result,call_id FROM poppy_automation_jobs WHERE issue_id=?').get('case');
+    assert.equal(job.state,'done');
+    assert.equal(job.last_result,'guest_confirmed');
+    assert.equal(job.call_id,null);
+    assert.equal(await db.prepare("SELECT 1 FROM poppy_updates WHERE kind='call_attempt'").get(),undefined);
+  } finally { db.close(); }
+});

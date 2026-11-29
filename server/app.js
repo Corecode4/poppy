@@ -88,13 +88,6 @@ app.get('/api/health', async (_req, res, next) => {
   catch (error) { next(error); }
 });
 app.get('/api/status', (_req, res) => res.json({ gradium: { enabled: gradium.enabled } }));
-app.get('/api/platform/readiness', auth.requireUser, (req, res) => {
-  const officeEmail = String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase();
-  if (!officeEmail || req.user.email !== officeEmail) {
-    return res.status(403).json({ error: 'Office access required.' });
-  }
-  return res.set('Cache-Control', 'no-store').json(foundation.getReadinessReport());
-});
 app.use('/api/native-workers', nativeWorkers);
 app.use('/api/native-workers', nativePush.router);
 app.use('/api/poppy', ops);
@@ -111,5 +104,5 @@ app.use((error, _req, res, _next) => {
   res.status(error.status || 500).json({ error: error.status ? error.message : 'Poppy could not complete this request.' });
 });
 
-return { app, automation, db, foundation };
+return { app, automation, db };
 }

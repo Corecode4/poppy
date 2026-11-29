@@ -18,7 +18,11 @@ function render() {
   $('liveOpsNote').textContent = `Shared service records for @${snapshot.user.handle} · updates every 10 seconds`;
   $('liveOps').innerHTML = issues.slice(0,5).map(service).join('') || '<div class="empty">No service records yet. Public reports will appear here.</div>';
   $('overviewServices').innerHTML = issues.slice(0,4).map(service).join('') || '<div class="empty">No requests yet.</div>';
-  const groups = [...new Map(issues.map((i) => [i.propertyCode,i])).values()];
+  const latestByProperty = new Map();
+  for (const issue of issues) {
+    if (!latestByProperty.has(issue.propertyCode)) latestByProperty.set(issue.propertyCode, issue);
+  }
+  const groups = [...latestByProperty.values()];
   $('metricProperties').textContent = groups.length;
   $('propertyPulse').innerHTML = groups.slice(0,3).map((i) => `<div class="service"><div class="service-icon">⌂</div><div><div class="service-title">${esc(i.propertyCode)}</div><div class="service-meta">${esc(i.problem)}</div></div>${tag(i)}</div>`).join('') || '<div class="empty">No properties with open records.</div>';
   $('activityFeed').innerHTML = snapshot.updates.slice(0,5).map((u) => `<div class="activity-item"><div class="timeline-mark">✳</div><div><strong>${esc(u.kind.replaceAll('_',' '))}</strong><p>${esc(u.body)}</p><time>${new Date(u.createdAt).toLocaleString()}</time></div></div>`).join('') || '<div class="empty">Activity appears when cases move.</div>';
@@ -55,7 +59,19 @@ function render() {
   window.PoppyCalendar?.renderIssues(issues);
   $('workerGrid').innerHTML = roles.map((role) => { const route = snapshot.routes.find((r) => r.role === role); return `<div class="worker"><div class="avatar">✳</div><div><strong>${esc(role)}</strong><small>${route ? '@' + esc(route.handle) + (route.backupHandle ? ' · backup @' + esc(route.backupHandle) : ' · no backup') : 'No username assigned'}</small></div><button class="mini-btn" data-route="${esc(role)}">Edit routing</button></div>`; }).join('');
 }
-async function refresh() { snapshot = await api('/snapshot'); render(); if ($('view-workers').classList.contains('active')) void renderNativeWorkers(); }
+let refreshSequence = 0, renderedSnapshot = '', polling = false;
+async function refresh() {
+  const sequence = ++refreshSequence;
+  const data = await api('/snapshot');
+  if (sequence !== refreshSequence) return;
+  const serialized = JSON.stringify(data);
+  if (renderedSnapshot !== serialized) {
+    snapshot = data;
+    renderedSnapshot = serialized;
+    render();
+  }
+  if ($('view-workers').classList.contains('active')) void renderNativeWorkers();
+}
 function openView(name) { document.querySelectorAll('.section-view').forEach((v) => v.classList.toggle('active',v.id === 'view-' + name)); document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('active',b.dataset.view === name)); $('crumbName').textContent = name === 'schedule' ? 'Calendar' : name[0].toUpperCase() + name.slice(1); $('pageTitle').textContent = ({overview:'Property operations',properties:'Properties',requests:'Guest issues',calls:'Username calls',workers:'Worker roles',schedule:'Operations calendar'})[name]; window.scrollTo({top:0,behavior:'smooth'}); if (name === 'workers') void renderNativeWorkers(); }
 document.querySelectorAll('.nav button').forEach((b) => b.onclick = () => openView(b.dataset.view)); document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => openView(b.dataset.go));
 document.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => $(b.dataset.close).close());
@@ -214,4 +230,11 @@ $('officeLogout').onclick = async event => {
 window.addEventListener('pageshow', event => { if (event.persisted) window.location.reload(); });
 $('notifyBtn').onclick = () => toast(`${snapshot.updates.filter((u) => u.kind === 'followup_due').length} follow-up reminders in the CRM.`);
 $('today').textContent = new Date().toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
-void refresh().catch((error) => toast(error.message)); setInterval(() => { if (!document.hidden) void refresh().catch(() => {}); },10000);
+void refresh().catch(error => toast(error.message));
+setInterval(async () => {
+  if (document.hidden || polling) return;
+  polling = true;
+  try { await refresh(); }
+  catch { /* Keep the last successful dashboard visible. */ }
+  finally { polling = false; }
+}, 10000);

@@ -32,6 +32,8 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
     CREATE INDEX IF NOT EXISTS poppy_issues_owner ON poppy_issues(owner_id, updated_at);
     CREATE INDEX IF NOT EXISTS poppy_issues_worker ON poppy_issues(worker_handle, updated_at);
     CREATE INDEX IF NOT EXISTS poppy_issues_guest ON poppy_issues(guest_handle, updated_at);
+    CREATE INDEX IF NOT EXISTS poppy_issues_unassigned ON poppy_issues(owner_id,role)
+      WHERE worker_handle IS NULL AND state='waiting';
     CREATE TABLE IF NOT EXISTS poppy_updates (
       id TEXT PRIMARY KEY, issue_id TEXT NOT NULL, audience TEXT NOT NULL,
       kind TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL
@@ -68,30 +70,51 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
   router.use(auth.requireUser);
   router.get("/snapshot", async (req, res, next) => {
     try {
-      if (env.POPPY_OFFICE_EMAIL && req.user.email?.toLowerCase() === env.POPPY_OFFICE_EMAIL.trim().toLowerCase()) {
-        const claimed = await all("SELECT id,next_followup_at FROM poppy_issues WHERE owner_id='poppy_public_pending'");
-        await run("UPDATE poppy_issues SET owner_id=? WHERE owner_id='poppy_public_pending'", req.user.id);
-        for (const issue of claimed) await automation.enqueue?.(issue.id, 'followup', issue.next_followup_at || Date.now());
-        const pendingRoutes = await all("SELECT id,role FROM poppy_issues WHERE owner_id=? AND worker_handle IS NULL AND role IS NOT NULL", req.user.id);
-        for (const issue of pendingRoutes) {
-          const route = await one("SELECT handle FROM poppy_worker_routes WHERE owner_id=? AND role=?", req.user.id, issue.role);
-          if (route) {
-            await run("UPDATE poppy_issues SET worker_handle=? WHERE id=?", route.handle, issue.id);
-            await automation.enqueue?.(issue.id, 'dispatch');
+      const workerView = req.query.scope === 'worker';
+      const { id, handle, email } = req.user;
+      if (!workerView && env.POPPY_OFFICE_EMAIL && email?.toLowerCase() === env.POPPY_OFFICE_EMAIL.trim().toLowerCase()) {
+        const assignable = `FROM poppy_issues i JOIN poppy_worker_routes r ON r.owner_id=i.owner_id AND r.role=i.role
+          WHERE i.owner_id=? AND i.worker_handle IS NULL AND i.state='waiting'`;
+        const work = await one(`SELECT EXISTS(SELECT 1 FROM poppy_issues WHERE owner_id='poppy_public_pending') AS unclaimed,
+          EXISTS(SELECT 1 ${assignable}) AS assignable`, id);
+        if (work.unclaimed || work.assignable) await db.transaction(async () => {
+          if (work.assignable) {
+            const assignments = await all(`WITH matched AS MATERIALIZED (SELECT i.id,r.handle ${assignable})
+              UPDATE poppy_issues SET worker_handle=(SELECT handle FROM matched WHERE matched.id=poppy_issues.id)
+              WHERE id IN (SELECT id FROM matched) RETURNING id`, id);
+            for (const { id: issueId } of assignments) await automation.enqueue?.(issueId, 'dispatch');
           }
-        }
+          if (work.unclaimed) {
+            const claimed = await all(`UPDATE poppy_issues SET owner_id=?
+              WHERE owner_id='poppy_public_pending' RETURNING id,state,next_followup_at`, id);
+            for (const issue of claimed) {
+              if (issue.state === 'done') continue;
+              await automation.enqueue?.(issue.id, 'dispatch');
+              await automation.enqueue?.(issue.id, 'followup', issue.next_followup_at || Date.now());
+            }
+          }
+        });
       }
-      const issues = await all(`SELECT i.*, EXISTS(SELECT 1 FROM poppy_issue_images p WHERE p.issue_id=i.id) AS has_image,
+      const visibleIssues = workerView ? 'i.worker_handle=?' : '(i.owner_id=? OR i.worker_handle=? OR i.guest_handle=?)';
+      const issueParams = workerView ? [handle] : [id, handle, handle];
+      const issuesQuery = all(`SELECT i.*, EXISTS(SELECT 1 FROM poppy_issue_images p WHERE p.issue_id=i.id) AS has_image,
         (SELECT scheduled_at FROM poppy_task_schedule s WHERE s.issue_id=i.id) AS task_scheduled_at
-        FROM poppy_issues i WHERE owner_id=? OR worker_handle=? OR guest_handle=? ORDER BY updated_at DESC`, req.user.id, req.user.handle, req.user.handle);
-      const routes = await all("SELECT role,handle,backup_handle AS backupHandle FROM poppy_worker_routes WHERE owner_id=? ORDER BY role", req.user.id);
-      const ids = issues.map((issue) => issue.id);
-      const updates = ids.length ? await all(`SELECT * FROM poppy_updates WHERE issue_id IN (${ids.map(() => "?").join(",")}) ORDER BY created_at DESC LIMIT 100`, ...ids) : [];
-      const visible = updates.filter((update) => {
-        const issue = issues.find((item) => item.id === update.issue_id);
-        return issue && (issue.owner_id === req.user.id || (update.audience === "worker" && issue.worker_handle === req.user.handle) || (update.audience === "guest" && issue.guest_handle === req.user.handle));
-      });
-      const jobs = await automation.jobs?.(req.user.id) || [];
+        FROM poppy_issues i WHERE ${visibleIssues}
+        ORDER BY ${workerView ? "i.state='done', " : ''}i.updated_at DESC, i.id${workerView ? ' LIMIT 20' : ''}`, ...issueParams);
+      const updatesQuery = workerView
+        ? all(`SELECT u.* FROM poppy_updates u JOIN (
+            SELECT id FROM poppy_issues WHERE worker_handle=? ORDER BY state='done',updated_at DESC,id LIMIT 20
+          ) i ON i.id=u.issue_id WHERE u.audience='worker' AND u.kind='guest_message'
+          ORDER BY u.created_at DESC,u.rowid DESC LIMIT 100`, handle)
+        : all(`SELECT u.* FROM poppy_updates u JOIN poppy_issues i ON i.id=u.issue_id
+          WHERE i.owner_id=? OR (i.worker_handle=? AND u.audience='worker') OR (i.guest_handle=? AND u.audience='guest')
+          ORDER BY u.created_at DESC,u.rowid DESC LIMIT 100`, id, handle, handle);
+      const [issues, visible, routes, jobs] = await Promise.all([
+        issuesQuery, updatesQuery,
+        workerView ? [] : all("SELECT role,handle,backup_handle AS backupHandle FROM poppy_worker_routes WHERE owner_id=? ORDER BY role", id),
+        workerView ? [] : automation.jobs?.(id) || []
+      ]);
+      res.set('Cache-Control', 'private, no-store');
       res.json({ user: { handle: req.user.handle }, issues: issues.map((issue) => ({ ...view(issue), canUpdateGuest: issue.owner_id === req.user.id })), routes, jobs, updates: visible.map((u) => ({ id: u.id, issueId: u.issue_id, audience: u.audience, kind: u.kind, body: u.body, createdAt: u.created_at })) });
     } catch (error) { next(error); }
   });
@@ -137,9 +160,9 @@ export async function createPoppyOps(db, auth, env = {}, automation = {}) {
         await addUpdate(id, "office", "created", `Guest issue recorded for ${propertyCode}. ${role ? `Suggested role: ${role}.` : "Role needs review."}`, now);
         if (route?.handle) await addUpdate(id, "worker", "assigned", `New ${role} task at ${propertyCode}: ${problem}`, now);
         if (guestHandle) await addUpdate(id, "guest", "received", `We received your report for ${propertyCode} and are arranging the right worker.`, now);
+        await automation.enqueue?.(id, 'dispatch');
+        await automation.enqueue?.(id, 'followup', nextFollowupAt);
       });
-      await automation.enqueue?.(id, 'dispatch');
-      await automation.enqueue?.(id, 'followup', nextFollowupAt);
       res.status(201).json({ issue: { ...view(await one("SELECT * FROM poppy_issues WHERE id=?", id)), hasImage: Boolean(imageMatch) } });
     } catch (error) { next(error); }
   });

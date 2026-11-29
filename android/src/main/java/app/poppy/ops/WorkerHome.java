@@ -71,7 +71,9 @@ public final class WorkerHome extends Activity {
     private String visitTime;
     private volatile String session = "";
     private boolean foreground;
+    private boolean legacyPresence;
     private boolean loadingCall;
+    private boolean loadingTasks;
     private boolean signingIn;
     private boolean voicePlaying;
     private boolean gettingToken;
@@ -122,10 +124,7 @@ public final class WorkerHome extends Activity {
         assignment = label(workspace, "", 18);
         callControls = column(workspace);
         taskList = column(workspace);
-        button(workspace, "Sign out", () -> task(() -> {
-            request("/api/native-workers/device/disable", new JSONObject());
-            runOnUiThread(this::signOut);
-        }));
+        button(workspace, "Sign out", this::signOutFromWorkspace);
 
         if (!session.isEmpty()) enterWorkspace();
         receiveIntent(getIntent());
@@ -306,38 +305,53 @@ public final class WorkerHome extends Activity {
     }
 
     private void refreshTasks() {
-        if (session.isEmpty()) return;
+        if (session.isEmpty() || loadingTasks) return;
+        loadingTasks = true;
+        final String currentSession = session;
         task(() -> {
-            JSONObject snapshot = request("/api/poppy/snapshot", null);
-            JSONArray issues = snapshot.optJSONArray("issues");
-            JSONArray updates = snapshot.optJSONArray("updates");
-            runOnUiThread(() -> {
-                taskList.removeAllViews();
-                label(taskList, "Assigned tasks", 20);
-                for (int i = 0; issues != null && i < Math.min(issues.length(), 20); i++) {
-                    JSONObject issue = issues.optJSONObject(i);
-                    label(taskList, issue.optString("propertyCode") + " · " + issue.optString("problem"), 16);
-                    for (int index = 0; updates != null && index < updates.length(); index++) {
-                        JSONObject update = updates.optJSONObject(index);
-                        if ("guest_message".equals(update.optString("kind")) &&
-                                issue.optString("id").equals(update.optString("issueId"))) {
-                            label(taskList, update.optString("body"), 15);
+            try {
+                JSONObject snapshot = request("/api/poppy/snapshot?scope=worker", null);
+                JSONArray issues = snapshot.optJSONArray("issues");
+                JSONArray updates = snapshot.optJSONArray("updates");
+                runOnUiThread(() -> {
+                    if (!currentSession.equals(session) || isDestroyed()) return;
+                    taskList.removeAllViews();
+                    label(taskList, "Assigned tasks", 20);
+                    for (int i = 0; issues != null && i < Math.min(issues.length(), 20); i++) {
+                        JSONObject issue = issues.optJSONObject(i);
+                        label(taskList, issue.optString("propertyCode") + " · " + issue.optString("problem"), 16);
+                        for (int index = 0; updates != null && index < updates.length(); index++) {
+                            JSONObject update = updates.optJSONObject(index);
+                            if ("guest_message".equals(update.optString("kind")) &&
+                                    issue.optString("id").equals(update.optString("issueId"))) {
+                                label(taskList, update.optString("body"), 15);
+                            }
                         }
                     }
-                }
-                if (issues == null || issues.length() == 0) label(taskList, "No assigned tasks yet.", 15);
-            });
+                    if (issues == null || issues.length() == 0) label(taskList, "No assigned tasks yet.", 15);
+                });
+            } finally {
+                runOnUiThread(() -> loadingTasks = false);
+            }
         });
     }
 
     private void refreshIncoming() {
         if (loadingCall || session.isEmpty()) return;
         loadingCall = true;
+        final String currentSession = session;
         io.execute(() -> {
             try {
-                request("/api/events", null);
-                JSONArray calls = request("/api/calls/incoming", null).optJSONArray("calls");
-                runOnUiThread(() -> displayIncoming(calls));
+                if (legacyPresence) request("/api/events", null, currentSession);
+                JSONObject result = request("/api/calls/incoming?presence=1", null, currentSession);
+                if (!legacyPresence && !result.optBoolean("presence")) {
+                    legacyPresence = true;
+                    request("/api/events", null, currentSession);
+                }
+                JSONArray calls = result.optJSONArray("calls");
+                runOnUiThread(() -> {
+                    if (foreground && !isDestroyed() && currentSession.equals(session)) displayIncoming(calls);
+                });
             } catch (Exception error) { report(error); }
             finally { runOnUiThread(() -> loadingCall = false); }
         });
@@ -379,7 +393,7 @@ public final class WorkerHome extends Activity {
             voicePlaying = true;
             getSystemService(NotificationManager.class).cancel(id,1);
             callControls.removeAllViews();
-            String instructions = selected.optString("instructions");
+            String instructions = selected.isNull("question") ? selected.optString("instructions") : selected.optString("question");
             assignment.setText(instructions);
             replyBox = new EditText(this);
             replyBox.setHint("Type your update");
@@ -474,6 +488,22 @@ public final class WorkerHome extends Activity {
         assignment.setText(message);
     }
 
+    private void signOutFromWorkspace() {
+        final String previous = session;
+        signOut();
+        if (previous.isEmpty()) return;
+        io.execute(() -> {
+            try {
+                request("/api/native-workers/device/disable", new JSONObject(), previous);
+            } catch (Exception unavailable) {
+                // Local notifications are already disabled on this phone.
+            } finally {
+                try { request("/api/auth/logout", new JSONObject(), previous); }
+                catch (Exception unavailable) { android.util.Log.w("Poppy", "Could not revoke worker session."); }
+            }
+        });
+    }
+
     private void signOut() {
         session = "";
         getSharedPreferences("poppy_worker", MODE_PRIVATE).edit().remove("session").putBoolean("callAlerts", false).apply();
@@ -538,11 +568,15 @@ public final class WorkerHome extends Activity {
     }
 
     private JSONObject request(String path, JSONObject body) throws Exception {
+        return request(path, body, session);
+    }
+
+    private JSONObject request(String path, JSONObject body, String cookie) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(BuildConfig.ORIGIN + path).openConnection();
         connection.setConnectTimeout(6000);
         connection.setReadTimeout(15000);
         connection.setInstanceFollowRedirects(false);
-        if (!session.isEmpty()) connection.setRequestProperty("Cookie", session);
+        if (!cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
         connection.setRequestProperty("Accept","application/json");
         try {
             if (body != null) {
@@ -555,8 +589,9 @@ public final class WorkerHome extends Activity {
             }
             int status = connection.getResponseCode();
             String setCookie = connection.getHeaderField("Set-Cookie");
-            if (setCookie != null && setCookie.startsWith("poppy_session=")) {
-                session = setCookie.split(";", 2)[0];
+            String received = setCookie == null ? "" : setCookie.split(";", 2)[0];
+            if (path.equals("/api/native-workers/verify") && received.matches("poppy_session=[A-Za-z0-9_-]{43}")) {
+                session = received;
                 getSharedPreferences("poppy_worker", MODE_PRIVATE).edit().putString("session", session).apply();
             }
             JSONObject result;

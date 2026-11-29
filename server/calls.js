@@ -29,6 +29,11 @@ export async function createCalls(db, auth, push = null, { timezone } = {}) {
     const row = await one('SELECT seen_at FROM poppy_presence WHERE handle=?', handle);
     return Boolean(row && Date.now() - Number(row.seen_at) < 15000);
   };
+  async function recordPresence(handle) {
+    const now = Date.now();
+    await run(`INSERT INTO poppy_presence VALUES (?,?) ON CONFLICT(handle) DO UPDATE SET seen_at=excluded.seen_at
+      WHERE poppy_presence.seen_at<=excluded.seen_at-6000`, handle, now);
+  }
   async function emit(handle, payload) {
     await run('INSERT INTO poppy_call_events(handle,payload,created_at) VALUES (?,?,?)', handle, JSON.stringify(payload), Date.now());
   }
@@ -40,7 +45,8 @@ export async function createCalls(db, auth, push = null, { timezone } = {}) {
       handle: outgoing ? call.to_handle : call.from_handle,
       direction: outgoing ? 'outgoing' : 'incoming', status: call.status,
       instructions: outgoing || accepted ? call.instructions : null,
-      language: 'en', summary: call.summary || null
+      language: 'en', summary: call.summary || null,
+      question: outgoing || !accepted ? null : call.question || null
     };
   }
   async function announce(call) {
@@ -81,19 +87,18 @@ export async function createCalls(db, auth, push = null, { timezone } = {}) {
     }
     return { state: 'ringing', call };
   }
-  async function expire(callId) {
-    const call = await one('SELECT * FROM poppy_calls WHERE id=?', callId);
+  async function expire(callId, observedCall) {
+    const call = observedCall || await one('SELECT * FROM poppy_calls WHERE id=?', callId);
     if (!call || !['ringing','accepted'].includes(call.status)) return false;
     const next = call.status === 'ringing' ? 'missed' : 'no_feedback';
-    const changed = await run('UPDATE poppy_calls SET status=?,updated_at=? WHERE id=? AND status=?', next, Date.now(), call.id, call.status);
+    const changed = await run('UPDATE poppy_calls SET status=?,updated_at=? WHERE id=? AND status=? AND updated_at=?', next, Date.now(), call.id, call.status, call.updated_at);
     if (!changed.changes) return false;
     call.status = next; await announce(call);
     return true;
   }
   router.get('/events', auth.requireUser, async (req, res, next) => {
     try {
-      const now = Date.now();
-      await run('INSERT INTO poppy_presence VALUES (?,?) ON CONFLICT(handle) DO UPDATE SET seen_at=excluded.seen_at', req.user.handle, now);
+      await recordPresence(req.user.handle);
       const after = Math.max(0, Number(req.query.after) || 0);
       const events = await all('SELECT id,payload FROM poppy_call_events WHERE handle=? AND id>? ORDER BY id LIMIT 100', req.user.handle, after);
       const cursor = events.length ? Number(events.at(-1).id) : after;
@@ -102,8 +107,11 @@ export async function createCalls(db, auth, push = null, { timezone } = {}) {
   });
   router.get('/calls/incoming', auth.requireUser, async (req, res, next) => {
     try {
-      const calls = await all("SELECT * FROM poppy_calls WHERE to_handle=? AND status IN ('ringing','accepted') ORDER BY created_at DESC LIMIT 5", req.user.handle);
-      res.json({ calls: calls.map((call) => view(call, req.user.handle)) });
+      if (req.query.presence === '1') await recordPresence(req.user.handle);
+      res.set('Cache-Control', 'private, no-store');
+      const calls = await all(`SELECT c.*, d.question FROM poppy_calls c LEFT JOIN poppy_call_dialogue d ON c.id=d.call_id
+        WHERE c.to_handle=? AND c.status IN ('ringing','accepted') ORDER BY c.created_at DESC LIMIT 5`, req.user.handle);
+      res.json({ calls: calls.map(call => view(call, req.user.handle)), presence: req.query.presence === '1' });
     } catch (error) { next(error); }
   });
   router.post('/lookup', auth.requireUser, async (req, res, next) => {

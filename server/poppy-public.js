@@ -76,9 +76,11 @@ export async function createPoppyPublic(db, gradium, env, automation = {}, push 
         await run("INSERT INTO poppy_updates VALUES (?,?,?,?,?,?)", randomUUID(), id, "office", "created", `Public report ${reference} received for ${propertyCode}.`, now);
         await run("INSERT INTO poppy_updates VALUES (?,?,?,?,?,?)", randomUUID(), id, "guest", "received", `We received your report for ${propertyCode}. Keep your case reference to check updates.`, now);
         if (route?.handle) await run("INSERT INTO poppy_updates VALUES (?,?,?,?,?,?)", randomUUID(), id, "worker", "assigned", `New ${role} task at ${propertyCode}: ${problem}`, now);
+        if (office) {
+          await automation.enqueue?.(id, 'dispatch');
+          await automation.enqueue?.(id, 'followup', now + (urgency === "urgent" ? 30 : 240) * 60000);
+        }
       });
-      if (office) await automation.enqueue?.(id, 'dispatch');
-      if (office) await automation.enqueue?.(id, 'followup', now + (urgency === "urgent" ? 30 : 240) * 60000);
       res.status(201).json({ reference, token, status: "Received", role: role || "Office review", officeConnected: Boolean(office) });
     } catch (error) { next(error); }
   });
