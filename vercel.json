@@ -1,11 +1,49 @@
 {
   "framework": null,
   "outputDirectory": "public",
-  "functions": { "api/office.js": { "includeFiles": "public/poppy.html" } },
+  "functions": {
+    "api/office.js": {
+      "includeFiles": "public/poppy.html"
+    },
+    "api/minute.js": {
+      "experimentalTriggers": [
+        {
+          "retryAfterSeconds": 30,
+          "topic": "poppy-followups",
+          "type": "queue/v2beta"
+        }
+      ]
+    }
+  },
   "routes": [
-    { "src": "/api/(.*)", "dest": "https://poppy-arbio-ops.netlify.app/api/$1" },
-    { "src": "/poppy\\.html", "dest": "/api/office" },
-    { "src": "/", "dest": "/poppy-app.html" },
-    { "handle": "filesystem" }
+    {
+      "src": "/api/minute",
+      "dest": "/api/minute.js"
+    },
+    {
+      "src": "/api/start-minute",
+      "dest": "/api/start-minute.js"
+    },
+    {
+      "src": "/api/(.*)",
+      "dest": "https://poppy-arbio-ops.netlify.app/api/$1"
+    },
+    {
+      "src": "/poppy\\.html",
+      "dest": "/api/office"
+    },
+    {
+      "src": "/",
+      "dest": "/poppy-app.html"
+    },
+    {
+      "handle": "filesystem"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/start-minute",
+      "schedule": "0 0 * * *"
+    }
   ]
 }

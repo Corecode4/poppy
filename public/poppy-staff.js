@@ -48,7 +48,8 @@ async function enableClosedAppCalls() {
   if (permission !== "granted") throw new Error("Allow Poppy notifications to receive closed-app calls.");
   const config = await api("/push/config");
   if (!config.enabled) throw new Error("Closed-app calls are not configured on this Poppy server.");
-  const registration = await navigator.serviceWorker.register("/poppy-sw.js", { scope: "/" });
+  await navigator.serviceWorker.register("/poppy-sw.js", { scope: "/" });
+  const registration = await navigator.serviceWorker.ready;
   const base64 = config.publicKey.replace(/-/g, "+").replace(/_/g, "/");
   const raw = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="));
   const key = Uint8Array.from(raw, (char) => char.charCodeAt(0));

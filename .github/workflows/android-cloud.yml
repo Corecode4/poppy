@@ -10,8 +10,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Enable Android hardware acceleration
         run: sudo chmod 666 /dev/kvm
-      - name: Verify the installed update on Android 15
+      - name: Verify the installed update and closed-app call on Android 15
         uses: reactivecircus/android-emulator-runner@0a638108440efd5c7f980e6ba145dbcdd8f32009
+        env:
+          POPPY_QA_OWNER: ${{ secrets.POPPY_QA_OWNER }}
+          POPPY_QA_WORKER: ${{ secrets.POPPY_QA_WORKER }}
         with:
           api-level: 35
           target: google_apis_playstore
@@ -19,4 +22,6 @@ jobs:
           profile: pixel_6
           disk-size: 3072M
           emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
-          script: bash tests/android/cloud-update.sh
+          script: |
+            bash tests/android/cloud-update.sh
+            timeout 210 node tests/android/closed-call.mjs
