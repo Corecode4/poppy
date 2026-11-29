@@ -1,7 +1,8 @@
 import { createApp } from '../../server/app.js';
+import { openRemoteDatabase } from '../../server/database-remote.js';
 
 export default async () => {
-  const { automation, db } = await createApp(process.env, { serverless: true });
+  const { automation, db } = await createApp(process.env, { serverless: true, openDatabase: openRemoteDatabase });
   try { await automation.tick(); }
   finally { automation.stop(); db.close(); }
 };

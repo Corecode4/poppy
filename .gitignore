@@ -4,3 +4,6 @@ data/
 test-results/
 *.log
 poppy-private-archive/
+
+# Local Netlify folder
+.netlify

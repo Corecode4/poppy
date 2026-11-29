@@ -2,8 +2,6 @@ import express from 'express';
 import helmet from 'helmet';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { openDatabase } from './database.js';
 import { createAuth } from './auth.js';
 import { createCalls } from './calls.js';
 import { createAutomation } from './automation.js';
@@ -11,8 +9,9 @@ import { createPush } from './push.js';
 import { createPoppyOps } from './poppy-ops.js';
 import { createPoppyPublic } from './poppy-public.js';
 
-const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
-export async function createApp(env = process.env, { serverless = false } = {}) {
+const root = resolve(process.cwd());
+export async function createApp(env = process.env, { serverless = false, openDatabase } = {}) {
+if (!openDatabase) throw new Error('Poppy database adapter is missing.');
 if (env.NODE_ENV === 'production' && (!env.POPPY_OFFICE_EMAIL || !env.POPPY_SETUP_TOKEN || !env.PUSH_PUBLIC_KEY || !env.PUSH_PRIVATE_KEY || !env.GRADIUM_API_KEY)) throw new Error('Poppy production credentials are incomplete.');
 if (env.NODE_ENV === 'production' && serverless && (!env.TURSO_DATABASE_URL || !env.TURSO_AUTH_TOKEN)) throw new Error('Poppy hosted database credentials are incomplete.');
 if (!serverless) mkdirSync(resolve(root, 'data'), { recursive: true });
