@@ -8,8 +8,9 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 # Copy only source files tracked by this repository. Local data and credentials never enter the build directory.
 $tracked = git -C $project ls-files
 if ($LASTEXITCODE -ne 0) { throw 'Could not list Poppy source files.' }
+$allowedEnvTemplates = @('.env.example', '.env.staging.example', '.env.production.example')
 foreach ($relative in $tracked) {
-  if ($relative -ne '.env.example' -and $relative -match '(^|/)(\.env($|\.)|data/|poppy-private-archive/|test-results/)') { throw "Private path is tracked: $relative" }
+  if (($allowedEnvTemplates -notcontains $relative) -and $relative -match '(^|/)(\.env($|\.)|data/|poppy-private-archive/|test-results/)') { throw "Private path is tracked: $relative" }
   $source = Join-Path $project $relative
   $target = Join-Path $stage $relative
   New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
