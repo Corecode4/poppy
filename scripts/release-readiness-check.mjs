@@ -62,7 +62,7 @@ const env = process.env;
 const configCheck = validatePlatformConfig(env);
 const providerTargets = {
   supabasePostgresConfigured: Boolean(env.DATABASE_URL && env.SUPABASE_URL && env.SUPABASE_ANON_KEY),
-  emailSenderConfigured: Boolean(env.RESEND_API_KEY?.trim() && env.POPPY_EMAIL_FROM?.trim()),
+  emailSenderConfigured: Boolean((env.RESEND_API_KEY?.trim() || env.BREVO_API_KEY?.trim()) && env.POPPY_EMAIL_FROM?.trim()),
   geminiConfigured: Boolean(env.GEMINI_API_KEY),
   geminiPaidTierVerified: String(env.GEMINI_PAID_TIER_VERIFIED || '').toLowerCase() === 'true',
   gradiumConfigured: Boolean(env.GRADIUM_API_KEY),

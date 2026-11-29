@@ -481,6 +481,51 @@ test('bounds halt runaway loops/token spikes and block unverified hallucinated s
     });
     assert.equal(boundedTokens.status, 'halted');
     assert.equal(boundedTokens.escalated, true);
+
+    // 4. Active complaint context is provided to the model under RLS and allows truthful reference-code confirmation
+    let capturedSystemInstruction = '';
+    const verifyModel = createScriptedModelClient([
+      (input) => {
+        capturedSystemInstruction = input.systemInstruction;
+        return {
+          modelName: 'gemini-3.5-flash-lite-mock',
+          mode: 'mock',
+          text: '',
+          functionCalls: [
+            {
+              id: 'v1',
+              name: 'verify_completion',
+              args: {
+                complaintId: a.complaint1Id,
+                verified: true,
+                evidenceNote: 'Tenant confirmed bathroom tap repair is complete and leak stopped.'
+              }
+            }
+          ],
+          usage: { inputTokens: 140, outputTokens: 40 }
+        };
+      },
+      {
+        text: 'Thank you! I recorded your completion verification for case P-ALP001.'
+      }
+    ]);
+    const verifiedRun = await runMasterAgent({
+      executor,
+      foundation,
+      modelClient: verifyModel,
+      actorUserId: a.tenant1UserId,
+      organizationId: a.id,
+      complaintId: a.complaint1Id,
+      language: 'en',
+      userMessage: 'The bathroom sink is fixed and tested.'
+    });
+    assert.match(capturedSystemInstruction, new RegExp(a.complaint1Id));
+    assert.match(capturedSystemInstruction, /P-ALP001/);
+    assert.equal(verifiedRun.status, 'completed');
+    assert.equal(verifiedRun.unverifiedClaimBlocked, false);
+    assert.equal(verifiedRun.toolOutcomes[0].toolName, 'verify_completion');
+    assert.equal(verifiedRun.toolOutcomes[0].status, 'succeeded');
+    assert.deepEqual(verifiedRun.toolOutcomes[0].referenceCodes, ['P-ALP001']);
   } finally {
     await executor.close();
   }

@@ -4,6 +4,7 @@ import express from 'express';
 import { openDatabase } from '../server/database.js';
 import { createAuth } from '../server/auth.js';
 import { createPoppyOps } from '../server/poppy-ops.js';
+import { createMailer } from '../server/email.js';
 
 test('Poppy production office setup and one-use worker invitation', async () => {
   const db = openDatabase({ DB_PATH: ':memory:' });
@@ -42,4 +43,27 @@ test('Poppy production office setup and one-use worker invitation', async () => 
     assert.equal((await post('/api/auth/password', { email: 'worker@poppy.test', password: 'wrong-password' })).status, 401);
     assert.equal((await post('/api/auth/password', { email: 'worker@poppy.test', password: 'worker-password-123' })).status, 200);
   } finally { if (server) await new Promise((resolve) => server.close(resolve)); db.close(); }
+});
+
+test('createMailer supports both Resend and Brevo transactional email adapters without leaking secrets', async () => {
+  assert.equal(createMailer({}), null);
+
+  const calls = [];
+  const fakeFetch = async (url, init) => {
+    calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+    return { ok: true, status: 200 };
+  };
+
+  const resend = createMailer({ RESEND_API_KEY: 're_test_123', POPPY_EMAIL_FROM: 'Poppy <ops@poppy.test>' }, fakeFetch);
+  assert.ok(resend);
+  await resend('user@example.test', 'Poppy code', '123456');
+  assert.equal(calls[0].url, 'https://api.resend.com/emails');
+  assert.deepEqual(calls[0].body.to, ['user@example.test']);
+
+  const brevo = createMailer({ BREVO_API_KEY: 'xkeysib_test_123', POPPY_EMAIL_FROM: 'Poppy Ops <ops@poppy.test>' }, fakeFetch);
+  assert.ok(brevo);
+  await brevo('worker@example.test', 'Poppy invite', 'Join link');
+  assert.equal(calls[1].url, 'https://api.brevo.com/v3/smtp/email');
+  assert.deepEqual(calls[1].body.sender, { name: 'Poppy Ops', email: 'ops@poppy.test' });
+  assert.deepEqual(calls[1].body.to, [{ email: 'worker@example.test' }]);
 });

@@ -179,8 +179,13 @@ public final class WorkerHome extends Activity {
     @SuppressWarnings("deprecation")
     private WindowInsets pad(LinearLayout target, WindowInsets insets) {
         int padding = dp(20);
-        target.setPadding(padding + insets.getSystemWindowInsetLeft(), dp(8) + insets.getSystemWindowInsetTop(),
-                padding + insets.getSystemWindowInsetRight(), padding + insets.getSystemWindowInsetBottom());
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+            target.setPadding(padding + bars.left, dp(8) + bars.top, padding + bars.right, padding + bars.bottom);
+        } else {
+            target.setPadding(padding + insets.getSystemWindowInsetLeft(), dp(8) + insets.getSystemWindowInsetTop(),
+                    padding + insets.getSystemWindowInsetRight(), padding + insets.getSystemWindowInsetBottom());
+        }
         return insets;
     }
 
@@ -640,6 +645,12 @@ public final class WorkerHome extends Activity {
         String id = activeCall;
         showReplyStatus("Listening. Pause when you finish.");
         speakReply.setText("Finish speaking");
+        scroll.post(() -> {
+            if (speakReply != null && callPanel.getVisibility() == View.VISIBLE) {
+                int targetY = Math.max(0, callPanel.getTop() + replyActions.getTop() - dp(12));
+                scroll.smoothScrollTo(0, targetY);
+            }
+        });
         audio.listen(text -> {
             if (!id.equals(activeCall)) return;
             speakReply.setText("Speak reply");

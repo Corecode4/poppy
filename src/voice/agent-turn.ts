@@ -29,7 +29,15 @@ export function createVoiceTurnHandler(pg: PostgresExecutor, foundation: Platfor
       const result = await runMasterAgent({ executor: pg, foundation, modelClient: provider.createModelClient(), actorUserId: actor.userId,
         organizationId: actor.organizationId, userMessage: text, language, complaintId: call.complaint_id,
         conversationId: session.sessionId, idempotencyKey: key });
-      return { replyText: result.reply, escalated: result.escalated };
+      const created = result.toolOutcomes.find(t => t.toolName === 'create_complaint' && t.status === 'succeeded');
+      const verified = result.toolOutcomes.find(t => t.toolName === 'verify_completion' && t.status === 'succeeded');
+      const linkedComplaintId = created?.entityIds[0] ?? verified?.entityIds[0] ?? call.complaint_id ?? null;
+      const linkedReferenceCode = created?.referenceCodes[0] ?? verified?.referenceCodes[0] ?? null;
+      if (created?.entityIds[0] && !call.complaint_id) {
+        await pg.query('UPDATE public.call_sessions SET complaint_id=$1,updated_at=now() WHERE id=$2 AND organization_id=$3 AND caller_user_id=$4 AND complaint_id IS NULL',
+          [created.entityIds[0], session.sessionId, actor.organizationId, actor.userId]);
+      }
+      return { replyText: result.reply, complaintId: linkedComplaintId, referenceCode: linkedReferenceCode, escalated: result.escalated };
     }
     if (actor.role !== 'tenant') return { replyText: language === 'de' ? 'Öffnen Sie Ihre zugewiesenen Aufgaben im Portal, um den Fortschritt zu melden.' : 'Open your assigned tasks in the portal to record progress.' };
     const complaint = call.complaint_id && await pg.asActor(actor.userId, async tx => (await tx.query<{

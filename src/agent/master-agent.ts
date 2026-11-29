@@ -8,7 +8,11 @@ import {
   estimateGeminiCostUsd,
   type AgentModelClient
 } from './gemini-client.ts';
-import { selectAgentHandler, type AgentHandlerKind } from './handlers.ts';
+import {
+  selectAgentHandler,
+  type AgentHandlerKind,
+  type VerifiedActiveComplaintContext
+} from './handlers.ts';
 import {
   ROLE_TOOL_ALLOWLIST,
   redactSecrets,
@@ -127,6 +131,34 @@ export async function runMasterAgent(req: MasterAgentRequest): Promise<MasterAge
     };
   }
 
+  // 1b. Resolve server-verified active complaint context (strictly under caller RLS scope)
+  let activeComplaint: VerifiedActiveComplaintContext | null = null;
+  if (req.complaintId) {
+    activeComplaint = await req.executor.asActor(actor.userId, async (tx) => {
+      const res = await tx.query<{
+        id: string;
+        reference_code: string;
+        title: string;
+        status: string;
+        version: number;
+      }>(
+        `SELECT id, reference_code, title, status, version
+         FROM public.complaints
+         WHERE id = $1 AND organization_id = $2`,
+        [req.complaintId, actor.organizationId]
+      );
+      const row = res.rows[0];
+      if (!row) return null;
+      return {
+        id: row.id,
+        referenceCode: row.reference_code,
+        title: row.title,
+        status: row.status,
+        version: Number(row.version)
+      };
+    });
+  }
+
   // 2. Modular responsibility routing, untrusted input wrapping & deterministic safety classification
   const allowedTools = [...ROLE_TOOL_ALLOWLIST[actor.role]];
   const selection = selectAgentHandler({
@@ -134,7 +166,8 @@ export async function runMasterAgent(req: MasterAgentRequest): Promise<MasterAge
     userMessage: req.userMessage,
     uploadedDocuments: req.uploadedDocuments,
     language,
-    allowedTools
+    allowedTools,
+    activeComplaint
   });
 
   // 3. Persist initial agent_runs record (structured decision summary only; NEVER private reasoning)
@@ -455,7 +488,12 @@ export async function runMasterAgent(req: MasterAgentRequest): Promise<MasterAge
           });
         }
 
-        const grounding = verifyNoUnverifiedSuccessClaims(rawReply, toolOutcomes, language);
+        const grounding = verifyNoUnverifiedSuccessClaims(
+          rawReply,
+          toolOutcomes,
+          language,
+          activeComplaint ? [activeComplaint.referenceCode] : []
+        );
         return finalizeRun({
           status: grounding.unverifiedClaimBlocked
             ? 'escalated'

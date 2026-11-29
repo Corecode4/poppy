@@ -179,6 +179,7 @@ export function collectRuntimeSecretsFromEnv(
     'GEMINI_API_KEY',
     'GRADIUM_API_KEY',
     'RESEND_API_KEY',
+    'BREVO_API_KEY',
     'VOICE_GATEWAY_SIGNING_SECRET',
     'SUPABASE_SERVICE_ROLE_KEY',
     'SUPABASE_ANON_KEY',
@@ -217,14 +218,16 @@ export interface GroundingVerificationResult {
 export function verifyNoUnverifiedSuccessClaims(
   replyText: string,
   outcomes: readonly ExecutedToolOutcomeSummary[],
-  language: SupportedLanguage
+  language: SupportedLanguage,
+  trustedReferenceCodes: readonly string[] = []
 ): GroundingVerificationResult {
   const succeededTools = new Set(
     outcomes.filter((item) => item.status === 'succeeded').map((item) => item.toolName)
   );
-  const verifiedRefCodes = new Set(
-    outcomes.filter((item) => item.status === 'succeeded').flatMap((item) => item.referenceCodes)
-  );
+  const verifiedRefCodes = new Set([
+    ...trustedReferenceCodes,
+    ...outcomes.filter((item) => item.status === 'succeeded').flatMap((item) => item.referenceCodes)
+  ]);
 
   const honestFailMessage = (detailEn: string, detailDe: string): GroundingVerificationResult => ({
     grounded: false,

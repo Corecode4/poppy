@@ -89,26 +89,34 @@ final class NativeWorkerAudio {
                 byte[] buffer = new byte[2048];
                 long until = android.os.SystemClock.elapsedRealtime() + 16000;
                 long lastSpeech = 0;
+                long peakMeanEnergy = 0;
                 while (recording && turn == generation && android.os.SystemClock.elapsedRealtime()<until) {
                     int count = recorder.read(buffer,0,buffer.length);
                     if (count < 0) throw new IOException("Could not record your reply.");
                     pcm.write(buffer,0,count);
                     long energy = 0;
+                    int samples = 0;
                     for (int offset = 0; offset + 1 < count; offset += 4) {
                         int sample = (short) ((buffer[offset] & 0xff) | (buffer[offset + 1] << 8));
                         energy += (long) sample * sample;
+                        samples++;
                     }
                     long now = android.os.SystemClock.elapsedRealtime();
-                    if (count > 4 && energy > 460L * 460L * (count / 4)) lastSpeech = now;
+                    if (samples > 0) {
+                        long meanEnergy = energy / samples;
+                        if (meanEnergy > peakMeanEnergy) peakMeanEnergy = meanEnergy;
+                        if (meanEnergy > 460L * 460L) lastSpeech = now;
+                    }
                     if (lastSpeech > 0 && now - lastSpeech > 720) break;
                 }
+                boolean manualStop = !recording;
                 recorder.stop();
                 recorder.release();
                 recorder = null;
                 if (turn != generation) return;
                 recording = false;
                 byte[] data = pcm.toByteArray();
-                if (data.length < 4000 || lastSpeech == 0) {
+                if (data.length < 4000 || (lastSpeech == 0 && (!manualStop || peakMeanEnergy < 2500L))) {
                     activity.runOnUiThread(() -> { if (turn == generation) onReply.accept(""); });
                     return;
                 }

@@ -127,7 +127,7 @@ export function createLiveGeminiModelClient(params: {
         config: {
           systemInstruction: input.systemInstruction,
           temperature: params.temperature ?? 0.1,
-          ...(params.model.startsWith('gemini-3.1-flash-lite') && { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }),
+          ...( /^gemini-3\.\d+-flash-lite/.test(params.model) && { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }),
           maxOutputTokens: input.maxOutputTokens,
           abortSignal: input.abortSignal,
           ...(input.functionDeclarations.length > 0

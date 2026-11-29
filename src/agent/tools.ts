@@ -1191,10 +1191,14 @@ export async function executeGuardedTool(
       case 'verify_completion': {
         const typed = args as z.infer<typeof TOOL_SCHEMAS.verify_completion>;
         const complaint = await ctx.executor.asActor(ctx.actor.userId, async (tx) => {
-          const res = await tx.query<{ id: string; version: number; status: ComplaintStatus }>(
-            'SELECT id, version, status FROM public.complaints WHERE id = $1',
-            [typed.complaintId]
-          );
+          const res = await tx.query<{
+            id: string;
+            reference_code: string;
+            version: number;
+            status: ComplaintStatus;
+          }>('SELECT id, reference_code, version, status FROM public.complaints WHERE id = $1', [
+            typed.complaintId
+          ]);
           return res.rows[0] ?? null;
         });
         if (!complaint) {
@@ -1243,8 +1247,8 @@ export async function executeGuardedTool(
             status: 'succeeded',
             policyDecision: 'allow',
             reasonCode: policyDecision.reasonCode,
-            data: { verified: typed.verified, ...transitioned },
-            referenceCodes: [],
+            data: { verified: typed.verified, referenceCode: complaint.reference_code, ...transitioned },
+            referenceCodes: [complaint.reference_code],
             entityIds: [complaint.id]
           },
           args,
