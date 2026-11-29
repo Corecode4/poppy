@@ -42,7 +42,11 @@ async function connect(tab) {
 }
 async function api(path,body,cookie) {
   const response=await fetch(origin+'/api'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(cookie?{cookie}:{})},body:body?JSON.stringify(body):undefined});
-  if (!response.ok) throw new Error(path+' returned '+response.status);
+  if (!response.ok) {
+    const {error} = await response.json().catch(() => ({}));
+    const reason = typeof error === 'string' && /^Worker call pending: [a-z_]+\.$/.test(error) ? ' ('+error+')' : '';
+    throw new Error(path+' returned '+response.status+reason);
+  }
   return {body:await response.json(),cookie:response.headers.get('set-cookie')?.split(';')[0]};
 }
 const tabs=async()=> (await fetch(local+'/json/list')).json();
@@ -61,7 +65,9 @@ await until('staff workspace loaded', () => device.evaluate('document.getElement
 const dispatcherCookie=(await api('/auth/password',owner)).cookie;
 await device.evaluate(`fetch('/api/settings',{method:'PATCH',headers:{'Content-Type':'application/json'},body:'{"allowAI":true}'}).then(r=>r.ok)`);
 await device.evaluate('document.getElementById("enablePush").click(); true');
-await until('Android registered a push subscription', async () => (await api('/lookup',{handle:worker.handle},dispatcherCookie)).body.user?.closedAppCalls);
+await until('this Android device registered its push subscription',
+  () => device.evaluate('document.getElementById("enablePush").textContent === "Calls enabled on this device"'));
+assert.ok((await api('/lookup',{handle:worker.handle},dispatcherCookie)).body.user?.closedAppCalls);
 console.log('Cloud Android registered a real push subscription.');
 const cleanupCookie=(await api('/auth/password',worker)).cookie;
 const blank=await device.command('Target.createTarget',{url:'about:blank'});
