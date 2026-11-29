@@ -1,0 +1,11 @@
+{
+  "framework": null,
+  "outputDirectory": "public",
+  "functions": { "api/office.js": { "includeFiles": "public/poppy.html" } },
+  "routes": [
+    { "src": "/api/(.*)", "dest": "https://poppy-arbio-ops.netlify.app/api/$1" },
+    { "src": "/poppy\\.html", "dest": "/api/office" },
+    { "src": "/", "dest": "/poppy-app.html" },
+    { "handle": "filesystem" }
+  ]
+}

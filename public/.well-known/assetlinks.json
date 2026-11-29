@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "sha256_cert_fingerprints": [
+        "01:FD:88:B2:F3:CF:0F:42:94:28:CB:70:3B:29:47:E2:24:68:D7:B6:38:3C:09:7E:13:10:EF:A1:FC:A5:37:7F"
+      ],
+      "namespace": "android_app",
+      "package_name": "app.poppy.ops"
+    }
+  }
+]

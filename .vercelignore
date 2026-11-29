@@ -1,0 +1,10 @@
+*
+!public/
+!public/**
+!server/
+!server/*.js
+!api/
+!api/*.js
+!package.json
+!package-lock.json
+!vercel.json

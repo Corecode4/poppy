@@ -11,6 +11,14 @@ This file lists account identifiers and ownership boundaries only. Never add pas
 | Worker push | Poppy VAPID key pair | Poppy local configuration and Netlify secret settings | Worker device subscriptions live in the Poppy database. The public VAPID key may appear in app responses; the private key must not enter Git. |
 | Office | Poppy management account | `abhishekarora.germany@gmail.com` | One-time setup code creates the office account. Invite workers individually; do not share the office login. |
 
+## Android and Vercel pilot
+
+The public site is https://poppy-property-ops.vercel.app. The Poppy Vercel team is poppy-4606, owned by abhishekarora.germany@gmail.com. The Android release is served at /android/poppy.apk. The guest page, APK and office page are hosted on Vercel. Its API requests currently go to the Poppy Netlify service, which also runs the one-minute scheduler. Retiring that service before moving both responsibilities will stop worker calls and follow-ups.
+
+Android package app.poppy.ops uses its own signing identity. Preserve the private release keystore and Windows-protected password in the owner's local PoppyPrivate directory. The Android client shares its trusted browser's Poppy login and push subscription. On the Vercel origin workers must sign in and enable notifications again. Android updates are checked on opening Poppy and installed with Android's approval. For a new build run scripts/android-release.ps1 with a higher version and the production origin.
+
+When retiring this pilot, remove the named Vercel project and revoke its isolated desktop login in addition to the resources below. Retain the signing identity if users will receive future updates.
+
 ## Before sharing with a team
 
 1. Verify `Corecode4/poppy` is private and that `Corecode4` is an account dedicated to Poppy. If it is shared with another project, create a new Poppy-only GitHub account and transfer **this repository only** after confirming the target account and permissions. The current repository has not been transferred.
