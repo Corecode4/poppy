@@ -1,6 +1,7 @@
 # Poppy, whole stack on one machine: the Poppy API and web app, the case brain, its two MCP servers, Neo4j and
 # Phoenix. Run it with `make up` from the repository root. Secrets come from backend/case-brain/.env and
-# backend/poppy-api/.env (both git-ignored). Every port binds to 127.0.0.1.
+# backend/poppy-api/.env (both git-ignored). Every port binds to 127.0.0.1; host ports can be moved with
+# POPPY_PORT, BRAIN_PORT, MCP_DATA_PORT, MCP_TOOLS_PORT, NEO4J_HTTP_PORT, NEO4J_BOLT_PORT and PHOENIX_PORT.
 name: poppy
 
 x-app: &app
@@ -28,7 +29,7 @@ services:
     environment:
       NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?set NEO4J_PASSWORD in backend/case-brain/.env}
       NEO4J_server_memory_heap_max__size: 1G
-    ports: ["127.0.0.1:7474:7474", "127.0.0.1:7687:7687"]
+    ports: ["127.0.0.1:${NEO4J_HTTP_PORT:-7474}:7474", "127.0.0.1:${NEO4J_BOLT_PORT:-7687}:7687"]
     volumes: [neo4j-data:/data]
     healthcheck:
       test:
@@ -42,7 +43,7 @@ services:
 
   phoenix:
     image: arizephoenix/phoenix:22.1.0-nonroot
-    ports: ["127.0.0.1:6006:6006"]
+    ports: ["127.0.0.1:${PHOENIX_PORT:-6006}:6006"]
     # The non-root image cannot write to a root-owned volume; traces live in tmpfs until restart.
     tmpfs: [/tmp]
     environment:
@@ -68,7 +69,7 @@ services:
       ARBIO_DATA_DIR: /data
       NEO4J_URI: bolt://neo4j:7687
       HEALTH_PORT: "8101"
-    ports: ["127.0.0.1:8101:8101"]
+    ports: ["127.0.0.1:${MCP_DATA_PORT:-8101}:8101"]
     depends_on:
       neo4j: { condition: service_healthy }
 
@@ -78,7 +79,7 @@ services:
     environment:
       ARBIO_DATA_DIR: /data
       HEALTH_PORT: "8102"
-    ports: ["127.0.0.1:8102:8102"]
+    ports: ["127.0.0.1:${MCP_TOOLS_PORT:-8102}:8102"]
 
   brain:
     <<: *app
@@ -86,7 +87,7 @@ services:
       - ${ARBIO_DATA_HOST_DIR:?set ARBIO_DATA_HOST_DIR to the Arbio data pack (make up does)}:/data:ro
       - state:/state
     read_only: false
-    ports: ["127.0.0.1:8000:8000"]
+    ports: ["127.0.0.1:${BRAIN_PORT:-8000}:8000"]
     depends_on:
       seed: { condition: service_completed_successfully }
       mcp-data: { condition: service_healthy }
@@ -114,7 +115,7 @@ services:
       HOST: 0.0.0.0
       PORT: "3100"
       DB_PATH: /data/poppy.sqlite
-    ports: ["127.0.0.1:3100:3100"]
+    ports: ["127.0.0.1:${POPPY_PORT:-3100}:3100"]
     volumes: [poppy-data:/data]
     security_opt: ["no-new-privileges:true"]
 

@@ -26,5 +26,9 @@ docker build -f backend/case-brain/Dockerfile -t poppy-case-brain:dev .
 | `neo4j`     | `neo4j:2026.10.2-community` | 7474, 7687 | knowledge graph                                              |
 | `phoenix`   | `arizephoenix/phoenix:22.1.0-nonroot` | 6006 | traces (tmpfs, lost on restart)                         |
 
+Host ports can be moved with `POPPY_PORT`, `BRAIN_PORT`, `MCP_DATA_PORT`, `MCP_TOOLS_PORT`, `NEO4J_HTTP_PORT`,
+`NEO4J_BOLT_PORT` and `PHOENIX_PORT`; `make ports` checks they are free. The seed job retries while a new Neo4j
+database is still starting.
+
 Secrets come from `backend/case-brain/.env` and `backend/poppy-api/.env` (git-ignored; `make env` creates them).
 The Arbio data pack is mounted read-only from `ARBIO_DATA_HOST_DIR` (the root Makefile sets it from `DATA`).

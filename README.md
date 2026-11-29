@@ -61,14 +61,20 @@ make down
 | ----------------- | -------------------------------------------------------------------------- |
 | `make setup`      | install dependencies of both backends and create the `.env` files          |
 | `make env`        | create `backend/poppy-api/.env` and `backend/case-brain/.env` from examples |
-| `make test`       | Node tests and the case brain's 58 tests                                   |
+| `make test`       | Node tests and the case brain's 64 tests                                   |
 | `make lint`       | ruff on the case brain, syntax check of the Node sources                   |
 | `make run`        | both backends side by side (`run-api`, `run-brain` start one)              |
 | `make build`      | build the Docker images `poppy-api:dev` and `poppy-case-brain:dev`         |
+| `make ports`      | check that the stack's host ports are free (`make up` runs it first)       |
 | `make up` / `down` | start or stop the whole stack (`deploy/local/compose.yaml`)               |
 | `make logs` / `ps` | follow logs, show container status                                        |
 | `make seed`       | reload the data pack, playbook and ontology into Neo4j                     |
 | `make clean`      | stop the stack, delete its volumes and local state                         |
+
+Host ports are 3100, 8000, 8101, 8102, 7474, 7687 and 6006 on 127.0.0.1. When something else holds one, `make up`
+names it and stops; move a port with its variable, e.g. `make up BRAIN_PORT=18000 NEO4J_HTTP_PORT=17474`
+(`POPPY_PORT`, `BRAIN_PORT`, `MCP_DATA_PORT`, `MCP_TOOLS_PORT`, `NEO4J_HTTP_PORT`, `NEO4J_BOLT_PORT`, `PHOENIX_PORT`).
+Only the host side moves; inside the stack the services keep their ports.
 
 Case brain tasks (evaluation, ontology, janitor) are in `backend/case-brain/Makefile`: `make -C backend/case-brain help`.
 

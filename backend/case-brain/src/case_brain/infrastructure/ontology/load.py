@@ -5,9 +5,11 @@ bootstrap model. Usage: python -m case_brain.infrastructure.ontology.load
 """
 
 import os
+import time
 from pathlib import Path
 
 import yaml
+from neo4j.exceptions import ServiceUnavailable, SessionExpired, TransientError
 
 from case_brain.config import SETTINGS
 from case_brain.infrastructure.data_pack import pack
@@ -29,11 +31,24 @@ def pick_model() -> tuple[Path, str]:
     return out, "bootstrap"
 
 
+ATTEMPTS = 5
+
+
 def main() -> dict:
     g = graph()
     if not g.enabled:
         raise SystemExit("Neo4j is not reachable (NEO4J_URI / NEO4J_PASSWORD)")
-    counts = g.load_entities(pack())
+    # A brand-new database reports healthy before it can take the first large write; the load is idempotent
+    # (MERGE), so it is retried with a growing pause instead of failing the whole stack.
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            counts = g.load_entities(pack())
+            break
+        except (ServiceUnavailable, SessionExpired, TransientError) as exc:
+            if attempt == ATTEMPTS:
+                raise
+            print(f"Neo4j not ready ({type(exc).__name__}); retry {attempt}/{ATTEMPTS - 1} in {5 * attempt}s")
+            time.sleep(5 * attempt)
     path, source = pick_model()
     onto = g.load_ontology(yaml.safe_load(path.read_text()), source)
     result = {"entities": counts, "ontology": {**onto, "source": source, "file": path.name}}
