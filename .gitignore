@@ -1,5 +1,11 @@
 node_modules/
+dist/
+coverage/
 .env
+.env.*
+!.env.example
+!.env.staging.example
+!.env.production.example
 data/
 test-results/
 *.log
@@ -7,3 +13,6 @@ poppy-private-archive/
 
 # Local Netlify folder
 .netlify
+
+.wrangler/
+.dev.vars*
