@@ -8,6 +8,14 @@ from pydantic import BaseModel, Field, model_validator
 ID_PATTERN = r"^rsv-[0-9a-f]{12}$"
 NODE_ID = r"^[\w:.\-]{1,80}$"
 WHO = r"^[\w .@-]{1,40}$"
+UNIT_ID = r"^unt-[\w-]{1,40}$"
+
+
+class PhotoIn(BaseModel):
+    """A photo as base64 (a data: URL prefix is accepted). The bytes are checked against the type in domain.photos."""
+
+    mime: Literal["image/jpeg", "image/png", "image/webp"]
+    data_b64: str = Field(min_length=16, max_length=7_200_000)  # 5 MB of bytes is about 6.7 MB of base64
 
 
 class Ask(BaseModel):
@@ -15,6 +23,13 @@ class Ask(BaseModel):
     role: Literal["guest", "operator"] = "guest"
     reservation_id: str | None = Field(default=None, pattern=ID_PATTERN)
     budget_eur: float | None = Field(default=None, ge=0, le=10_000)
+    photo: PhotoIn | None = None
+
+
+class PhotoExtract(BaseModel):
+    photo: PhotoIn
+    text: str = Field(default="", max_length=2000)
+    reservation_id: str | None = Field(default=None, pattern=ID_PATTERN)
 
 
 class Disruption(BaseModel):

@@ -9,8 +9,9 @@ checks that against the playbook, the ticket budget and the evidence before anyt
 | Agent                | Model (default)            | Input                                                                        | Output (schema)                                   | Tools                    | Timeout | Fallback without a model                       |
 | -------------------- | -------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------ | ------- | ---------------------------------------------- |
 | classifier           | TypeSafe Jev 1.13          | the message (and the thread when vague)                                      | `Category`: case type, urgency, confidence        | none                     | 4 s     | local MiniLM embeddings, then keywords         |
+| `vision_agent`       | `gemini-flash-latest`      | the guest's photo, message and flat name                                     | `PhotoFinding`: description, damage, visible text, safety risk, matches message, facts | none | 30 s    | none: photo stored, a person looks at it        |
 | `triage_agent`       | `gemini-flash-lite-latest` | thread, message, classifier guess, language, the guest's open cases          | `Triage`: type, urgency, vulnerable, facts, `continues_case_id` | none          | 10 s    | classifier type + playbook priority            |
-| `investigator_agent` | `gemini-flash-latest`      | case, ids, thread, detector findings, precedents                             | bullet list of evidence with tool and id          | 11 data tools + web      | 25 s    | fixed tool calls (`agents/fallbacks.py`)       |
+| `investigator_agent` | `gemini-flash-latest`      | case, ids, thread, detector findings, precedents                             | bullet list of evidence with tool and id          | 12 data tools + web      | 25 s    | fixed tool calls (`agents/fallbacks.py`)       |
 | `planner_agent`      | `gemini-flash-latest`      | allowed and required steps, teams, evidence ids, precedents, budget, vendors | `Plan`: up to 4 `PlannedStep`s with `refs`        | none                     | 15 s    | playbook default order                         |
 | `writer_agent`       | `gemini-flash-lite-latest` | guest name and language, thread, executed steps, facts it may state         | reply text                                        | none                     | 10 s    | per-language template                          |
 | `reviewer_agent`     | `gemini-flash-lite-latest` | draft, facts, unsupported claims found by code                               | `ReplyReview`: ok or a revised reply              | none                     | 20 s    | template reply                                 |
@@ -18,20 +19,24 @@ checks that against the playbook, the ticket budget and the evidence before anyt
 
 Definitions: `src/case_brain/agents/definitions.py` (instructions, models, schemas, tools).
 Schemas: `agents/schemas.py`. Runner: `agents/runner.py`. Fallbacks: `agents/fallbacks.py`.
+The vision agent is a direct Gemini call with a response schema (`agents/vision.py`), not an ADK agent: it takes an
+image, has no tools, and runs before the classifier.
 Models are set with `GEMINI_MODEL` and `GEMINI_FAST_MODEL`; `GEMINI_THINKING_LEVEL` (default `low`) sets Gemini's
 thinking budget through ADK's `BuiltInPlanner`.
 
 ## One guest message, step by step
 
 ```
-message ─▶ intake ─▶ classify ─▶ triage agent ─▶ case manager ─▶ detectors ─▶ investigator agent
-                                                                                   │ (MCP tools)
+message ─▶ intake ─▶ vision agent (photo) ─▶ classify ─▶ triage agent ─▶ case manager ─▶ photo attached
+            ─▶ detectors ─▶ investigator agent (MCP tools)
+                                    │
 reply ◀─ leak filter ◀─ claim review (+ reviewer agent) ◀─ writer agent ◀─ guards + actions ◀─ planner agent
 ```
 
 | Stage (module in `application/pipeline/`) | Model?                   | What code decides                                                                       |
 | ----------------------------------------- | ------------------------ | --------------------------------------------------------------------------------------- |
 | `intake.py`                               | no                       | reservation → flat → building → city; earlier thread, redacted                          |
+| `photo.py`                                | vision agent             | photo bytes checked and stored; finding redacted, matched with knowledge and jobs; note appended to the message; facts, conflict and matches recorded once the case exists |
 | `triage.py`                               | classifier, triage agent | priority can only go up (`domain/priority.py`); each source is named in the reason      |
 | `case_manager.py`                         | no                       | continue or open; precedents; ticket budget; building incident (90 min window, on site) |
 | `detection.py`                            | no                       | lock battery, conflicting facts, double booking, ops mail, repeat failures              |
@@ -59,6 +64,7 @@ streamable HTTP. The same functions (`agents/tools.py`) serve the fallback path 
 |                | `search_ops_mailbox`  | e-mails mentioning given words                                          |
 |                | `graph_neighbors`     | knowledge-graph neighbourhood of an id                                  |
 |                | `past_cases_for_unit` | earlier cases in the unit                                               |
+|                | `photo_evidence_for_unit` | guest photos of the unit: what they showed, facts, cases, matches   |
 |                | `similar_cases`       | precedents: earlier cases and past jobs of the same type                |
 |                | `ontology_lookup`     | meaning of a business term                                              |
 |                | `list_teams`          | teams, what they own, when they are reachable                           |
@@ -110,3 +116,28 @@ or `make eval-offline` (no keys). Custom scenarios written in the dashboard get 
 5. Call it from a pipeline stage through `ctx.may_call(name)` and `ctx.agents.run(...)`, parse with `parse()`, and
    let code check the result before acting.
 6. Add a test on the fallback path and, if it changes decisions, a golden scenario.
+
+## Photo evidence
+
+A guest photo goes through the same evidence path as text, with one model step in front:
+
+1. **Boundary.** `POST /api/ask` takes `photo: {mime, data_b64}`. `domain/photos.py` decodes it and accepts it only
+   when the bytes carry the signature of the declared type (JPEG, PNG, WebP) and are at most 5 MB. The photo is
+   stored under `STATE_DIR/photos/<sha256 prefix>.<ext>`; events carry only id, type, size and hash.
+2. **Vision agent.** `agents/vision.py` sends the image and the message to Gemini with the `PhotoFinding` schema.
+   Text in the image is untrusted: the model is told to only quote it, never follow it, and to hide codes, phone
+   numbers, faces and names. `clean` redacts every returned string again before anything is stored.
+3. **Matching.** `application/photo_evidence.py` searches knowledge entries (with their outdated flag) and earlier
+   jobs in the flat for the objects, damage, visible text and fact values the photo shows, and writes one evidence
+   note. The note is appended to the message, so classifier, triage, investigator, planner and writer all see it.
+4. **Knowledge graph.** Once the case exists, `photo.attached`, `fact.recorded` (source `photo:<id>`),
+   `conflict.detected` (photo does not match the message) and `photo.matched` are written. The graph mirror turns
+   them into a `Photo` node: `(Case)-[:HAS_PHOTO]->(Photo)-[:SHOWS]->(Unit)`, `(Photo)-[:FOUND]->(Fact)`,
+   `(Photo)-[:RELATES_TO]->(Knowledge|Job)`, `(Photo)-[:RECORDED_BY]->(Event)`. Photo nodes belong to the graph
+   version they were learned in and can be pruned like other learned nodes.
+5. **Recall.** Later runs reach it through the MCP tool `photo_evidence_for_unit` (investigator and fallback), the
+   case subgraph, and `GET /api/units/{unit_id}/photos` (from Neo4j, or from the event log when Neo4j is off).
+
+Without a model (no `GEMINI_API_KEY`, `USE_LLM=0` or a run limit hit) the photo is stored and attached and
+`photo.unread` says a person has to look at it.
+

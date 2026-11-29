@@ -13,7 +13,7 @@ It is a Python service in `backend/case-brain`, next to the Poppy API (`backend/
   every proposal against the playbook, the budget and the evidence before anything happens.
 - **Everything is an event.** Each step appends to an event log; cases, tickets, the decision tree and the knowledge
   graph are built from it. Any run can be replayed and traced.
-- **Runs without keys.** Every model step has a deterministic fallback, so the service, its 58 tests and the
+- **Runs without keys.** Every model step has a deterministic fallback, so the service, its 64 tests and the
   offline evaluation work with no API keys and no containers.
 
 Further reading: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (layers, layout, design choices),
@@ -30,7 +30,7 @@ Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), and the Arbio data 
 cd backend/case-brain
 make setup                      # uv sync
 make env                        # .env from the example; all keys are optional
-make test                       # 58 tests, no keys, no containers
+make test                       # 64 tests, no keys, no containers
 make run                        # API and dashboard on http://localhost:8000 (in-memory graph, no models)
 make dev                        # same with hot reload and the keys from .env (needs Neo4j, or GRAPH_ENABLED=0)
 ```
@@ -78,18 +78,22 @@ at runtime through `PUT /api/guardrails`), `vendors.yaml` (vendors, windows, pri
 ## How a message is handled
 
 ```
-message → intake → classifier → triage agent → case manager → detectors → investigator agent (MCP tools)
+message (+ photo) → intake → vision agent → classifier → triage agent → case manager → detectors → investigator agent (MCP tools)
         → planner agent → guards and actions → writer agent → claim review → leak filter → reply
 ```
 
 1. **Intake** resolves the reservation to flat, building and city, and loads the guest's earlier thread (redacted).
+   A guest photo goes to the **vision agent** first: it describes what is visible (damage, error codes on a display,
+   safety risks), says whether the photo matches the message, and the finding is matched with knowledge entries and
+   earlier jobs in the flat. The resulting evidence note travels with the message through every later step; the
+   photo's facts and matches are written to the case and the graph once the case exists.
 2. **Triage**: the classifier (Jev, or a local model) guesses the case type and urgency; the triage agent confirms
    it, extracts facts and says whether the message continues an open case. Priority can only go up.
 3. **Case manager** continues the open case or opens a new one, finds precedents, sets the ticket budget, and widens
    the case to the building when guests on site in the same building report the same central-asset problem.
 4. **Detectors** check the data pack: lock battery before tonight's arrival, conflicting facts, double bookings,
    building e-mails, repeat failures.
-5. **Investigator agent** collects evidence through 13 MCP tools (data pack, knowledge graph, mailbox, web).
+5. **Investigator agent** collects evidence through 14 MCP tools (data pack, knowledge graph, mailbox, web).
 6. **Planner agent** picks up to four steps from the playbook's allowed steps, citing evidence ids.
 7. **Guards** check every step: playbook rules, one job per incident and problem, a vendor that fits the budget.
    Each step ends as a recorded decision, executed or blocked with the reason.
@@ -119,7 +123,9 @@ enforced by `tests/test_architecture.py`. Details and the reasons behind them: [
 
 Neo4j holds the portfolio from the data pack (cities, properties, buildings, units, locks, amenities,
 reservations, jobs, team notes, e-mails), the playbook's case types, ontology terms, and everything the brain writes:
-cases, events, facts, decisions (with `BASED_ON` and `FOLLOWS_PRECEDENT` edges to their evidence) and jobs. Without
+cases, events, facts, decisions (with `BASED_ON` and `FOLLOWS_PRECEDENT` edges to their evidence), jobs, and guest
+photos (`Photo` nodes that `SHOW` the flat, `FOUND` facts and `RELATE_TO` knowledge entries and jobs; recalled
+through the `photo_evidence_for_unit` tool and `GET /api/units/{unit_id}/photos`). Without
 Neo4j, an in-memory graph built from the data pack and the event log gives the same API answers.
 
 Graph versions give a clean slate for testing: a new version starts with no cases or memory, earlier versions stay
@@ -130,7 +136,7 @@ prune and restore nodes from the dashboard.
 
 | Command             | What                                                                          |
 | ------------------- | ----------------------------------------------------------------------------- |
-| `make test`         | 58 tests: domain rules, pipeline end to end, API, layer rules (no keys)       |
+| `make test`         | 64 tests: domain rules, pipeline end to end, API, layer rules (no keys)       |
 | `make lint`         | ruff check and format check                                                   |
 | `make eval-offline` | 12 golden scenarios on the deterministic path (score 0.917 today)             |
 | `make eval`         | the golden set against the running stack with models; results go to Phoenix   |
@@ -158,6 +164,9 @@ reservations is the first integration step; see "Integration gaps" in `docs/POPP
 - Every HTTP body is validated (patterns, lengths, ranges); tool inputs check id formats; the graph uses named,
   parameterised queries only.
 - Guest messages, team notes, web results and model output are treated as untrusted data.
+- Guest photos are accepted only as JPEG, PNG or WebP whose bytes match the type, at most 5 MB; they are stored by
+  content hash in `STATE_DIR` and never enter the event log. Text in an image is never followed, and everything the
+  vision agent returns is redacted. The dashboard redraws phone photos before upload, which drops EXIF data (GPS).
 - The request log has one structured line per request without bodies, query strings or personal data.
 - Containers run as non-root with `no-new-privileges`; ports bind to 127.0.0.1; secrets only in `.env`
   (git-ignored). The Arbio data pack must not be committed, and nobody in it may be contacted.

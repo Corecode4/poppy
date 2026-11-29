@@ -28,6 +28,7 @@ for fn in (
     t.search_ops_mailbox,
     t.graph_neighbors,
     t.past_cases_for_unit,
+    t.photo_evidence_for_unit,
     t.ontology_lookup,
     t.list_teams,
     t.similar_cases,

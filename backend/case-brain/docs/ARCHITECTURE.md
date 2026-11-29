@@ -61,7 +61,8 @@ backend/case-brain/
         context.py            RunContext, Emitter (events + graph mirror), guardrail gate
         state.py              GuestCase: what the pipeline knows so far
         intake.py, triage.py, case_manager.py, detection.py, investigation.py,
-        planning.py, execution.py, booking.py, money.py, reply.py, question.py, disruption.py
+        planning.py, execution.py, booking.py, money.py, reply.py, question.py, disruption.py, photo.py
+      photo_evidence.py       photo finding → related knowledge and jobs, evidence note, recall from events
       memory.py               conversation memory per reservation (pack thread + earlier runs)
       precedents.py           similar earlier cases and past jobs
       detectors.py            rules over the data pack
@@ -73,26 +74,28 @@ backend/case-brain/
       janitor.py              graph janitor (policy + agent)
     agents/
       definitions.py          LlmAgent definitions (models, instructions, schemas, MCP toolsets)
-      schemas.py              Triage, Plan, PlannedStep, ReplyReview, JanitorReview
+      schemas.py              Triage, Plan, PlannedStep, ReplyReview, JanitorReview, PhotoFinding
+      vision.py               vision agent: one Gemini call per photo, typed and redacted finding
       runner.py               runs an agent under the budget, streams turns and tool calls as events
       fallbacks.py            deterministic investigator, planner and reply templates
       classifier.py           Jev (OpenRouter) → local MiniLM → keywords
       tools.py                tool functions (validated ids, guest-safe output)
-      mcp_servers.py          FastMCP servers: data (11 tools) and tools (2)
+      mcp_servers.py          FastMCP servers: data (12 tools) and tools (2)
     infrastructure/
       event_store.py          append-only SQLite log, graph versions, SSE fan-out
       data_pack.py            read-only view of the Arbio data pack, hierarchy, guest-safe views
       graph/neo4j_graph.py    Neo4j: seed, record events, named queries, hygiene
       graph/lite_graph.py     the same graph answers in memory when Neo4j is off
       guardrail_store.py      YAML defaults plus a runtime override in STATE_DIR
+      photo_store.py          guest photos in STATE_DIR/photos, by content hash
       scenario_store.py       custom scenarios in STATE_DIR
       observability/          OpenTelemetry tracing, Phoenix annotations and experiments
       ontology/               build_sqlite.py, compile.py, load.py (graph seed job)
     interfaces/http/
       app.py                  create_app(): lifespan, CORS, request log, routers
       schemas.py              request bodies and id patterns
-      routers/                messages, cases, events, graph, scenarios, evals, versions, system, pages
-  tests/                      58 tests: domain rules, pipeline end to end, API, layer rules
+      routers/                messages, photos, cases, events, graph, scenarios, evals, versions, system, pages
+  tests/                      64 tests: domain rules, pipeline end to end, API, layer rules
 
 frontend/brain-dashboard/     index.html (scenarios, chat, decision tree, graph), tickets.html, trace.html, common.*
 deploy/local/compose.yaml     neo4j, phoenix, seed, mcp-data, mcp-tools, brain, poppy-api

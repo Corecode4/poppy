@@ -370,6 +370,40 @@ class Graph:
                 eid=ev.id,
                 subjects=ev.refs,
             )
+            if str(p.get("source") or "").startswith("photo:"):
+                self.run(
+                    "MATCH (ph:Photo {id: $ph}) MATCH (f:Fact {id: $fid}) MERGE (ph)-[:FOUND]->(f)",
+                    ph=str(p["source"]),
+                    fid=f"fact:{ev.id}",
+                )
+        elif ev.type == "photo.analysed" and p.get("photo_id"):
+            self.run(
+                "MERGE (ph:Entity:Photo {id: $ph}) SET ph.name = left($desc, 60), ph.description = $desc, "
+                "ph.matches_text = $match, ph.safety_risk = $risk, ph.damage = $damage, ph.visible_text = $seen "
+                "WITH ph MATCH (e:Event {id: $eid}) MERGE (ph)-[:RECORDED_BY]->(e) "
+                "WITH ph UNWIND $units AS uid MATCH (u:Entity {id: uid}) MERGE (ph)-[:SHOWS]->(u)",
+                ph=f"photo:{p['photo_id']}",
+                desc=str(p.get("description") or ""),
+                match=str(p.get("matches_text")),
+                risk=bool(p.get("safety_risk")),
+                damage=[f"{d.get('item')} ({d.get('kind')}, {d.get('severity')})" for d in p.get("damage") or []],
+                seen=[str(x) for x in p.get("visible_text") or []],
+                eid=ev.id,
+                units=[r for r in ev.refs if r.startswith("unt-")],
+            )
+        elif ev.type == "photo.attached" and ev.case_id and p.get("photo_id"):
+            self.run(
+                "MATCH (c:Case {id: $case}) MATCH (ph:Photo {id: $ph}) MERGE (c)-[:HAS_PHOTO]->(ph)",
+                case=ev.case_id,
+                ph=f"photo:{p['photo_id']}",
+            )
+        elif ev.type == "photo.matched" and p.get("photo_id"):
+            self.run(
+                "MATCH (ph:Photo {id: $ph}) UNWIND $ids AS rid "
+                "MATCH (n:Entity {id: rid}) MERGE (ph)-[:RELATES_TO]->(n)",
+                ph=f"photo:{p['photo_id']}",
+                ids=list(ev.refs),
+            )
         elif ev.type == "decision.recorded":
             self.run(
                 "MATCH (c:Case {id: $case}) MERGE (d:Entity:Decision {id: $did}) "
@@ -425,6 +459,8 @@ class Graph:
                 case=ev.case_id,
             )
         learned = [ev.id, f"msg:{ev.id}", f"fact:{ev.id}", f"dec:{ev.id}", ev.case_id, p.get("job_id")]
+        if ev.type == "photo.analysed" and p.get("photo_id"):
+            learned.append(f"photo:{p['photo_id']}")  # a guest photo is learned memory of this version too
         self.run(
             "MATCH (n:Entity) WHERE n.id IN $ids AND n.gv IS NULL SET n.gv = $gv",
             ids=[i for i in learned if i],
@@ -501,10 +537,30 @@ class Graph:
             gv=self.gv,
         )
 
+    def photos(self, unit_id: str, limit: int = 5) -> list[dict]:
+        """Photo evidence of a flat in the active version: what each photo showed, its facts, cases and matches."""
+        return self.run(
+            "MATCH (ph:Photo)-[:SHOWS]->(:Unit {id: $u}) WHERE NOT coalesce(ph.pruned, false) "
+            "AND coalesce(ph.gv, 'v1') = $gv "
+            "OPTIONAL MATCH (ph)-[:RECORDED_BY]->(e:Event) "
+            "OPTIONAL MATCH (ph)-[:FOUND]->(f:Fact) "
+            "OPTIONAL MATCH (c:Case)-[:HAS_PHOTO]->(ph) "
+            "OPTIONAL MATCH (ph)-[:RELATES_TO]->(r:Entity) "
+            "WITH ph, max(e.at) AS at, collect(DISTINCT f.predicate + ' = ' + toString(f.value)) AS facts, "
+            "collect(DISTINCT c.id) AS cases, collect(DISTINCT r.id) AS related "
+            "RETURN ph.id AS id, at, ph.description AS description, ph.damage AS damage, "
+            "ph.visible_text AS visible_text, ph.safety_risk AS safety_risk, ph.matches_text AS matches_text, "
+            "facts, cases, related ORDER BY at DESC LIMIT $limit",
+            u=unit_id,
+            gv=self.gv,
+            limit=limit,
+        )
+
     def seal(self, old: str, new: str) -> None:
         """Before switching versions: tag learned nodes without a version as `old`, then write `new` from here on."""
         self.run(
-            "MATCH (n) WHERE (n:Case OR n:Event OR n:Fact OR n:Decision OR (n:Job AND n.id STARTS WITH 'job-sk-') "
+            "MATCH (n) WHERE (n:Case OR n:Event OR n:Fact OR n:Decision OR n:Photo "
+            "OR (n:Job AND n.id STARTS WITH 'job-sk-') "
             "OR (n:Message AND n.source = 'brain')) AND n.gv IS NULL SET n.gv = $old",
             old=old,
         )
@@ -513,7 +569,8 @@ class Graph:
     def reset_cases(self) -> None:
         """Delete what the brain learned in the active version; older versions are kept."""
         self.run(
-            "MATCH (n) WHERE (n:Case OR n:Event OR n:Fact OR n:Decision OR (n:Job AND n.id STARTS WITH 'job-sk-') "
+            "MATCH (n) WHERE (n:Case OR n:Event OR n:Fact OR n:Decision OR n:Photo "
+            "OR (n:Job AND n.id STARTS WITH 'job-sk-') "
             "OR (n:Message AND n.source = 'brain')) AND coalesce(n.gv, 'v1') = $gv DETACH DELETE n",
             gv=self.gv,
         )

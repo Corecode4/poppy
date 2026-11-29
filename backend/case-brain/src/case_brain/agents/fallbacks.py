@@ -22,6 +22,7 @@ def fallback_investigate(ctx: dict, on_event: OnEvent) -> str:
         calls += [
             ("get_unit_context", tools.get_unit_context, {"unit_id": ctx["unit_id"]}),
             ("past_cases_for_unit", tools.past_cases_for_unit, {"unit_id": ctx["unit_id"]}),
+            ("photo_evidence_for_unit", tools.photo_evidence_for_unit, {"unit_id": ctx["unit_id"]}),
         ]
     if ctx.get("building_id"):
         calls.append(("building_occupancy", tools.building_occupancy, {"building_id": ctx["building_id"]}))

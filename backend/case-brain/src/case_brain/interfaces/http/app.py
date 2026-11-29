@@ -28,6 +28,7 @@ from case_brain.interfaces.http.routers import (
     events,
     messages,
     pages,
+    photos,
     scenarios,
     system,
     versions,
@@ -77,7 +78,7 @@ def create_app() -> FastAPI:
         )
     app.mount("/static", StaticFiles(directory=pages.STATIC), name="static")
     app.middleware("http")(wide_event)
-    for module in (messages, cases, events, graph_routes, scenarios, evals, versions, system, pages):
+    for module in (messages, photos, cases, events, graph_routes, scenarios, evals, versions, system, pages):
         app.include_router(module.router)
     return app
 

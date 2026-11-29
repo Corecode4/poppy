@@ -87,6 +87,7 @@ seconds with the LLM on); watch `/api/stream` to show progress meanwhile.
 | `role`           | `"guest"` or `"operator"` | default `"guest"`                                        |
 | `reservation_id` | string or null            | required for `guest`; must match the reservation pattern |
 | `budget_eur`     | number or null            | 0 to 10000; sets the ticket budget when a case is opened |
+| `photo`          | object or null            | guest only: `{"mime": "image/jpeg"\|"image/png"\|"image/webp", "data_b64": "..."}`; at most 5 MB, bytes must match the type |
 
 ```json
 {
@@ -122,6 +123,25 @@ Response:
 `mode` is `case` (a case was opened or continued), `question` (an operator question, no case) or `fallback`
 (the LLM was off or a run limit tripped; the rule-based path answered). A follow-up from the same guest about the
 same problem continues the open case instead of opening a new one.
+
+With a photo, the response also has `photo`: `{photo_id, meta, finding, related, note}`. `finding` is the vision
+agent's `PhotoFinding` (null when no model read it), `related` lists matching knowledge entries and earlier jobs in
+the flat, `note` is the evidence line the agents saw.
+
+### POST /api/photos/extract
+
+Image extraction on its own, without a case: `{photo, text?, reservation_id?}` → `{photo, finding, related, note,
+usage}`. Stores the photo, writes no events. 503 when no vision model is configured, 502 when the model gave no
+usable answer.
+
+### GET /api/photos/{photo_id}
+
+The stored image (16 hex characters; anything else is 404). Served with `nosniff` and `Cache-Control: private`.
+
+### GET /api/units/{unit_id}/photos
+
+A flat's photo evidence, newest first: `{unit_id, source: "graph"|"events", photos: [{id, at, description, damage,
+visible_text, safety_risk, matches_text, facts, cases, related}]}`.
 
 ### POST /api/jobs/{job_id}/disruption
 
@@ -290,6 +310,9 @@ before `/api/ask` returns.
 | `plan.amended`                                                                    | planner_agent            | plan changed after a disruption                                         |
 | `reply.reviewed`                                                                  | reviewer                 | claims in the reply checked against the evidence                        |
 | `reply.sent`, `answer.sent`                                                       | writer_agent             | reply to the guest, answer to the operator                              |
+| `photo.received`, `photo.unread`                                                  | guest, vision_agent      | a guest photo was stored; no model read it                              |
+| `photo.analysed`                                                                  | vision_agent             | what the photo shows (`PhotoFinding` fields, `related`)                 |
+| `photo.attached`, `photo.matched`                                                 | vision_agent             | photo linked to the case; knowledge entries and jobs it relates to      |
 | `run.completed`                                                                   | brain                    | `duration_ms`, `trace_id`, `mode`                                       |
 | `guardrail.tripped`                                                               | brain                    | a run limit (time, tokens, cost, tool calls) was hit                    |
 | `human.approved`, `case.resolved`, `case.reopened`, `case.waiting`, `case.closed` | human                    | ticket actions                                                          |

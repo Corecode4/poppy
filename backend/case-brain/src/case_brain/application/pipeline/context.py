@@ -24,6 +24,7 @@ class RunResult:
     llm: bool
     notes: list[str] = field(default_factory=list)
     meter: dict = field(default_factory=dict)
+    photo: dict | None = None  # what the vision agent saw in the guest's photo (id, finding, related, note)
 
 
 class Emitter:

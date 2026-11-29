@@ -3,6 +3,8 @@
 from fastapi import APIRouter, HTTPException, Request
 
 from case_brain.application.pipeline import DISRUPTION_WORDS
+from case_brain.application.pipeline.photo import Photo
+from case_brain.interfaces.http.routers.photos import photo_bytes
 from case_brain.interfaces.http.schemas import (
     Ask,
     Disruption,
@@ -15,7 +17,12 @@ router = APIRouter()
 async def ask(body: Ask, request: Request) -> dict:
     if body.role == "guest" and not body.reservation_id:
         raise HTTPException(422, "a guest message needs a reservation_id")
-    result = await request.app.state.brain.handle(body.text, body.reservation_id, body.role, body.budget_eur)
+    if body.photo and body.role != "guest":
+        raise HTTPException(422, "only a guest message can carry a photo")
+    photo = Photo(photo_bytes(body.photo), body.photo.mime) if body.photo else None
+    result = await request.app.state.brain.handle(
+        body.text, body.reservation_id, body.role, body.budget_eur, photo=photo
+    )
     return result.__dict__
 
 

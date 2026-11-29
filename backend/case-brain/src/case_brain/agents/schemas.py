@@ -70,3 +70,29 @@ class JanitorReview(BaseModel):
 
 
 OnEvent = Callable[[str, str, str, dict, list[str]], None]  # type, actor, summary, payload, refs
+
+
+# ---------------- vision agent ----------------
+class DamageItem(BaseModel):
+    item: str = Field(max_length=80)
+    kind: Literal[
+        "leak", "mould", "broken", "stain", "pests", "burn", "crack", "electrical", "missing", "dirt", "other"
+    ]
+    severity: Literal["low", "medium", "high"]
+    where: str = Field(default="", max_length=80)
+
+
+class PhotoFinding(BaseModel):
+    """What the vision agent saw in a guest photo. Every string is redacted before it is stored."""
+
+    description: str = Field(max_length=600)
+    objects: list[str] = Field(default_factory=list, max_length=12)
+    damage: list[DamageItem] = Field(default_factory=list, max_length=8)
+    visible_text: list[str] = Field(default_factory=list, max_length=10)
+    safety_risk: bool = False
+    safety_reason: str = Field(default="", max_length=200)
+    matches_text: Literal["yes", "partly", "no", "no_text"] = "no_text"
+    match_reason: str = Field(default="", max_length=300)
+    suggested_case_type: CaseTypeName | None = None
+    facts: list[ExtractedFact] = Field(default_factory=list, max_length=8)
+    confidence: float = Field(default=0.5, ge=0, le=1)
