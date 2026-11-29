@@ -296,52 +296,50 @@ export async function getPortalCaseDetail(
     const complaint = cmpRes.rows[0];
     if (!complaint) return null;
 
-    const [woRes, apptRes, statusRes, attRes, msgRes, feedbackRes] = await Promise.all([
-      actor.role === 'contractor'
-        ? tx.query(
-            'SELECT * FROM public.v_contractor_work_orders WHERE organization_id = $1::uuid AND complaint_id = $2::uuid ORDER BY created_at DESC',
-            [actor.organizationId, complaintId]
-          )
-        : tx.query(
-            'SELECT * FROM public.work_orders WHERE organization_id = $1::uuid AND complaint_id = $2::uuid ORDER BY created_at DESC',
-            [actor.organizationId, complaintId]
-          ),
-      tx.query(
-        'SELECT * FROM public.appointments WHERE organization_id = $1::uuid AND complaint_id = $2::uuid ORDER BY created_at DESC',
-        [actor.organizationId, complaintId]
-      ),
-      tx.query(
-        `SELECT * FROM public.status_events
-         WHERE organization_id = $1::uuid
-           AND (
-             (entity_type = 'complaint' AND entity_id = $2::uuid)
-             OR (entity_type = 'work_order' AND entity_id IN (
-               SELECT id FROM public.work_orders WHERE organization_id = $1::uuid AND complaint_id = $2::uuid
-             ))
-             OR (entity_type = 'appointment' AND entity_id IN (
-               SELECT id FROM public.appointments WHERE organization_id = $1::uuid AND complaint_id = $2::uuid
-             ))
-           )
-         ORDER BY created_at ASC`,
-        [actor.organizationId, complaintId]
-      ),
-      tx.query(
-        'SELECT id, mime_type, byte_size, purpose, storage_path, created_at FROM public.attachments WHERE organization_id = $1::uuid AND complaint_id = $2::uuid ORDER BY created_at DESC',
-        [actor.organizationId, complaintId]
-      ),
-      tx.query(
-        `SELECT m.id, m.sender_role, m.sender_user_id, m.body, m.created_at
-         FROM public.conversation_messages m
-         JOIN public.conversations cv ON cv.organization_id = m.organization_id AND cv.id = m.conversation_id
-         WHERE m.organization_id = $1::uuid AND cv.complaint_id = $2::uuid
-         ORDER BY m.created_at ASC`,
-        [actor.organizationId, complaintId]
-      ),
-      tx.query<CaseFeedbackRow>(
-        'SELECT * FROM public.case_feedback WHERE organization_id = $1::uuid AND complaint_id = $2::uuid ORDER BY created_at DESC',
-        [actor.organizationId, complaintId]
-      )
-    ]);
+    const woRes = actor.role === 'contractor'
+      ? await tx.query(
+          'SELECT * FROM public.v_contractor_work_orders WHERE organization_id = $1::uuid AND complaint_id = $2::uuid ORDER BY created_at DESC',
+          [actor.organizationId, complaintId]
+        )
+      : await tx.query(
+          'SELECT * FROM public.work_orders WHERE organization_id = $1::uuid AND complaint_id = $2::uuid ORDER BY created_at DESC',
+          [actor.organizationId, complaintId]
+        );
+    const apptRes = await tx.query(
+      'SELECT * FROM public.appointments WHERE organization_id = $1::uuid AND complaint_id = $2::uuid ORDER BY created_at DESC',
+      [actor.organizationId, complaintId]
+    );
+    const statusRes = await tx.query(
+      `SELECT * FROM public.status_events
+       WHERE organization_id = $1::uuid
+         AND (
+           (entity_type = 'complaint' AND entity_id = $2::uuid)
+           OR (entity_type = 'work_order' AND entity_id IN (
+             SELECT id FROM public.work_orders WHERE organization_id = $1::uuid AND complaint_id = $2::uuid
+           ))
+           OR (entity_type = 'appointment' AND entity_id IN (
+             SELECT id FROM public.appointments WHERE organization_id = $1::uuid AND complaint_id = $2::uuid
+           ))
+         )
+       ORDER BY created_at ASC`,
+      [actor.organizationId, complaintId]
+    );
+    const attRes = await tx.query(
+      'SELECT id, mime_type, byte_size, purpose, storage_path, created_at FROM public.attachments WHERE organization_id = $1::uuid AND complaint_id = $2::uuid ORDER BY created_at DESC',
+      [actor.organizationId, complaintId]
+    );
+    const msgRes = await tx.query(
+      `SELECT m.id, m.sender_role, m.sender_user_id, m.body, m.created_at
+       FROM public.conversation_messages m
+       JOIN public.conversations cv ON cv.organization_id = m.organization_id AND cv.id = m.conversation_id
+       WHERE m.organization_id = $1::uuid AND cv.complaint_id = $2::uuid
+       ORDER BY m.created_at ASC`,
+      [actor.organizationId, complaintId]
+    );
+    const feedbackRes = await tx.query<CaseFeedbackRow>(
+      'SELECT * FROM public.case_feedback WHERE organization_id = $1::uuid AND complaint_id = $2::uuid ORDER BY created_at DESC',
+      [actor.organizationId, complaintId]
+    );
 
     return {
       complaint,
@@ -707,21 +705,19 @@ export async function getNotificationsAndPreferences(
   readonly preferences: NotificationPreferenceRow;
 }> {
   return executor.asActor(actor.userId, async (tx) => {
-    const [notifsRes, prefRes] = await Promise.all([
-      tx.query(
-        `SELECT id, complaint_id, work_order_id, channel, title, body, delivery_status, read_at, created_at
-         FROM public.notifications
-         WHERE organization_id = $1::uuid AND recipient_user_id = $2::uuid
-         ORDER BY created_at DESC
-         LIMIT 50`,
-        [actor.organizationId, actor.userId]
-      ),
-      tx.query<NotificationPreferenceRow>(
-        `SELECT * FROM public.notification_preferences
-         WHERE organization_id = $1::uuid AND user_id = $2::uuid`,
-        [actor.organizationId, actor.userId]
-      )
-    ]);
+    const notifsRes = await tx.query(
+      `SELECT id, complaint_id, work_order_id, channel, title, body, delivery_status, read_at, created_at
+       FROM public.notifications
+       WHERE organization_id = $1::uuid AND recipient_user_id = $2::uuid
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      [actor.organizationId, actor.userId]
+    );
+    const prefRes = await tx.query<NotificationPreferenceRow>(
+      `SELECT * FROM public.notification_preferences
+       WHERE organization_id = $1::uuid AND user_id = $2::uuid`,
+      [actor.organizationId, actor.userId]
+    );
 
     let pref = prefRes.rows[0];
     if (!pref) {
@@ -951,60 +947,57 @@ export async function getManagerPortalOverview(
 ): Promise<Record<string, unknown>> {
   assertManager(actor);
   return executor.asActor(actor.userId, async (tx) => {
-    const [slaRes, policyRes, syncRes, propertiesRes, membersRes, invitesRes, vendorsRes, exceptionsRes] =
-      await Promise.all([
-        tx.query('SELECT * FROM public.v_manager_sla_dashboard WHERE organization_id = $1::uuid', [
-          actor.organizationId
-        ]),
-        tx.query(
-          'SELECT * FROM public.policies WHERE organization_id = $1::uuid AND is_active = true ORDER BY created_at DESC LIMIT 1',
-          [actor.organizationId]
-        ),
-        tx.query('SELECT * FROM public.v_data_sync_health WHERE organization_id = $1::uuid', [
-          actor.organizationId
-        ]),
-        tx.query(
-          `SELECT p.*, (
-             SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'unit_code', u.unit_code, 'floor', u.floor) ORDER BY u.unit_code), '[]'::jsonb)
-             FROM public.units u WHERE u.organization_id = p.organization_id AND u.property_id = p.id
-           ) AS units
-           FROM public.properties p
-           WHERE p.organization_id = $1::uuid
-           ORDER BY p.property_code ASC`,
-          [actor.organizationId]
-        ),
-        tx.query(
-          `SELECT m.id, m.user_id, m.role, m.status, m.version, p.email, p.username, p.full_name, p.is_demo_account
-           FROM public.memberships m
-           JOIN public.profiles p ON p.id = m.user_id
-           WHERE m.organization_id = $1::uuid
-           ORDER BY m.role ASC, p.full_name ASC`,
-          [actor.organizationId]
-        ),
-        tx.query<OrganizationInviteRow>(
-          `SELECT id, organization_id, email, role, unit_id, company_name, status, invited_by_user_id, expires_at, accepted_at, created_at
-           FROM public.organization_invites
-           WHERE organization_id = $1::uuid
-           ORDER BY created_at DESC LIMIT 30`,
-          [actor.organizationId]
-        ),
-        tx.query(
-          `SELECT c.id, c.user_id, c.company_name, c.is_approved, c.service_postal_prefixes,
-                  c.insurance_verified_until, c.qualification_metadata, c.version,
-                  p.username, p.full_name,
-                  (
-                    SELECT coalesce(array_agg(cs.trade ORDER BY cs.trade), ARRAY[]::text[])
-                    FROM public.contractor_skills cs
-                    WHERE cs.organization_id = c.organization_id AND cs.contractor_id = c.id
-                  ) AS trades
-           FROM public.contractors c
-           JOIN public.profiles p ON p.id = c.user_id
-           WHERE c.organization_id = $1::uuid
-           ORDER BY c.company_name ASC`,
-          [actor.organizationId]
-        ),
-        tx.query('SELECT * FROM public.v_manager_exception_queue ORDER BY created_at DESC')
-      ]);
+    const slaRes = await tx.query('SELECT * FROM public.v_manager_sla_dashboard WHERE organization_id = $1::uuid', [
+      actor.organizationId
+    ]);
+    const policyRes = await tx.query(
+      'SELECT * FROM public.policies WHERE organization_id = $1::uuid AND is_active = true ORDER BY created_at DESC LIMIT 1',
+      [actor.organizationId]
+    );
+    const syncRes = await tx.query('SELECT * FROM public.v_data_sync_health WHERE organization_id = $1::uuid', [
+      actor.organizationId
+    ]);
+    const propertiesRes = await tx.query(
+      `SELECT p.*, (
+         SELECT coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'unit_code', u.unit_code, 'floor', u.floor) ORDER BY u.unit_code), '[]'::jsonb)
+         FROM public.units u WHERE u.organization_id = p.organization_id AND u.property_id = p.id
+       ) AS units
+       FROM public.properties p
+       WHERE p.organization_id = $1::uuid
+       ORDER BY p.property_code ASC`,
+      [actor.organizationId]
+    );
+    const membersRes = await tx.query(
+      `SELECT m.id, m.user_id, m.role, m.status, m.version, p.email, p.username, p.full_name, p.is_demo_account
+       FROM public.memberships m
+       JOIN public.profiles p ON p.id = m.user_id
+       WHERE m.organization_id = $1::uuid
+       ORDER BY m.role ASC, p.full_name ASC`,
+      [actor.organizationId]
+    );
+    const invitesRes = await tx.query<OrganizationInviteRow>(
+      `SELECT id, organization_id, email, role, unit_id, company_name, status, invited_by_user_id, expires_at, accepted_at, created_at
+       FROM public.organization_invites
+       WHERE organization_id = $1::uuid
+       ORDER BY created_at DESC LIMIT 30`,
+      [actor.organizationId]
+    );
+    const vendorsRes = await tx.query(
+      `SELECT c.id, c.user_id, c.company_name, c.is_approved, c.service_postal_prefixes,
+              c.insurance_verified_until, c.qualification_metadata, c.version,
+              p.username, p.full_name,
+              (
+                SELECT coalesce(array_agg(cs.trade ORDER BY cs.trade), ARRAY[]::text[])
+                FROM public.contractor_skills cs
+                WHERE cs.organization_id = c.organization_id AND cs.contractor_id = c.id
+              ) AS trades
+       FROM public.contractors c
+       JOIN public.profiles p ON p.id = c.user_id
+       WHERE c.organization_id = $1::uuid
+       ORDER BY c.company_name ASC`,
+      [actor.organizationId]
+    );
+    const exceptionsRes = await tx.query('SELECT * FROM public.v_manager_exception_queue ORDER BY created_at DESC');
 
     return {
       slaDashboard: slaRes.rows[0] ?? null,

@@ -446,21 +446,19 @@ export async function listContractorJobInbox(
   readonly pendingOffers: readonly QueryResultRow[];
 }> {
   return executor.asActor(contractorUserId, async (tx) => {
-    const [woRes, offerRes] = await Promise.all([
-      tx.query<ContractorWorkOrderViewRow>(
-        'SELECT * FROM public.v_contractor_work_orders ORDER BY updated_at DESC'
-      ),
-      tx.query(
-        `SELECT woo.id AS offer_id, woo.work_order_id, woo.complaint_id, woo.contractor_id,
-                woo.availability_slot_id, woo.offer_round, woo.status, woo.expires_at,
-                wo.version AS work_order_version, wo.trade, wo.scope_summary
-         FROM public.work_order_offers woo
-         JOIN public.work_orders wo
-           ON wo.organization_id = woo.organization_id AND wo.id = woo.work_order_id
-         WHERE woo.status = 'offered'
-         ORDER BY woo.created_at DESC`
-      )
-    ]);
+    const woRes = await tx.query<ContractorWorkOrderViewRow>(
+      'SELECT * FROM public.v_contractor_work_orders ORDER BY updated_at DESC'
+    );
+    const offerRes = await tx.query(
+      `SELECT woo.id AS offer_id, woo.work_order_id, woo.complaint_id, woo.contractor_id,
+              woo.availability_slot_id, woo.offer_round, woo.status, woo.expires_at,
+              wo.version AS work_order_version, wo.trade, wo.scope_summary
+       FROM public.work_order_offers woo
+       JOIN public.work_orders wo
+         ON wo.organization_id = woo.organization_id AND wo.id = woo.work_order_id
+       WHERE woo.status = 'offered'
+       ORDER BY woo.created_at DESC`
+    );
     return { workOrders: woRes.rows, pendingOffers: offerRes.rows };
   });
 }

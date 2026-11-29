@@ -262,26 +262,24 @@ export async function getCommittedCaseSnapshot(
     const complaint = complaintRes.rows[0];
     if (!complaint) return null;
 
-    const [woRes, apptRes, statusRes, attRes] = await Promise.all([
-      tx.query<WorkOrderRow>(
-        'SELECT * FROM public.work_orders WHERE organization_id = $1 AND complaint_id = $2 ORDER BY created_at ASC',
-        [complaint.organization_id, complaint.id]
-      ),
-      tx.query<AppointmentRow>(
-        'SELECT * FROM public.appointments WHERE organization_id = $1 AND complaint_id = $2 ORDER BY starts_at ASC',
-        [complaint.organization_id, complaint.id]
-      ),
-      tx.query<StatusEventRow>(
-        `SELECT * FROM public.status_events
-         WHERE organization_id = $1 AND entity_type = 'complaint' AND entity_id = $2
-         ORDER BY created_at ASC`,
-        [complaint.organization_id, complaint.id]
-      ),
-      tx.query<AttachmentRow>(
-        'SELECT * FROM public.attachments WHERE organization_id = $1 AND complaint_id = $2 ORDER BY created_at ASC',
-        [complaint.organization_id, complaint.id]
-      )
-    ]);
+    const woRes = await tx.query<WorkOrderRow>(
+      'SELECT * FROM public.work_orders WHERE organization_id = $1 AND complaint_id = $2 ORDER BY created_at ASC',
+      [complaint.organization_id, complaint.id]
+    );
+    const apptRes = await tx.query<AppointmentRow>(
+      'SELECT * FROM public.appointments WHERE organization_id = $1 AND complaint_id = $2 ORDER BY starts_at ASC',
+      [complaint.organization_id, complaint.id]
+    );
+    const statusRes = await tx.query<StatusEventRow>(
+      `SELECT * FROM public.status_events
+       WHERE organization_id = $1 AND entity_type = 'complaint' AND entity_id = $2
+       ORDER BY created_at ASC`,
+      [complaint.organization_id, complaint.id]
+    );
+    const attRes = await tx.query<AttachmentRow>(
+      'SELECT * FROM public.attachments WHERE organization_id = $1 AND complaint_id = $2 ORDER BY created_at ASC',
+      [complaint.organization_id, complaint.id]
+    );
 
     return {
       complaint,

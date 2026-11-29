@@ -373,28 +373,26 @@ export async function getManagerOperationalReports(
   assertManager(managerActor);
 
   return executor.asActor(managerActor.userId, async (tx) => {
-    const [overviewRes, categoryRes, exceptionsRes, closuresRes] = await Promise.all([
-      tx.query<OpsReportOverviewRow>(
-        'SELECT * FROM public.v_ops_report_org_overview WHERE organization_id = $1::uuid',
-        [managerActor.organizationId]
-      ),
-      tx.query<OpsReportCategoryRow>(
-        'SELECT * FROM public.v_ops_report_by_category WHERE organization_id = $1::uuid ORDER BY total_cases DESC, category ASC',
-        [managerActor.organizationId]
-      ),
-      tx.query(
-        'SELECT * FROM public.v_manager_exception_queue WHERE organization_id = $1::uuid ORDER BY created_at DESC LIMIT 50',
-        [managerActor.organizationId]
-      ),
-      tx.query<CaseClosureSummaryRow>(
-        `SELECT *
-         FROM public.case_closure_summaries
-         WHERE organization_id = $1::uuid AND superseded_at IS NULL
-         ORDER BY closed_at DESC
-         LIMIT 25`,
-        [managerActor.organizationId]
-      )
-    ]);
+    const overviewRes = await tx.query<OpsReportOverviewRow>(
+      'SELECT * FROM public.v_ops_report_org_overview WHERE organization_id = $1::uuid',
+      [managerActor.organizationId]
+    );
+    const categoryRes = await tx.query<OpsReportCategoryRow>(
+      'SELECT * FROM public.v_ops_report_by_category WHERE organization_id = $1::uuid ORDER BY total_cases DESC, category ASC',
+      [managerActor.organizationId]
+    );
+    const exceptionsRes = await tx.query(
+      'SELECT * FROM public.v_manager_exception_queue WHERE organization_id = $1::uuid ORDER BY created_at DESC LIMIT 50',
+      [managerActor.organizationId]
+    );
+    const closuresRes = await tx.query<CaseClosureSummaryRow>(
+      `SELECT *
+       FROM public.case_closure_summaries
+       WHERE organization_id = $1::uuid AND superseded_at IS NULL
+       ORDER BY closed_at DESC
+       LIMIT 25`,
+      [managerActor.organizationId]
+    );
 
     const overview = overviewRes.rows[0];
     if (!overview) {
