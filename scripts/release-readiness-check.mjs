@@ -62,6 +62,7 @@ const env = process.env;
 const configCheck = validatePlatformConfig(env);
 const providerTargets = {
   supabasePostgresConfigured: Boolean(env.DATABASE_URL && env.SUPABASE_URL && env.SUPABASE_ANON_KEY),
+  emailSenderConfigured: Boolean(env.RESEND_API_KEY?.trim() && env.POPPY_EMAIL_FROM?.trim()),
   geminiConfigured: Boolean(env.GEMINI_API_KEY),
   geminiPaidTierVerified: String(env.GEMINI_PAID_TIER_VERIFIED || '').toLowerCase() === 'true',
   gradiumConfigured: Boolean(env.GRADIUM_API_KEY),
@@ -79,6 +80,12 @@ if (!providerTargets.supabasePostgresConfigured) {
 }
 if (!providerTargets.geminiConfigured) {
   openStagingBlockers.push('Missing staging GEMINI_API_KEY.');
+}
+if (!providerTargets.emailSenderConfigured) {
+  openStagingBlockers.push('Missing staging email sender (RESEND_API_KEY, POPPY_EMAIL_FROM).');
+}
+if (!providerTargets.gradiumConfigured) {
+  openStagingBlockers.push('Missing staging Gradium voice credential (GRADIUM_API_KEY).');
 }
 if (!providerTargets.inngestConfigured) {
   openStagingBlockers.push('Missing staging Inngest credentials (INNGEST_EVENT_KEY, INNGEST_SIGNING_KEY).');

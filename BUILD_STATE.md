@@ -4,6 +4,8 @@
 
 The integration branch is `release/arbio-launch-integration`. The checklist below describes the original Antigravity checkpoint.
 
+The desktop configuration holds existing pilot credentials. The new hosted backend requires five Poppy-only services. Verify PostgreSQL by saving and reading back a case, the email sender by redeeming a delivered code, the persistent Gradium voice gateway by completing a spoken turn, Gemini by confirming a permitted agent action, and Inngest by observing a scheduled callback. Run these checks against the hosted integration before customer onboarding.
+
 - A manager created an invitation in Chromium. An invited contractor redeemed it in a separate session. New contractors require approval, trades, a service area and availability before assignment.
 - In local case `P-EB02AF29`, the minute scheduler dispatched the plumbing offer. The worker accepted, the tenant confirmed the appointment, the worker submitted the repair, the tenant verified it, and the manager closed it. The operator API returned the closed record.
 - Gradium synthesized and transcribed DE and EN samples. A separate live audio turn through the local gateway created `P-9FD0BD4C`, returned a spoken reply, and persisted the ended session. These were synthesized test utterances.
