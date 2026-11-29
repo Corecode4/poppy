@@ -14,10 +14,12 @@
     "db:migrate:check": "node --env-file-if-exists=.env scripts/db-migrate.mjs --check",
     "db:migrate:dry-run": "node --env-file-if-exists=.env scripts/db-migrate.mjs --target=staging --dry-run",
     "db:migrate:staging": "node --env-file-if-exists=.env scripts/db-migrate.mjs --target=staging --apply",
+    "gemini:verify": "node --env-file-if-exists=.env scripts/verify-gemini.mjs",
     "test": "node --test tests/*.test.js",
     "verify": "npm run lint && npm run typecheck && npm run build && npm test"
   },
   "dependencies": {
+    "@google/genai": "3.6.1",
     "@libsql/client": "^0.18.0",
     "@simplewebauthn/server": "14.1.0",
     "@supabase/supabase-js": "2.119.2",

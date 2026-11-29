@@ -205,10 +205,10 @@ test('provider adapters distinguish mock, unconfigured, legacy_bridge, and kill-
     /unavailable/i
   );
 
-  // Gemini fails closed before Prompt 03
-  await assert.rejects(
-    () => foundation.adapters.gemini.generateStructuredTurn({ prompt: 'test' }),
-    /Prompt 03/
+  // Gemini fails closed when GEMINI_API_KEY is absent
+  assert.throws(
+    () => foundation.adapters.gemini.createModelClient(),
+    /GEMINI_API_KEY/i
   );
 });
 

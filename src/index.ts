@@ -9,3 +9,4 @@ export * from './adapters/inngest.ts';
 export * from './adapters/audio-gateway.ts';
 export * from './adapters/registry.ts';
 export * from './db/index.ts';
+export * from './agent/index.ts';

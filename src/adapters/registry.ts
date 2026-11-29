@@ -66,7 +66,7 @@ export function createPlatformFoundation(
 
   const adapters = {
     database: createDatabaseAdapter(config),
-    gemini: createGeminiAdapter(config, killSwitches),
+    gemini: createGeminiAdapter(config, rawEnv, killSwitches),
     gradium: createGradiumAdapter(config, rawEnv, killSwitches, {
       fetchImpl: options.fetchImpl,
       finalizeWav: options.finalizeWav

@@ -14,6 +14,8 @@ import { finalizeWav } from './gradium-wav.js';
 import { createPlatformFoundation } from '../src/adapters/registry.ts';
 import { createPgPoolExecutor } from '../src/db/client.ts';
 import { checkMigrationStatus, loadMigrationFiles } from '../src/db/migrator.ts';
+import { collectRuntimeSecretsFromEnv } from '../src/agent/security.ts';
+import { runMasterAgent } from '../src/agent/master-agent.ts';
 
 const root = resolve(process.cwd());
 export async function createApp(env = process.env, { serverless = false, openDatabase } = {}) {
@@ -95,6 +97,44 @@ app.get('/api/platform/sync-health', auth.requireUser, async (req, res, next) =>
         migrations,
         syncHealth: health.rows
       });
+    } finally {
+      await pg.close();
+    }
+  } catch (error) {
+    next(error);
+  }
+});
+app.post('/api/agent/turn', auth.requireUser, async (req, res, next) => {
+  try {
+    const message = String(req.body?.message || '').trim();
+    const organizationId = String(req.body?.organizationId || '').trim();
+    if (!message || message.length > 4000 || !organizationId) {
+      return res.status(400).json({ error: 'Provide organizationId and a message up to 4,000 characters.' });
+    }
+    const databaseUrl = String(env.DATABASE_URL || '').trim();
+    const geminiHealth = foundation.adapters.gemini.getHealth();
+    if (!databaseUrl || !geminiHealth.ready || geminiHealth.status !== 'live') {
+      return res.status(503).json({
+        error: 'Live AI agent execution is not configured yet (requires staging Postgres DATABASE_URL and live GEMINI_API_KEY).',
+        blockers: [
+          ...(!databaseUrl ? ['Missing DATABASE_URL'] : []),
+          ...geminiHealth.blockers
+        ]
+      });
+    }
+    const pg = createPgPoolExecutor(databaseUrl);
+    try {
+      const result = await runMasterAgent({
+        executor: pg,
+        foundation,
+        modelClient: foundation.adapters.gemini.createModelClient(),
+        actorUserId: req.user.id,
+        organizationId,
+        userMessage: message,
+        language: req.body?.language === 'en' ? 'en' : req.body?.language === 'de' ? 'de' : undefined,
+        runtimeSecrets: collectRuntimeSecretsFromEnv(env)
+      });
+      return res.set('Cache-Control', 'no-store').json(result);
     } finally {
       await pg.close();
     }

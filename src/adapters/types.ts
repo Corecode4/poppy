@@ -1,3 +1,5 @@
+import type { AgentModelClient } from '../agent/gemini-client.ts';
+
 export type AdapterStatus = 'live' | 'mock' | 'disabled' | 'unconfigured' | 'legacy_bridge';
 
 export interface ProviderHealth {
@@ -18,7 +20,14 @@ export interface DatabaseAdapter {
 export interface GeminiAdapter {
   readonly model: string;
   getHealth(): ProviderHealth;
-  generateStructuredTurn(input: { readonly prompt: string }): Promise<never>;
+  verifyCredentials(): Promise<{
+    readonly verified: boolean;
+    readonly mode: 'live' | 'unconfigured' | 'mock';
+    readonly model: string;
+    readonly warning: string;
+    readonly error?: string;
+  }>;
+  createModelClient(): AgentModelClient;
 }
 
 export interface GradiumAdapter {

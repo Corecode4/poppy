@@ -1,11 +1,19 @@
 import type { PlatformConfig } from '../config/env.ts';
 import type { RuntimeKillSwitchStore } from '../policy/autonomy.ts';
+import {
+  createLiveGeminiModelClient,
+  verifyLiveGeminiCredentials,
+  type AgentModelClient
+} from '../agent/gemini-client.ts';
 import type { GeminiAdapter, ProviderHealth } from './types.ts';
 
 export function createGeminiAdapter(
   config: PlatformConfig,
+  rawEnv: Readonly<Record<string, string | undefined>>,
   killSwitches: RuntimeKillSwitchStore
 ): GeminiAdapter {
+  const apiKey = String(rawEnv.GEMINI_API_KEY || '').trim();
+
   return {
     model: config.gemini.model,
     getHealth(): ProviderHealth {
@@ -34,14 +42,14 @@ export function createGeminiAdapter(
         };
       }
 
-      if (!config.gemini.apiKeyConfigured) {
+      if (!apiKey) {
         return {
           provider: 'gemini-api',
           plane: 'trusted_backend',
           status: 'unconfigured',
           ready: false,
           commercialVerified: false,
-          summary: 'GEMINI_API_KEY is not configured; @google/genai agent orchestration begins in Prompt 03.',
+          summary: 'GEMINI_API_KEY is not configured; @google/genai live calls fail closed.',
           blockers: [
             'Missing GEMINI_API_KEY.',
             'API billing entitlement unverified (Google AI Ultra consumer plan does not supply unlimited API quota).'
@@ -59,14 +67,37 @@ export function createGeminiAdapter(
         status: 'live',
         ready: true,
         commercialVerified: config.gemini.paidTierVerified,
-        summary: `Gemini API key present for model "${config.gemini.model}" (live SDK tool loop wired in Prompt 03).`,
+        summary: `Gemini API (@google/genai) configured for model "${config.gemini.model}".`,
         blockers
       };
     },
-    async generateStructuredTurn(): Promise<never> {
-      throw new Error(
-        'Gemini @google/genai structured tool execution is not enabled yet (scheduled for Prompt 03; failing closed).'
-      );
+
+    async verifyCredentials() {
+      if (config.gemini.mode === 'mock') {
+        return {
+          verified: false,
+          mode: 'mock',
+          model: config.gemini.model,
+          warning: 'Mock mode active; live Gemini API credentials have not been verified.'
+        };
+      }
+      return verifyLiveGeminiCredentials({ apiKey, model: config.gemini.model });
+    },
+
+    createModelClient(): AgentModelClient {
+      const switches = killSwitches.getState();
+      if (switches.ai || switches.autonomy) {
+        throw new Error('Gemini model client unavailable: AI or autonomy kill switch is active.');
+      }
+      if (!apiKey) {
+        throw new Error(
+          'Gemini model client unavailable: GEMINI_API_KEY is not configured (failing closed).'
+        );
+      }
+      return createLiveGeminiModelClient({
+        apiKey,
+        model: config.gemini.model
+      });
     }
   };
 }
