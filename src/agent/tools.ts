@@ -240,10 +240,26 @@ export interface DeterministicSafetyClassification {
 }
 
 const EMERGENCY_HAZARDS: readonly { readonly trigger: string; readonly pattern: RegExp }[] = [
-  { trigger: 'gas_leak', pattern: /\b(?:gas\s*leak|smell(?:s|ing)?\s+(?:of\s+)?gas|gasgeruch|gasleck|riecht\s+nach\s+gas)\b/i },
-  { trigger: 'fire_or_smoke', pattern: /\b(?:fire|flames|burning\s+smell|thick\s+smoke|brand|feuer|rauch(?:entwicklung)?|es\s+brennt)\b/i },
-  { trigger: 'electrical_danger', pattern: /\b(?:sparks?|arcing|electric\s+shock|exposed\s+live\s+wire|funken|stromschlag|kabelbrand)\b/i },
-  { trigger: 'active_flooding', pattern: /\b(?:burst\s+pipe|flood(?:ing|ed)?|water\s+pouring|rohrbruch|überschwemmung|wasser\s+läuft\s+stark)\b/i }
+  {
+    trigger: 'gas_leak',
+    pattern:
+      /\b(?:gas\s*leak|smell(?:s|ing)?(?:\s+\w+){0,2}\s+(?:of\s+)?gas|gasgeruch|gasleck|gas\s+tritt\s+aus|riecht(?:\s+\w+){0,2}\s+nach\s+gas)\b/i
+  },
+  {
+    trigger: 'fire_or_smoke',
+    pattern:
+      /\b(?:fire|flames|burning\s+smell|thick\s+smoke|brandgeruch|brand|feuer|flammen|rauch(?:entwicklung)?|es\s+brennt)\b/i
+  },
+  {
+    trigger: 'electrical_danger',
+    pattern:
+      /\b(?:sparks?|arcing|electric\s+shock|exposed\s+live\s+wire|funken(?:flug)?|stromschlag(?:gefahr)?|kabelbrand|offene\s+stromkabel)\b/i
+  },
+  {
+    trigger: 'active_flooding',
+    pattern:
+      /\b(?:burst\s+pipe|flood(?:ing|ed)?|water\s+pouring|rohrbruch|überschwemmung|wassereinbruch|wasser\s+läuft\s+stark)\b/i
+  }
 ];
 
 export function classifyMaintenanceDeterministically(text: string): DeterministicSafetyClassification {
@@ -272,7 +288,22 @@ export function classifyMaintenanceDeterministically(text: string): Deterministi
   }
 
   const lower = input.toLowerCase();
-  if (/heizung|radiator|boiler|warmwasser|no\s+heat|heating|thermostat|kalt/.test(lower)) {
+  if (
+    /washing\s+machine|dishwasher|fridge|refrigerator|oven|stove|dryer|herd|backofen|kühlschrank|gefrierschrank|waschmaschine|spülmaschine|geschirrspüler|trockner/.test(
+      lower
+    )
+  ) {
+    return {
+      isEmergency: false,
+      category: 'appliances',
+      urgency: 'routine',
+      suggestedTrade: 'appliances',
+      safetyMessageDe: null,
+      safetyMessageEn: null,
+      hazardTriggers: []
+    };
+  }
+  if (/heizung|heizkörper|heizkoerper|radiator|boiler|warmwasser|no\s+heat|heating|thermostat|kalt/.test(lower)) {
     const urgent = /no\s+heat|kein(?:e)?\s+(?:heizung|warmwasser)|freezing|komplett\s+kalt/.test(lower);
     return {
       isEmergency: false,
@@ -312,17 +343,6 @@ export function classifyMaintenanceDeterministically(text: string): Deterministi
       category: 'locks',
       urgency: /locked\s+out|ausgesperrt|front\s+door\s+won't\s+lock|haustür/.test(lower) ? 'urgent' : 'routine',
       suggestedTrade: 'locks_security',
-      safetyMessageDe: null,
-      safetyMessageEn: null,
-      hazardTriggers: []
-    };
-  }
-  if (/washing\s+machine|dishwasher|fridge|oven|stove|herd|kühlschrank|waschmaschine|spülmaschine/.test(lower)) {
-    return {
-      isEmergency: false,
-      category: 'appliances',
-      urgency: 'routine',
-      suggestedTrade: 'appliances',
       safetyMessageDe: null,
       safetyMessageEn: null,
       hazardTriggers: []

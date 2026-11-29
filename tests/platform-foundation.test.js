@@ -277,7 +277,7 @@ test('office-protected /api/platform/readiness returns secret-free platform stat
     const syncData = await syncRes.json();
     assert.equal(syncData.configured, false);
     assert.equal(syncData.mode, 'unconfigured');
-    assert.equal(syncData.migrationsOnDisk.length, 4);
+    assert.ok(syncData.migrationsOnDisk.length >= 5);
   } finally {
     automation?.stop();
     if (server) await new Promise((resolve) => server.close(resolve));

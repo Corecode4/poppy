@@ -12,3 +12,4 @@ export * from './db/index.ts';
 export * from './agent/index.ts';
 export * from './voice/index.ts';
 export * from './audio-gateway/index.ts';
+export * from './intake/index.ts';

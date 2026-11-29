@@ -1,76 +1,71 @@
 # Poppy Build State Ledger (`BUILD_STATE.md`)
 
 **Last updated:** 2026-11-29  
-**Current Playbook Step:** **Prompt 04 — Gradium voice & username calling (LIVE DE/EN GRADIUM + LOCAL GATEWAY/PG VERIFIED — awaiting owner approval before Prompt 05)**  
+**Current Playbook Step:** **Prompt 05 — Complaint intake, triage & policy (LOCAL PG 19 VERIFIED / STAGING APPLY BLOCKED ON `DATABASE_URL` — awaiting owner approval before Prompt 06)**  
 **Safe Working Branch:** `build/platform-foundation` (branched off `poppy` baseline `3bc2efe`, incorporating `3c805a0` WAV finalization; `poppy` remains untouched as rollback point)  
 **Verified Checkpoints:**
 - `checkpoint/prompt-01-foundation` (`9654e28`) — Prompt 01 baseline, architecture, gap matrix, config validator, autonomy policy, adapters, CI.
 - `checkpoint/prompt-02-database-rls-sync` (`c463b68`) — Prompt 02 Postgres schema (24 tables), `FORCE RLS`, private signed storage, atomic RPCs, transactional outbox, dual-org seeds, sync health.
 - `checkpoint/prompt-03-agent-brain-tools` (`41b0576`) — Prompt 03 `@google/genai@3.6.1`, bounded 4-handler Master Agent, 14-tool Zod registry, injection/secret/cross-tenant/grounding guards.
-- `checkpoint/prompt-04-gradium-voice-calling` (pending commit of Prompt 04 below).
+- `checkpoint/prompt-04-gradium-voice-calling` (`a647fbd`) — Prompt 04 live DE/EN Gradium verification (`77` est. credits, `0` phone charges), standalone non-Vercel WebSocket Audio Gateway, org-scoped username calling, accessible DE/EN voice UI.
+- `checkpoint/prompt-05-intake-triage-policy` — Prompt 05 migration `0005` (`policy_decisions`, `intake_complaint_atomic`, `v_intake_triage_queue`), DE/EN structured intake & photo validation, deterministic 6-trade & emergency safety classifier with configurable org rules, explicit duplicate linking, and accessible DE/EN intake UI.
 
 **Customer Access Status:** **DISABLED** (`FEATURE_CUSTOMER_ACCESS=false`)  
 **Owner Scope Directive (2026-11-29):** Financing, invoicing, payment processing, and accounting exports are **explicitly skipped/deferred** (`FEATURE_FINANCE_MODULE=false`).
 
 ---
 
-## 1. Prompt 04 Changes & Artifacts (Gradium Voice & Username Calling)
+## 1. Prompt 05 Changes & Artifacts (Complaint Intake, Triage & Policy)
 
 ### Added Files
-- `src/audio-gateway/session-token.ts` — Short-lived HMAC-SHA256 signed session tickets (`signVoiceGatewayTicket`, `verifyVoiceGatewayTicket`, 120s default / 300s max TTL, timing-safe check) so permanent `GRADIUM_API_KEY` NEVER touches the browser.
-- `src/audio-gateway/server.ts` & `src/audio-gateway/index.ts` — Dedicated standalone stateful Node.js WebSocket Audio Gateway (`ws`) for non-Vercel persistent runtimes: authenticates upgrades with signed tickets, emits DE/EN AI disclosure on connect, supports `language.select` (`de`/`en`), separate `recording.opt_in`, `audio.chunk` partial status, `audio.commit` + `turn.interrupt` / `turn.cancel` epoch isolation + `turnId` deduplication (interrupted speech cannot duplicate actions), graceful `fallback.text_only` degradation on Gradium outage without losing confirmed complaint IDs, and per-turn latency + credit telemetry (`telemetry.metrics`).
-- `src/voice/directory.ts` — Authenticated organization-scoped username calling directory (`@poppy_ai` + opted-in active org members; zero PSTN/Twilio/phone numbers; prevents cross-org lookup/dialing, self-calls, role-restricted unwanted tenant-to-contractor calls, opted-out calls, and busy double-ringing).
-- `src/voice/call-sessions.ts` — Persistent PostgreSQL `call_sessions` state machine (`connecting` → `ringing` → `active` → `completed | missed | declined | failed | cancelled`) with optimistic concurrency, idempotency, AI disclosure timestamp recording, separate explicit `setCallRecordingOptIn()` (default `false`), idempotent `linkTranscriptSegmentToComplaint()` with minimized retention, and `restoreCallSessionsForActor()` so call state survives page refresh/reconnect.
-- `src/voice/router.ts` & `src/voice/index.ts` — Authenticated Express router (`/api/voice/directory`, `/api/voice/sessions`, `/api/voice/sessions/active`, `/api/voice/sessions/:id`, `/api/voice/sessions/:id/transition`, `/api/voice/sessions/:id/recording-opt-in`, `/api/voice/sessions/:id/transcript-link`).
-- `public/poppy-voice-client.js` & `public/poppy-voice-call.html` — Accessible DE/EN in-app username calling UI & browser controller (`PoppyVoiceCallController`) handling microphone permissions, mic-denied text fallback, connect/ringing/active/reconnecting/ended states, interruption/cancellation epochs, refresh state restoration, clear AI disclosure, separate recording opt-in checkbox, and always-available text fallback.
-- `scripts/audio-gateway.mjs` (`npm run audio-gateway`) — Runnable standalone non-Vercel Audio Gateway entry point (refuses `vercel_serverless`).
-- `scripts/verify-gradium.mjs` (`npm run gradium:verify`) — Minimal-credit live DE/EN Gradium TTS + `finalizeWav` + ASR roundtrip probe measuring real latency and credit consumption without printing secrets or buying credits.
-- `tests/voice-gateway.test.js` — Automated tests for org-scoped directory & unwanted-call denial, PostgreSQL call session persistence & refresh restore, recording opt-in separation, idempotent transcript linking, signed WS gateway auth, DE/EN turns, interrupted-speech non-duplication, outage fallback preservation of confirmed complaints, and browser mic-denied/disconnect handling.
+- `supabase/migrations/20261129000500_intake_triage_policy_and_escalation.sql` — Adds `public.policy_decisions` (with `FORCE RLS` & no-hidden-reasoning CHECK), atomic coupled-write `public.intake_complaint_atomic(...)` RPC (atomically persisting `complaints`, `policy_decisions`, optional private `attachments`, `status_events`, escalation `approvals`, append-only `audit_events`, and `transactional_outbox`), and `public.v_intake_triage_queue` (`security_invoker = true`) surfacing tenant and manager triage views.
+- `src/intake/templates.ts` — DE/EN localized category labels, missing-data follow-up questions, approved emergency safety templates (gas, fire, electrical danger, flooding, generic — never offering unsafe DIY), duplicate prompt templates, malicious rejection notices, and `containsUnsafeDiyInstruction()` safety guard.
+- `src/intake/policy-triage.ts` — Deterministic safety & trade classifier (`evaluateIntakeTriage`) backed by configurable company rules (`public.policies.rules`: extra emergency/urgent keywords, category urgency overrides, required facts before dispatch, configurable emergency/urgent/routine SLA windows) supporting all 6 maintenance trades (`water_leak`, `heating`, `electrical`, `locks`, `appliances`, `general_maintenance`) plus `emergency_hazard`.
+- `src/intake/duplicates.ts` — Same-unit open complaint duplicate detector (`detectDuplicateComplaints`) returning explicit candidates for linking (`duplicate_of_complaint_id`) rather than silently merging.
+- `src/intake/service.ts` — Verified account tenancy/unit context resolution, optional Gemini + deterministic DE/EN fact extraction, private photo validation (JPEG/PNG/WebP ≤ 5 MB, SHA-256, org-prefixed path), critical prompt-injection blocking + audit logging, `submitStructuredIntake`, `completeMissingIntakeFacts`, `listIntakeTriageQueue`, and manager-only `updatePropertyEmergencyContact`.
+- `src/intake/router.ts` & `src/intake/index.ts` — Authenticated Express router (`/api/intake/cases`, `/api/intake/complaints`, `/api/intake/complaints/:id/complete-facts`, `/api/intake/properties/:propertyId/emergency-contact`).
+- `public/poppy-intake-client.js` & `public/poppy-intake.html` — Accessible DE/EN intake UI with client photo validation & preview, emergency alert banner, duplicate-linking prompt, and missing-data feedback.
+- `tests/intake-triage-policy.test.js` — Real PostgreSQL 19 tests proving migration `0005` upgrade path, all 6 categories + configurable org rules + unsafe-DIY block, routine complete intake with photo + tenant/manager queue visibility, all 4 emergency routes (gas/fire/electrical/flood) + configurable property emergency contacts + escalation approvals, incomplete missing-data completion flow, duplicate detection + explicit linking, and malicious prompt-injection/SVG/cross-tenant/contractor denials.
 
 ### Modified Files
-- `package.json` & `package-lock.json` — Installed exact `ws`, `@types/ws`, and `@types/express`; added `gradium:verify` and `audio-gateway` scripts.
-- `src/index.ts` — Re-exported `src/voice/index.ts` and `src/audio-gateway/index.ts`.
-- `server/app.js` — Mounted `/api/voice` router preserving all existing routes and legacy `/api/poppy-public/voice/*` fallback.
-- `.env.example`, `.env.staging.example`, `.env.production.example` — Added `VOICE_GATEWAY_SIGNING_SECRET`.
-- `acceptance-matrix.md` & `BUILD_STATE.md` — Recorded Prompt 04 live Gradium DE/EN evidence and automated suite results.
-
-### Database Migrations
-- **No new schema migrations required in Prompt 04** — Prompt 02 migrations already provisioned `call_sessions`, `status_events`, `audit_events`, and `CHECK (recording_opt_in OR audio_storage_path IS NULL)`.
+- `src/agent/tools.ts` — Expanded deterministic maintenance classifier keywords (`heizkörper`, German/English appliance vocabulary) and prioritized specific appliance matching ahead of generic plumbing/drain keywords while keeping emergency hazards highest priority.
+- `src/index.ts` — Re-exported `src/intake/index.ts`.
+- `server/app.js` — Mounted `/api/intake` router preserving all existing Poppy endpoints.
+- `tests/database-rls-sync.test.js` & `tests/platform-foundation.test.js` — Generalized migration count assertions to track versioned migrations dynamically (`>= 5`).
+- `acceptance-matrix.md` & `BUILD_STATE.md` — Updated Prompt 05 verification ledger and migration table.
 
 ---
 
-## 2. Exact Commands & Observed Verification Results
+## 2. Versioned Migration Ledger (5 Migrations on Disk)
+
+| Migration ID | Local PG 19 (Fresh) | Local PG 19 (Upgrade) | Live Staging Supabase |
+| --- | --- | --- | --- |
+| `20261129000100_foundation_core_schema` | **PASS** | **PASS** | **PENDING (Blocker: no `DATABASE_URL`)** |
+| `20261129000200_rls_and_private_storage` | **PASS** | **PASS** | **PENDING (Blocker: no `DATABASE_URL`)** |
+| `20261129000300_atomic_rpcs_outbox_and_sync_health` | **PASS** | **PASS** | **PENDING (Blocker: no `DATABASE_URL`)** |
+| `20261129000400_sync_health_indexes_and_tool_call_rpc` | **PASS** | **PASS** | **PENDING (Blocker: no `DATABASE_URL`)** |
+| `20261129000500_intake_triage_policy_and_escalation` | **PASS** | **PASS** | **PENDING (Blocker: no `DATABASE_URL`)** |
+
+---
+
+## 3. Exact Commands & Observed Verification Results
 
 | Command | Result | Mode | Details |
 | --- | --- | --- | --- |
 | `npm run lint` | **PASS** (exit `0`) | Local | 0 errors, 0 warnings across `src/`, `server/`, `api/`, `netlify/`, `scripts/`, `tests/`. |
 | `npm run typecheck` | **PASS** (exit `0`) | Local | Strict TypeScript check passed with 0 errors. |
-| `npm run build` | **PASS** (exit `0`) | Local | Compiled `src/` cleanly into `dist/`. |
-| `npm test` | **PASS** (exit `0`) | **Local + Real PG 19 + Local WS** | **31 / 31 tests passed** (`13` baseline Poppy + `5` Prompt 01 + `4` Prompt 02 + `5` Prompt 03 + `4` Prompt 04 voice/gateway/directory/interruption/outage/mic-denied/refresh tests; 0 failures). |
-| `npm run gradium:verify` | **PASS** (exit `0`) | **LIVE GRADIUM API** | Verified **both English & German** on owner's Gradium account (`https://api.gradium.ai/api`, voice `Bla6SbVMczYnOhfK`, 48 kHz WAV, `0` phone charges, `77` total est. credits):<br>• **EN:** `"The kitchen sink is leaking."` → `"the kitchen sink is leaking"` (`tts: 1,253 ms`, `stt: 2,808 ms`, `roundtrip: 4,061 ms`, `37` est. credits)<br>• **DE:** `"Die Heizung im Bad bleibt kalt."` → `"Die Heizung im Bad bleibt kalt."` (`tts: 1,148 ms`, `stt: 2,802 ms`, `roundtrip: 3,951 ms`, `40` est. credits). |
-
----
-
-## 3. Integration Status: Local / Mocked vs. Live Staging
-
-| Integration | Current Mode | Live Verified? | Blocker / Next Action |
-| --- | --- | --- | --- |
-| Gradium Voice (DE + EN TTS & ASR) | **LIVE verified via `npm run gradium:verify`** (mocked inside unit tests) | **YES (DE + EN exact match)** | Confirm exact remaining credit pool & commercial plan terms in Gradium Studio dashboard and switch base URL to `https://eu.api.gradium.ai/api` for EU GDPR residency before production. |
-| Standalone WebSocket Audio Gateway | **Local stateful WS verified** | Staging container pending | Deploy `scripts/audio-gateway.mjs` to a persistent non-Vercel host (Fly.io / Railway / Render / Cloud Run) in Prompt 10. |
-| PostgreSQL Schema, RLS, Call Sessions, Outbox | **Real PostgreSQL 19 (PGlite local/CI)** | **NO (blocked on `DATABASE_URL`)** | Supply authorized staging Supabase/Postgres credentials to apply the 4 versioned migrations on staging. |
-| Gemini API (`@google/genai`) | **Scripted mock verified** | **NO (blocked on `GEMINI_API_KEY`)** | Supply staging `GEMINI_API_KEY` + verify paid API billing tier/DPA. |
-| Inngest Durable Workflows | `legacy_bridge` | **NO (blocked on Inngest keys)** | Supply staging `INNGEST_EVENT_KEY` + `INNGEST_SIGNING_KEY` for Prompt 06. |
+| `npm run build` | **PASS** (exit `0`) | Local | Clean emit to `dist/`. |
+| `npm test` | **PASS** (exit `0`) | **Local + Real PG 19 + Local WS** | **35 / 35 tests passed** (`13` baseline Poppy + `5` Prompt 01 + `4` Prompt 02 + `5` Prompt 03 + `4` Prompt 04 + `4` Prompt 05 intake/triage/policy tests; 0 failures). |
 
 ---
 
 ## 4. Remaining Risks & Open Blockers
 
-1. **Gradium account balance & EU residency check:** Live DE/EN STT+TTS works cleanly with the current key (`77` est. credits used in probe), but exact remaining balance out of the owner's 100k credits, commercial tier eligibility, and `eu.api.gradium.ai` EU residency pinning should be verified in Gradium Studio before customer launch.
-2. **Hosted Audio Gateway target:** Local stateful WebSocket gateway passes all tests, but staging deployment on a persistent non-Vercel container host is still needed before Prompt 10 staging E2E.
-3. **Missing staging Supabase (`DATABASE_URL`), Gemini (`GEMINI_API_KEY`), and Inngest credentials** remain recorded from Prompts 01–03.
+1. **Missing staging Supabase (`DATABASE_URL`), Gemini (`GEMINI_API_KEY`), and Inngest credentials** remain the live-staging blockers for Prompts 02, 03, 05, and 06; all 5 versioned migrations and logic are fully verified locally against real PostgreSQL 19.
+2. **Gradium Studio balance/EU-pinning check** and **hosted Audio Gateway + commercial web hosting (non-Vercel Hobby)** remain tracked for Prompts 09–10.
 
 ---
 
 ## 5. Next Step
 
-**Awaiting explicit owner confirmation** to proceed to **Prompt 05 — Complaint intake, triage & policy** (structured DE/EN intake across authenticated voice, text, and existing channels; deterministic safety classifier + configurable org rules + Gemini fact extraction; water leaks, heating, electrical, locks, appliances, general maintenance; emergency/urgent/routine routes + SLA deadlines + property emergency contacts; duplicate detection with explicit linking rather than silent merging; accessible photo upload + missing-data flows; atomic complaint + history + policy + outbox commit).
+**Awaiting explicit owner confirmation** to proceed to **Prompt 06 — Contractor dispatch & durable workflow** (`inngest` SDK + `inngest/express` durable workflows triggered by committed outbox events, signed requests, bounded concurrency, retries & dead-letter recovery, approved contractor selection by trade/service area/availability/insurance/SLA/budget, explicit work-order states, version-locked booking concurrency preventing double-booking, durable event waits/deadlines, escalation to manager exception queue, and outbox reconciliation recovery after restarts).

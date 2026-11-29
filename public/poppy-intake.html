@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#281641">
+  <title>Poppy · Maintenance Intake (DE/EN)</title>
+  <style>
+    :root { --bg:#160b24; --panel:#24133a; --accent:#c69cf9; --text:#f7f3ff; --muted:#c8badb; --danger:#fb7185; --ok:#4ade80; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); }
+    .skip { position:absolute; left:-9999px; } .skip:focus { left:1rem; top:1rem; background:var(--accent); color:#160b24; padding:.5rem .75rem; border-radius:.5rem; }
+    .wrap { max-width:780px; margin:0 auto; padding:1.25rem; display:grid; gap:1rem; }
+    header, .card { background:var(--panel); border:1px solid rgba(198,156,249,.24); border-radius:16px; padding:1rem 1.25rem; }
+    header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.75rem; }
+    form { display:grid; gap:.85rem; }
+    label { display:grid; gap:.3rem; font-size:.9rem; color:var(--muted); }
+    input, textarea, select, button { font:inherit; border-radius:10px; padding:.55rem .85rem; }
+    input, textarea, select { background:#13091f; color:var(--text); border:1px solid rgba(198,156,249,.35); }
+    button { background:var(--accent); color:#1a0c2b; border:none; font-weight:600; cursor:pointer; }
+    button.secondary { background:transparent; color:var(--text); border:1px solid rgba(198,156,249,.4); }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline:3px solid #fff; outline-offset:2px; }
+    .alert { border-radius:12px; padding:.85rem 1rem; border-left:4px solid var(--accent); background:rgba(198,156,249,.12); }
+    .alert.emergency { border-left-color:var(--danger); background:rgba(251,113,133,.18); font-weight:600; }
+    .preview img { max-width:180px; max-height:140px; border-radius:8px; margin-top:.4rem; }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#intakeMain">Skip to intake form</a>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1 id="intakeHeading" style="margin:0;font-size:1.25rem">Schadens- &amp; Wartungsmeldung</h1>
+        <small id="intakeSubhead" style="color:var(--muted)"></small>
+      </div>
+      <select id="intakeLang" aria-label="Language / Sprache">
+        <option value="de">Deutsch (DE)</option>
+        <option value="en">English (EN)</option>
+      </select>
+    </header>
+
+    <main id="intakeMain" class="wrap" style="padding:0">
+      <div id="intakeStatus" class="alert" role="status" aria-live="assertive" hidden></div>
+      <div id="duplicateBox" class="card" hidden>
+        <p id="duplicatePrompt"></p>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+          <button id="linkDuplicateBtn" type="button"></button>
+          <button id="createSeparateBtn" type="button" class="secondary"></button>
+        </div>
+      </div>
+
+      <section class="card">
+        <form id="intakeForm">
+          <label><span>Organization ID *</span><input id="orgId" required autocomplete="off" placeholder="Organization UUID"></label>
+          <label><span id="lblSymptoms">Symptome / Beschreibung *</span><textarea id="symptoms" rows="4" required maxlength="4000"></textarea></label>
+          <label><span id="lblOnset">Seit wann besteht das Problem?</span><input id="onset" maxlength="500"></label>
+          <label><span id="lblLocation">Ort in der Wohnung</span><input id="location" maxlength="200"></label>
+          <label><span id="lblAccess">Zugangswünsche / Erreichbarkeit</span><input id="access" maxlength="500"></label>
+          <label><span id="lblPhoto">Optionales Foto</span><input id="photoInput" type="file" accept="image/jpeg,image/png,image/webp"></label>
+          <div id="photoPreview" class="preview" aria-live="polite"></div>
+          <button id="submitIntakeBtn" type="submit"></button>
+        </form>
+      </section>
+    </main>
+  </div>
+  <script type="module">
+    import { INTAKE_UI_COPY, validateClientPhotoFile } from '/poppy-intake-client.js';
+    const $ = (id) => document.getElementById(id);
+    let pendingDuplicateId = null;
+    let photoPayload = null;
+
+    function renderCopy(lang) {
+      const c = INTAKE_UI_COPY[lang];
+      document.documentElement.lang = lang;
+      $('intakeHeading').textContent = c.heading;
+      $('intakeSubhead').textContent = c.subhead;
+      $('lblSymptoms').textContent = c.symptoms;
+      $('lblOnset').textContent = c.onset;
+      $('lblLocation').textContent = c.location;
+      $('lblAccess').textContent = c.access;
+      $('lblPhoto').textContent = c.photo;
+      $('submitIntakeBtn').textContent = c.submit;
+      $('linkDuplicateBtn').textContent = c.linkDuplicate;
+      $('createSeparateBtn').textContent = c.createSeparate;
+    }
+    renderCopy('de');
+    $('intakeLang').onchange = () => renderCopy($('intakeLang').value);
+
+    $('photoInput').onchange = async () => {
+      const file = $('photoInput').files?.[0];
+      photoPayload = null;
+      $('photoPreview').textContent = '';
+      if (!file) return;
+      const check = validateClientPhotoFile(file);
+      if (!check.ok) {
+        $('photoPreview').textContent = check.error;
+        $('photoInput').value = '';
+        return;
+      }
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('Could not read file'));
+        reader.readAsDataURL(file);
+      });
+      photoPayload = { mimeType: file.type, dataBase64: dataUrl.split(',')[1] };
+      const img = document.createElement('img');
+      img.src = dataUrl;
+      img.alt = 'Uploaded evidence preview';
+      $('photoPreview').append(img);
+    };
+
+    async function sendIntake(duplicateAction = 'prompt', duplicateOfComplaintId = null) {
+      const res = await fetch('/api/intake/complaints', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId: $('orgId').value.trim(),
+          language: $('intakeLang').value,
+          channel: 'web_text',
+          symptoms: $('symptoms').value.trim(),
+          onsetDescription: $('onset').value.trim() || null,
+          locationInUnit: $('location').value.trim() || null,
+          accessPreferences: $('access').value.trim() || null,
+          photo: photoPayload,
+          duplicateAction,
+          duplicateOfComplaintId
+        })
+      });
+      const data = await res.json();
+      const box = $('intakeStatus');
+      box.hidden = false;
+      box.className = 'alert' + (data.route === 'emergency' ? ' emergency' : '');
+      box.textContent = data.userMessage || data.error || 'Submission processed.';
+      if (data.outcome === 'duplicate_confirmation_required' && data.duplicateCandidates?.[0]) {
+        pendingDuplicateId = data.duplicateCandidates[0].complaintId;
+        $('duplicatePrompt').textContent = data.userMessage;
+        $('duplicateBox').hidden = false;
+      } else {
+        $('duplicateBox').hidden = true;
+      }
+    }
+
+    $('intakeForm').onsubmit = (e) => { e.preventDefault(); void sendIntake('prompt', null); };
+    $('linkDuplicateBtn').onclick = () => void sendIntake('link', pendingDuplicateId);
+    $('createSeparateBtn').onclick = () => void sendIntake('create_new', null);
+  </script>
+</body>
+</html>

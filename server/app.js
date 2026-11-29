@@ -17,6 +17,7 @@ import { checkMigrationStatus, loadMigrationFiles } from '../src/db/migrator.ts'
 import { collectRuntimeSecretsFromEnv } from '../src/agent/security.ts';
 import { runMasterAgent } from '../src/agent/master-agent.ts';
 import { createVoiceRouter } from '../src/voice/router.ts';
+import { createIntakeRouter } from '../src/intake/router.ts';
 
 const root = resolve(process.cwd());
 export async function createApp(env = process.env, { serverless = false, openDatabase } = {}) {
@@ -158,6 +159,19 @@ app.use(
     },
     getGatewayUrl() {
       return foundation.config.audioGateway.url;
+    },
+    runtimeSecrets: collectRuntimeSecretsFromEnv(env)
+  })
+);
+app.use(
+  '/api/intake',
+  createIntakeRouter({
+    requireUser: auth.requireUser,
+    async getExecutor() {
+      const databaseUrl = String(env.DATABASE_URL || '').trim();
+      if (!databaseUrl) return null;
+      const pg = createPgPoolExecutor(databaseUrl);
+      return { executor: pg, release: () => pg.close() };
     },
     runtimeSecrets: collectRuntimeSecretsFromEnv(env)
   })

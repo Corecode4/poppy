@@ -32,22 +32,22 @@ async function createFreshSeededPostgres() {
 
 test('fresh database and incremental upgrade path both pass with migration ledger verification', async () => {
   const allMigrations = loadMigrationFiles();
-  assert.equal(allMigrations.length, 4);
+  assert.ok(allMigrations.length >= 4);
 
   // 1. Fresh database path (dry-run -> apply -> idempotent re-run)
   const freshExec = createPgliteExecutor(new PGlite());
   try {
     const dryRun = await applyMigrations(freshExec, { dryRun: true, targetEnv: 'local' });
-    assert.equal(dryRun.pending.length, 4);
+    assert.equal(dryRun.pending.length, allMigrations.length);
     assert.equal(dryRun.applied.length, 0);
 
     const firstApply = await applyMigrations(freshExec, { targetEnv: 'local' });
-    assert.equal(firstApply.applied.length, 4);
-    assert.equal(firstApply.ledger.length, 4);
+    assert.equal(firstApply.applied.length, allMigrations.length);
+    assert.equal(firstApply.ledger.length, allMigrations.length);
 
     const secondApply = await applyMigrations(freshExec, { targetEnv: 'local' });
     assert.equal(secondApply.applied.length, 0);
-    assert.equal(secondApply.skippedAlreadyApplied.length, 4);
+    assert.equal(secondApply.skippedAlreadyApplied.length, allMigrations.length);
 
     const status = await checkMigrationStatus(freshExec);
     assert.equal(status.healthy, true);
@@ -56,7 +56,7 @@ test('fresh database and incremental upgrade path both pass with migration ledge
     await freshExec.close();
   }
 
-  // 2. Upgrade path: apply migrations 1..3 -> populate operational records -> upgrade to migration 4
+  // 2. Upgrade path: apply migrations 1..3 -> populate operational records -> upgrade remaining migrations
   const upgradeExec = createPgliteExecutor(new PGlite());
   try {
     const baseApply = await applyMigrations(upgradeExec, {
@@ -69,12 +69,13 @@ test('fresh database and incremental upgrade path both pass with migration ledge
     const beforeCount = await upgradeExec.query('SELECT count(*)::int AS n FROM public.complaints');
     assert.equal(beforeCount.rows[0].n, 3);
 
+    const expectedRemainingIds = allMigrations.slice(3).map((m) => m.id);
     const statusBeforeUpgrade = await checkMigrationStatus(upgradeExec);
-    assert.deepEqual(statusBeforeUpgrade.pendingIds, [allMigrations[3].id]);
+    assert.deepEqual(statusBeforeUpgrade.pendingIds, expectedRemainingIds);
 
     const upgradeApply = await applyMigrations(upgradeExec, { targetEnv: 'local' });
-    assert.deepEqual(upgradeApply.applied, [allMigrations[3].id]);
-    assert.equal(upgradeApply.ledger.length, 4);
+    assert.deepEqual(upgradeApply.applied, expectedRemainingIds);
+    assert.equal(upgradeApply.ledger.length, allMigrations.length);
 
     // Existing data preserved intact after upgrade
     const afterCount = await upgradeExec.query('SELECT count(*)::int AS n FROM public.complaints');
