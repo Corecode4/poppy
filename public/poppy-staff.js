@@ -2,7 +2,7 @@ import { propertyCode } from './poppy-dialogue.js';
 import { renderVisitMap, scheduledVisits } from './poppy-worker-map.js';
 
 const $ = (id) => document.getElementById(id);
-const state = { user: null, authConfig: null, snapshot: { issues: [], updates: [] }, transport: null, call: null, voiceBusy: false, lastReply: "", voiceEnabled: false, seenUpdates: new Set() };
+const state = { user: null, authConfig: null, snapshot: { issues: [], updates: [] }, transport: null, call: null, voiceBusy: false, lastReply: "", lastPropertyCode: "", voiceEnabled: false, seenUpdates: new Set() };
 let toastTimer;
 const alertedCalls = new Set();
 const invite = new URLSearchParams(location.hash.slice(1));
@@ -240,25 +240,30 @@ function onCall(call) {
 async function sendSignal(data) { if (!state.transport || state.transport.readyState !== 1) throw new Error("Call connection is unavailable. Keep this app open and try again."); return state.transport.send(data); }
 async function voiceTurn(text) {
   const prompt = String(text || "").trim(); if (!prompt) return;
+  window.GradiumVoice.stopSpeaking();
   $("transcript").textContent = `You: ${prompt}`;
-  const code = propertyCode(prompt);
+  const explicitCode = propertyCode(prompt);
+  if (explicitCode) state.lastPropertyCode = explicitCode;
+  const code = explicitCode || (/\b(?:it|that|this one|that task|that property|same one|details|problem|update)\b/i.test(prompt) ? state.lastPropertyCode : "");
   const issue = code ? state.snapshot.issues.find((x) => x.propertyCode === code) : null;
   let reply;
   if (issue) {
-    reply = `${code} is ${label(issue).toLowerCase()}.`;
+    reply = `${code} is ${label(issue).toLowerCase()}. ${issue.problem}.`;
     if (issue.taskScheduledAt) reply += " Your visit is " + formatTime(issue.taskScheduledAt) + ".";
   } else if (/next visit|schedule|appointment/i.test(prompt)) {
     const next = scheduledVisits(state.snapshot.issues, state.user.handle)
       .find(visit => visit.taskScheduledAt >= Date.now());
+    if (next) state.lastPropertyCode = next.propertyCode;
     reply = next ? `Your next visit is at ${next.propertyCode} on ${formatTime(next.taskScheduledAt)}.` : "You have no upcoming visits.";
   } else if (/follow.?up|priority|urgent|today/i.test(prompt)) {
     const due = state.snapshot.issues.filter((x) => x.followupDue && x.state !== "done");
+    if (due[0]) state.lastPropertyCode = due[0].propertyCode;
     reply = due.length ? `${due.length} follow up${due.length === 1 ? " is" : "s are"} due. ${due.slice(0, 2).map((x) => x.propertyCode).join(" and ")} need attention.` : "There are no overdue follow ups in your current records.";
   } else {
     reply = "Ask me about your next visit or check one of your assigned tasks using its property code.";
   }
-  state.lastReply = reply; $("transcript").textContent += `\nPoppy: ${reply}`; $("voiceTitle").textContent = "Poppy is ready for the next step"; $("speakReply").hidden = !state.voiceEnabled;
-  if (state.voiceEnabled) await window.GradiumVoice.speak(reply, { language: "en" }).catch(() => {});
+  state.lastReply = reply; $("transcript").textContent += `\nPoppy: ${reply}`; $("voiceTitle").textContent = "Poppy is ready · tap to speak or interrupt"; $("speakReply").hidden = !state.voiceEnabled;
+  if (state.voiceEnabled) void window.GradiumVoice.speak(reply, { language: "en" }).catch(() => {});
 }
 document.addEventListener("click", async (event) => {
   const tab = event.target.closest("[data-tab]"); if (tab) return selectTab(tab.dataset.tab);
@@ -376,7 +381,7 @@ $("activateWorkerCalls").onclick = async () => {
     $("joinCallStatus").textContent = error.message;
   } finally { button.disabled = false; }
 };
-$("talkButton").onclick = async () => { if (state.voiceBusy) return; if (!state.voiceEnabled) return toast("Sign in and connect Gradium to use live voice."); state.voiceBusy = true; $("voiceTitle").textContent = "Listening with Gradium…"; document.querySelector(".voice-card").classList.add("listening"); $("stopVoice").hidden = false; try { const text = await window.GradiumVoice.listen({ language: recognitionLanguage(), onPartial: (partial) => $("transcript").textContent = partial }); if (text) await voiceTurn(text); else $("voiceTitle").textContent = "I didn’t catch that. Try again."; } catch (error) { toast(error.message); $("voiceTitle").textContent = "Tap to try again"; } finally { state.voiceBusy = false; $("stopVoice").hidden = true; document.querySelector(".voice-card").classList.remove("listening"); } };
+$("talkButton").onclick = async () => { if (state.voiceBusy) return window.GradiumVoice.stopListening(); if (!state.voiceEnabled) return toast("Sign in and connect Gradium to use live voice."); window.GradiumVoice.stopSpeaking(); state.voiceBusy = true; $("voiceTitle").textContent = "Listening with Gradium…"; document.querySelector(".voice-card").classList.add("listening"); $("stopVoice").hidden = false; try { const text = await window.GradiumVoice.listen({ language: recognitionLanguage(), onPartial: (partial) => $("transcript").textContent = partial }); state.voiceBusy = false; $("stopVoice").hidden = true; document.querySelector(".voice-card").classList.remove("listening"); if (text) await voiceTurn(text); else $("voiceTitle").textContent = "I didn’t catch that. Try again."; } catch (error) { toast(error.message); $("voiceTitle").textContent = "Tap to try again"; } finally { state.voiceBusy = false; $("stopVoice").hidden = true; document.querySelector(".voice-card").classList.remove("listening"); } };
 $("stopVoice").onclick = () => window.GradiumVoice.stopListening();
 $("speakReply").onclick = () => { if (state.lastReply) void window.GradiumVoice.speak(state.lastReply, { language: "en" }); };
 $("askForm").onsubmit = async (event) => { event.preventDefault(); const text = $("askInput").value.trim(); $("askInput").value = ""; await voiceTurn(text); };

@@ -1,10 +1,11 @@
 import { PoppyVoiceCallController, VOICE_COPY } from '/poppy-voice-client.js';
 
 const $ = (id) => document.getElementById(id);
-let replyAudio, listening = false;
+let replyAudio, listening = false, inFlightTurn = false;
 function stopAudio() {
   window.GradiumVoice.cancelListening();
   replyAudio?.pause();
+  replyAudio = null;
 }
 const addLog = (who, text) => {
   const div = document.createElement('div');
@@ -25,12 +26,24 @@ const controller = new PoppyVoiceCallController({
     if (ev.type === 'gateway_message') {
       const p = ev.payload;
       if (p.type === 'transcript.final') addLog('You', p.text);
-      if (p.type === 'assistant.reply') addLog('Poppy', p.text);
-      if (p.type === 'error') addLog('Poppy', p.message);
-      if (p.type === 'assistant.reply' && p.audioWavBase64) {
+      if (p.type === 'assistant.reply') {
+        inFlightTurn = false;
+        addLog('Poppy', p.text);
+      }
+      if (p.type === 'turn.discarded') {
+        inFlightTurn = false;
+        if (p.replyText) addLog('Poppy (interrupted)', p.replyText);
+      }
+      if (p.type === 'error') {
+        inFlightTurn = false;
+        addLog('Poppy', p.message);
+      }
+      if (p.type === 'assistant.reply' && p.audioWavBase64 && (p.epoch === undefined || p.epoch === controller.epoch)) {
         replyAudio?.pause();
-        replyAudio = new Audio('data:audio/wav;base64,' + p.audioWavBase64);
-        void replyAudio.play().catch(() => addLog('Poppy', 'See the reply above.'));
+        const audio = new Audio('data:audio/wav;base64,' + p.audioWavBase64);
+        replyAudio = audio;
+        audio.onended = () => { if (replyAudio === audio) replyAudio = null; };
+        void audio.play().catch(() => addLog('Poppy', 'See the reply above.'));
       }
       if (p.type === 'fallback.text_only') addLog('Fallback', p.message);
       if (p.type === 'telemetry.metrics') {
@@ -46,17 +59,25 @@ $('langSelect').onchange = () => {
   controller.setLanguage($('langSelect').value);
 };
 $('recordingOptIn').onchange = () => controller.setRecordingOptIn($('recordingOptIn').checked);
-$('interruptBtn').onclick = () => { stopAudio(); controller.interrupt(); };
-$('cancelBtn').onclick = () => { stopAudio(); controller.cancel(); };
-$('endCallBtn').onclick = () => { stopAudio(); controller.endCall(); $('startCallBtn').disabled = false; };
+$('interruptBtn').onclick = () => { stopAudio(); inFlightTurn = false; controller.interrupt(); };
+$('cancelBtn').onclick = () => { stopAudio(); inFlightTurn = false; controller.cancel(); };
+$('endCallBtn').onclick = () => { stopAudio(); inFlightTurn = false; controller.endCall(); $('startCallBtn').disabled = false; };
 $('speakBtn').onclick = async () => {
   if (listening) return window.GradiumVoice.stopListening();
-  replyAudio?.pause();
+  if (replyAudio || inFlightTurn) {
+    replyAudio?.pause();
+    replyAudio = null;
+    inFlightTurn = false;
+    controller.interrupt();
+  }
   listening = true;
   $('speakBtn').textContent = 'Finish / Fertig';
   try {
     const turn = await window.GradiumVoice.listen({captureOnly:true,language:controller.language});
-    if (turn && controller.ws?.readyState === 1) controller.commitAudio(turn.audio, turn.durationSeconds, crypto.randomUUID());
+    if (turn && controller.ws?.readyState === 1) {
+      inFlightTurn = true;
+      controller.commitAudio(turn.audio, turn.durationSeconds, crypto.randomUUID());
+    }
   } catch { addLog('Poppy', 'Microphone unavailable. You can type your message below.'); }
   finally { listening = false; $('speakBtn').textContent = 'Speak / Sprechen'; }
 };
@@ -65,7 +86,14 @@ $('textFallbackForm').onsubmit = (e) => {
   e.preventDefault();
   const text = $('textFallbackInput').value.trim();
   if (!text) return;
+  if (replyAudio || inFlightTurn) {
+    replyAudio?.pause();
+    replyAudio = null;
+    inFlightTurn = false;
+    controller.interrupt();
+  }
   $('textFallbackInput').value = '';
+  inFlightTurn = true;
   controller.sendTextFallback(text);
 };
 $('startCallBtn').onclick = async () => {

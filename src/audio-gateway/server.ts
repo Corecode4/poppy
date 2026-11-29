@@ -134,6 +134,7 @@ export async function startAudioGatewayServer(
       confirmedComplaintIds: new Set<string>(),
       totalEstimatedCredits: 0,
       turnsCompleted: 0,
+      turnChain: Promise.resolve(),
       closed: false
     };
 
@@ -173,7 +174,7 @@ export async function startAudioGatewayServer(
       });
     });
 
-    const handleFinalTurn = async (params: {
+    const executeFinalTurn = async (params: {
       readonly turnId: string;
       readonly text: string;
       readonly turnEpoch: number;
@@ -183,7 +184,13 @@ export async function startAudioGatewayServer(
       readonly startedAt: number;
     }) => {
       if (state.epoch !== params.turnEpoch || state.closed) {
-        send({ type: 'turn.discarded', turnId: params.turnId, reason: 'interrupted' });
+        send({
+          type: 'turn.discarded',
+          turnId: params.turnId,
+          epoch: params.turnEpoch,
+          reason: 'interrupted',
+          confirmedComplaintIds: [...state.confirmedComplaintIds]
+        });
         return;
       }
 
@@ -196,6 +203,7 @@ export async function startAudioGatewayServer(
       send({
         type: 'transcript.final',
         turnId: params.turnId,
+        epoch: params.turnEpoch,
         text: params.text,
         language: state.language
       });
@@ -226,12 +234,17 @@ export async function startAudioGatewayServer(
         state.confirmedComplaintIds.add(turnReply.complaintId);
       }
 
-      // Discard stale TTS synthesis if interrupted mid-flight (complaint record stays safely committed!)
+      // Discard stale TTS synthesis if interrupted mid-flight (conversation history & complaint record stay safely committed!)
       if (state.epoch !== params.turnEpoch || state.closed) {
+        state.totalEstimatedCredits += params.estimatedSttCredits;
         send({
           type: 'turn.discarded',
           turnId: params.turnId,
+          epoch: params.turnEpoch,
           reason: 'interrupted_after_handler',
+          replyText: turnReply.replyText,
+          complaintId: turnReply.complaintId ?? null,
+          referenceCode: turnReply.referenceCode ?? null,
           confirmedComplaintIds: [...state.confirmedComplaintIds]
         });
         return;
@@ -269,12 +282,27 @@ export async function startAudioGatewayServer(
       }
 
       state.totalEstimatedCredits += params.estimatedSttCredits + estimatedTtsCredits;
+      if (state.epoch !== params.turnEpoch || state.closed) {
+        send({
+          type: 'turn.discarded',
+          turnId: params.turnId,
+          epoch: params.turnEpoch,
+          reason: 'interrupted_during_tts',
+          replyText: turnReply.replyText,
+          complaintId: turnReply.complaintId ?? null,
+          referenceCode: turnReply.referenceCode ?? null,
+          confirmedComplaintIds: [...state.confirmedComplaintIds]
+        });
+        return;
+      }
+
       state.turnsCompleted += 1;
       const endToEndLatencyMs = Math.round(performance.now() - params.startedAt);
 
       send({
         type: 'assistant.reply',
         turnId: params.turnId,
+        epoch: params.turnEpoch,
         text: turnReply.replyText,
         language: state.language,
         complaintId: turnReply.complaintId ?? null,
@@ -294,6 +322,22 @@ export async function startAudioGatewayServer(
         estimatedTtsCredits,
         totalSessionEstimatedCredits: state.totalEstimatedCredits
       });
+    };
+
+    // Serialize turns per session so an interrupted turn finishes persisting context/complaint_id
+    // before the follow-up turn reads history.
+    const handleFinalTurn = (params: {
+      readonly turnId: string;
+      readonly text: string;
+      readonly turnEpoch: number;
+      readonly sttLatencyMs: number;
+      readonly estimatedSttCredits: number;
+      readonly viaFallbackText: boolean;
+      readonly startedAt: number;
+    }) => {
+      const next = state.turnChain.then(() => executeFinalTurn(params), () => executeFinalTurn(params));
+      state.turnChain = next;
+      return next;
     };
 
     ws.on('message', async (raw) => {
@@ -336,7 +380,8 @@ export async function startAudioGatewayServer(
           send({
             type: 'turn.interrupted',
             epoch: state.epoch,
-            action: msg.type
+            action: msg.type,
+            confirmedComplaintIds: [...state.confirmedComplaintIds]
           });
           break;
         }

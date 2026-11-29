@@ -131,9 +131,74 @@ export async function runMasterAgent(req: MasterAgentRequest): Promise<MasterAge
     };
   }
 
-  // 1b. Resolve server-verified active complaint context (strictly under caller RLS scope)
+  // 1b. Resolve server-verified active complaint & conversation context (strictly under caller RLS scope)
   let activeComplaint: VerifiedActiveComplaintContext | null = null;
-  if (req.complaintId) {
+  let verifiedConversationId: string | null = null;
+  let conversationComplaintId: string | null = null;
+  const priorHistoryContents: Content[] = [];
+  if (req.conversationId) {
+    const convCtx = await req.executor.asActor(actor.userId, async (tx) => {
+      const convRes = await tx.query<{ id: string; complaint_id: string | null }>(
+        `SELECT id, complaint_id
+         FROM public.conversations
+         WHERE id = $1 AND organization_id = $2`,
+        [req.conversationId, actor.organizationId]
+      );
+      const conv = convRes.rows[0];
+      if (!conv) return null;
+      const msgRes = await tx.query<{ sender_role: string; body: string }>(
+        `SELECT sender_role, body
+         FROM public.conversation_messages
+         WHERE conversation_id = $1 AND organization_id = $2
+         ORDER BY created_at DESC
+         LIMIT 16`,
+        [conv.id, actor.organizationId]
+      );
+      return {
+        id: conv.id,
+        complaintId: conv.complaint_id,
+        messages: [...msgRes.rows].reverse()
+      };
+    });
+
+    if (convCtx) {
+      verifiedConversationId = convCtx.id;
+      conversationComplaintId = convCtx.complaintId;
+      for (const row of convCtx.messages) {
+        const text = row.body.trim();
+        if (!text) continue;
+        const role: 'user' | 'model' = row.sender_role === 'agent' ? 'model' : 'user';
+        const partText = role === 'user' ? wrapUntrustedInput('user_message', text) : text;
+        const prev = priorHistoryContents.at(-1);
+        if (prev && prev.role === role) {
+          prev.parts = [...(prev.parts ?? []), { text: partText }];
+        } else if (role === 'user' || priorHistoryContents.length > 0) {
+          priorHistoryContents.push({ role, parts: [{ text: partText }] });
+        }
+      }
+      // Persist incoming user utterance immediately so mid-turn interruptions never lose context.
+      const persistedUserBody = redactSecrets(req.userMessage.trim(), runtimeSecrets).slice(0, 4000);
+      if (persistedUserBody) {
+        await req.executor.asActor(actor.userId, async (tx) => {
+          await tx.query(
+            `INSERT INTO public.conversation_messages (
+               organization_id, conversation_id, sender_user_id, sender_role, body
+             ) VALUES ($1, $2, $3, $4, $5)`,
+            [
+              actor.organizationId,
+              convCtx.id,
+              actor.userId,
+              actor.role === 'owner' ? 'manager' : actor.role,
+              persistedUserBody
+            ]
+          );
+        });
+      }
+    }
+  }
+
+  const effectiveComplaintId = req.complaintId ?? conversationComplaintId ?? null;
+  if (effectiveComplaintId) {
     activeComplaint = await req.executor.asActor(actor.userId, async (tx) => {
       const res = await tx.query<{
         id: string;
@@ -145,7 +210,7 @@ export async function runMasterAgent(req: MasterAgentRequest): Promise<MasterAge
         `SELECT id, reference_code, title, status, version
          FROM public.complaints
          WHERE id = $1 AND organization_id = $2`,
-        [req.complaintId, actor.organizationId]
+        [effectiveComplaintId, actor.organizationId]
       );
       const row = res.rows[0];
       if (!row) return null;
@@ -284,6 +349,26 @@ export async function runMasterAgent(req: MasterAgentRequest): Promise<MasterAge
       ]
     );
 
+    if (verifiedConversationId && safeReply.trim()) {
+      await req.executor.query(
+        `INSERT INTO public.conversation_messages (
+           organization_id, conversation_id, sender_user_id, sender_role, body
+         ) VALUES ($1, $2, NULL, 'agent', $3)`,
+        [actor.organizationId, verifiedConversationId, safeReply.trim().slice(0, 4000)]
+      );
+      const createdComplaintId = params.toolResultMeta.find(
+        (t) => t.toolName === 'create_complaint' && t.status === 'succeeded'
+      )?.entityIds[0];
+      if (createdComplaintId) {
+        await req.executor.query(
+          `UPDATE public.conversations
+           SET complaint_id = $1, updated_at = now()
+           WHERE id = $2 AND organization_id = $3 AND complaint_id IS NULL`,
+          [createdComplaintId, verifiedConversationId, actor.organizationId]
+        );
+      }
+    }
+
     return {
       runId,
       correlationId,
@@ -393,14 +478,22 @@ export async function runMasterAgent(req: MasterAgentRequest): Promise<MasterAge
     );
   }
 
-  // 7. Single bounded master tool-calling loop
+  // 7. Single bounded master tool-calling loop (preserving prior conversation turns across interruptions)
   const functionDeclarations = buildFunctionDeclarationsForRole(actor.role);
-  const contents: Content[] = [
-    {
+  const currentUserParts = selection.wrappedInputBlocks.map((text) => ({ text }));
+  const contents: Content[] = priorHistoryContents.map((entry) => ({
+    role: entry.role,
+    parts: [...(entry.parts ?? [])]
+  }));
+  const lastHistory = contents.at(-1);
+  if (lastHistory && lastHistory.role === 'user') {
+    lastHistory.parts = [...(lastHistory.parts ?? []), ...currentUserParts];
+  } else {
+    contents.push({
       role: 'user',
-      parts: selection.wrappedInputBlocks.map((text) => ({ text }))
-    }
-  ];
+      parts: currentUserParts
+    });
+  }
 
   const startedAt = Date.now();
   let stepsUsed = 0;

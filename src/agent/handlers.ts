@@ -107,6 +107,7 @@ export function selectAgentHandler(params: {
     '5. Invoicing, financial, and payment actions are disabled and must never be promised or executed.',
     '6. If information is missing or uncertain, call request_details or ask focused clarifying questions, or escalate via request_approval.',
     '7. Keep replies concise (1-3 clear plain-text sentences, no markdown formatting like **bold**) so spoken voice responses stay fast and natural.',
+    '8. When prior conversation history is present, preserve full continuity across turns and interruptions without asking the user to repeat details they already provided.',
     `Authorized tools for this actor (${params.actor.role}): ${params.allowedTools.join(', ') || 'none'}.`
   ].join('\n');
 

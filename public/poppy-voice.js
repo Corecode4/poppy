@@ -25,7 +25,7 @@
     return btoa(binary);
   }
 
-  async function finishListening(transcribe = true) {
+  async function finishListening(transcribe = true, manual = false) {
     const turn = recording;
     if (!turn) return;
     recording = null;
@@ -35,7 +35,7 @@
     turn.source.disconnect();
     turn.stream.getTracks().forEach(track => track.stop());
     void turn.context.close().catch(() => {});
-    if (!transcribe || !turn.heard) {
+    if (!transcribe || (!turn.heard && !(manual && turn.chunks.length >= 4 && turn.peakEnergy >= 0.004))) {
       turn.resolve('');
       return;
     }
@@ -74,20 +74,22 @@
       processor.connect(context.destination);
       return new Promise((resolve, reject) => {
         const turn = { stream, context, source, processor, chunks: [], resolve, reject, onPartial,
-          language: languages.has(language) ? language : 'en', captureOnly, lastSpeech: 0, heard: false };
+          language: languages.has(language) ? language : 'en', captureOnly, lastSpeech: 0, peakEnergy: 0, heard: false };
         recording = turn;
         processor.onaudioprocess = event => {
           const samples = event.inputBuffer.getChannelData(0);
           turn.chunks.push(new Float32Array(samples));
           let energy = 0;
           for (let i = 0; i < samples.length; i += 4) energy += samples[i] * samples[i];
-          if (Math.sqrt(4 * energy / samples.length) >= 0.012) {
+          const rms = Math.sqrt(4 * energy / samples.length);
+          if (rms > turn.peakEnergy) turn.peakEnergy = rms;
+          if (rms >= 0.012) {
             turn.heard = true;
             turn.lastSpeech = performance.now();
           }
-          if (turn.heard && performance.now() - turn.lastSpeech > 850) void finishListening();
+          if (turn.heard && performance.now() - turn.lastSpeech > 850) void finishListening(true, false);
         };
-        turn.timer = setTimeout(() => void finishListening(), 18000);
+        turn.timer = setTimeout(() => void finishListening(true, false), 18000);
         onPartial?.('Listening… pause when you finish.');
       });
     } catch (error) {
@@ -143,8 +145,8 @@
 
   window.GradiumVoice = {
     async init(status) { enabled = Boolean(status.gradium?.enabled || status.voice); },
-    isEnabled: () => enabled, speak, listen, stopSpeaking,
-    stopListening: () => void finishListening(),
-    cancelListening: () => void finishListening(false)
+    isEnabled: () => enabled, isSpeaking: () => Boolean(playback), speak, listen, stopSpeaking,
+    stopListening: () => void finishListening(true, true),
+    cancelListening: () => void finishListening(false, false)
   };
 })();

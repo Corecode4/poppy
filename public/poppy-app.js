@@ -5,7 +5,21 @@ import { classifyIntent } from './poppy-intent.js';
 const $ = (id) => document.getElementById(id);
 const state = { voice: false, recording: null, photo: null, latest: null };
 let toastTimer, playback, voiceRequest, scrollFrame, pendingMic = false, voiceEpoch = 0;
-let handsFree = false, busy = false, draft = blankDraft(), caseCursor = '', caseReference = '', pollingCase = false;
+function loadDraft() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('poppy_draft') || 'null');
+    if (saved && typeof saved === 'object' && typeof saved.step === 'string') return { ...blankDraft(), ...saved };
+  } catch { /* ignore unavailable sessionStorage */ }
+  return blankDraft();
+}
+function setDraft(next) {
+  draft = next;
+  try {
+    if (draft.step === 'idle' && !draft.problem && !draft.propertyCode && !draft.name && !draft.note) sessionStorage.removeItem('poppy_draft');
+    else sessionStorage.setItem('poppy_draft', JSON.stringify(draft));
+  } catch { /* ignore unavailable sessionStorage */ }
+}
+let handsFree = false, busy = false, draft = loadDraft(), caseCursor = '', caseReference = '', pollingCase = false;
 const safe = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const STATUS = { waiting: 'waiting for the team', progress: 'in progress', done: 'complete' };
 function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4200); }
@@ -50,8 +64,8 @@ async function speak(text, epoch = voiceEpoch) {
     if (playback !== turn || epoch !== voiceEpoch) return;
     url = URL.createObjectURL(audio);
     turn.audio = new Audio(url);
-    setVoiceStage('speaking', 'Poppy is speaking…');
-    $('turnStatus').textContent = 'Poppy is speaking…';
+    setVoiceStage('speaking', 'Poppy is speaking… Tap to interrupt');
+    $('turnStatus').textContent = 'Poppy is speaking… Tap the orb anytime to interrupt.';
     await new Promise((resolve, reject) => {
       turn.done = resolve;
       turn.audio.onended = resolve;
@@ -147,7 +161,7 @@ async function executeTurn(turn) {
   }
   if (turn.effect === 'sendNote') {
     const result = await api('/cases/message',{reference:record.reference,token:record.token,message:turn.draft.note});
-    draft = blankDraft();
+    setDraft(blankDraft());
     return result.workerAssigned ? 'Your message is saved for the assigned worker and the office.' : 'Your message is saved for the office. The worker will see it once assigned.';
   }
   if (turn.effect === 'feedback') {
@@ -163,35 +177,36 @@ async function executeTurn(turn) {
     const data = await api('/cases',{propertyCode:turn.draft.propertyCode,guestName:turn.draft.name,
       problem:turn.draft.problem,imageData:await readPhoto(state.photo?.[0])});
     const saved = remember({ reference:data.reference, token:data.token }, data.status);
-    draft=blankDraft(); clearPhoto();
+    setDraft(blankDraft()); clearPhoto();
     $('trackReference').value=data.reference; $('trackToken').value=data.token;
     return (data.officeConnected?'Your report reached the office.':'Your report was saved and is waiting for the office connection.')+
       ' Your case reference is '+data.reference+'. '+(saved?'This device can now check its progress.':'Keep this tab open to access your case.');
   }
   return turn.reply;
 }
-async function respond(input) {
+async function respond(input, epoch = voiceEpoch) {
   const message = String(input || '').trim();
   if (!message || busy) return;
   busy = true; $('chatForm').querySelector('button').disabled = true;
   bubble(message,'user'); $('turnStatus').textContent = 'Poppy is thinking…';
-  let turn;
+  let turn, reply;
   try {
     const hasCase = Boolean(state.latest || savedCase());
     const outcome = hasCase && draft.step === 'idle' && guestFollowup(message);
     const intent = quickIntent(message) || (!outcome && draft.step === 'idle' && classifyIntent(message));
     turn = outcome ? { draft, effect:'feedback', outcome, note:message } : advance(draft,message,{intent,hasCase});
-    const reply = await executeTurn(turn);
-    if(!['create','sendNote'].includes(turn.effect)) draft=turn.draft;
+    reply = await executeTurn(turn);
+    if(!['create','sendNote'].includes(turn.effect)) setDraft(turn.draft);
     bubble(reply,'poppy'); $('voiceTranscript').textContent = reply;
-    await speak(reply);
   } catch (error) {
     endVoice();
     if(turn?.effect==='create'||turn?.effect==='sendNote') {
-      draft=blankDraft();
+      setDraft(blankDraft());
       bubble('I could not confirm delivery. Please check your case or contact the office before sending it again.','poppy');
     } else bubble(error.message || 'I could not complete that request. Please try again.','poppy');
+    return;
   } finally { busy=false; $('chatForm').querySelector('button').disabled=false; $('turnStatus').textContent=''; }
+  if (reply && epoch === voiceEpoch) await speak(reply, epoch);
 }
 async function checkCaseUpdates() {
   const current = state.latest || savedCase();
@@ -265,16 +280,18 @@ async function startRecording(epoch = voiceEpoch) {
     await context.resume();
     if (!handsFree || epoch!==voiceEpoch) {stream.getTracks().forEach(t=>t.stop());await context.close();return;}
     const source=context.createMediaStreamSource(stream), processor=context.createScriptProcessor(2048,1,1);
-    const r={stream,context,source,processor,chunks:[],heard:false,lastSound:0,epoch};
+    const r={stream,context,source,processor,chunks:[],heard:false,lastSound:0,peakEnergy:0,epoch};
     state.recording=r;
     processor.onaudioprocess = event => {
       const data=event.inputBuffer.getChannelData(0); r.chunks.push(new Float32Array(data));
       let energy=0; for(let i=0;i<data.length;i+=4) energy+=data[i]*data[i];
-      if(Math.sqrt(4*energy/data.length)>0.014){r.heard=true;r.lastSound=performance.now();}
-      if(r.heard && performance.now()-r.lastSound>700) void stopRecording();
+      const rms = Math.sqrt(4*energy/data.length);
+      if (rms > r.peakEnergy) r.peakEnergy = rms;
+      if(rms>0.014){r.heard=true;r.lastSound=performance.now();}
+      if(r.heard && performance.now()-r.lastSound>700) void stopRecording(false);
     };
     source.connect(processor); processor.connect(context.destination);
-    r.timer=setTimeout(()=>void stopRecording(),16000);
+    r.timer=setTimeout(()=>void stopRecording(false),16000);
     setVoiceStage('listening', 'Listening…'); $('turnStatus').textContent='Listening. Pause when you finish.';
     $('talkButton').classList.add('listening'); $('talkButton').setAttribute('aria-pressed','true');
     $('stopButton').hidden=false; $('endConversation').hidden=false;
@@ -283,13 +300,13 @@ async function startRecording(epoch = voiceEpoch) {
     endVoice(); toast(error.name==='NotAllowedError'?'Microphone access is off. You can continue in chat.':'Microphone unavailable. You can continue in chat.');
   } finally {pendingMic=false;}
 }
-async function stopRecording() {
+async function stopRecording(manual = false) {
   const r=state.recording;
   if(!r) return;
   state.recording=null; const rate=r.context.sampleRate; releaseMic(r);
   $('stopButton').hidden=true; $('talkButton').classList.remove('listening');
   setVoiceStage('working', 'Transcribing your reply…');
-  if (!r.heard) {endVoice();toast('No speech detected. Tap to try again.');return;}
+  if (!r.heard && !(manual && r.chunks.length >= 4 && r.peakEnergy >= 0.004)) {endVoice();toast('No speech detected. Tap to try again.');return;}
   const controller = new AbortController();
   voiceRequest = controller;
   try {
@@ -297,7 +314,7 @@ async function stopRecording() {
     const result=await api('/voice/stt',{audio:base64(wav(pcm16k(r.chunks,rate),16000)),language:'auto'}, signal);
     if(r.epoch!==voiceEpoch) return;
     if(!result.text?.trim()){endVoice();toast('I didn’t catch that. Tap to try again.');return;}
-    await respond(result.text);
+    await respond(result.text, r.epoch);
     if(handsFree && r.epoch===voiceEpoch) await startRecording(r.epoch);
   } catch(error) {
     if (!controller.signal.aborted && r.epoch === voiceEpoch) { endVoice(); toast(error.message); }
@@ -306,16 +323,27 @@ async function stopRecording() {
   }
 }
 $('talkButton').onclick=()=>{
-  if(state.recording) return void stopRecording();
-  if(pendingMic || busy || handsFree) return;
+  if(state.recording) return void stopRecording(true);
+  if(pendingMic || busy) return;
   if(!state.voice) return toast('Voice is unavailable. You can continue in chat.');
-  handsFree=true; voiceEpoch++; setVoiceStage('working', 'Opening microphone…'); $('endConversation').hidden=false; void startRecording();
+  if (playback) {
+    // Barge-in: stop Poppy's playback immediately and listen while preserving draft & case context.
+    stopPlayback();
+    handsFree = true;
+    voiceEpoch++;
+    setVoiceStage('working', 'Opening microphone…');
+    $('endConversation').hidden = false;
+    return void startRecording(voiceEpoch);
+  }
+  if (handsFree && voiceRequest) return;
+  handsFree=true; voiceEpoch++; setVoiceStage('working', 'Opening microphone…'); $('endConversation').hidden=false; void startRecording(voiceEpoch);
 };
 $('endConversation').onclick=endVoice;
-$('stopButton').onclick=()=>void stopRecording();
+$('stopButton').onclick=()=>void stopRecording(true);
 document.addEventListener('visibilitychange',()=>{if(document.hidden && handsFree)endVoice();});
 $('chatForm').onsubmit=event=>{
   event.preventDefault(); if(busy) return;
+  if(playback) stopPlayback();
   if(handsFree) endVoice();
   const value=$('chatInput').value; $('chatInput').value=''; void respond(value);
 };
@@ -358,7 +386,7 @@ function withSubmit(action) {
     finally { button.disabled = false; button.textContent = label; }
   };
 }
-$('reportForm').onsubmit = withSubmit(async (event) => { const form = new FormData(event.target); try { const photo = form.get('image')?.size ? form.get('image') : state.photo?.[0]; const imageData = await readPhoto(photo); const result = await api('/cases', { propertyCode: form.get('propertyCode'), guestName: form.get('guestName'), problem: form.get('problem'), imageData }); remember({reference:result.reference, token:result.token}, result.status); draft=blankDraft(); $('reportDialog').close(); event.target.reset(); clearPhoto(); const reply = result.officeConnected ? `Report received. Your private case reference is ${result.reference}. I saved it on this device so you can ask for an update later.` : `Your report was saved as ${result.reference}. The office connection is still being set up, so the team has not received it yet. Keep this reference for updates.`; bubble(reply,'poppy'); $('voiceTranscript').textContent = reply; void speak(reply); } catch (error) { toast(error.message); } });
+$('reportForm').onsubmit = withSubmit(async (event) => { const form = new FormData(event.target); try { const photo = form.get('image')?.size ? form.get('image') : state.photo?.[0]; const imageData = await readPhoto(photo); const result = await api('/cases', { propertyCode: form.get('propertyCode'), guestName: form.get('guestName'), problem: form.get('problem'), imageData }); remember({reference:result.reference, token:result.token}, result.status); setDraft(blankDraft()); $('reportDialog').close(); event.target.reset(); clearPhoto(); const reply = result.officeConnected ? `Report received. Your private case reference is ${result.reference}. I saved it on this device so you can ask for an update later.` : `Your report was saved as ${result.reference}. The office connection is still being set up, so the team has not received it yet. Keep this reference for updates.`; bubble(reply,'poppy'); $('voiceTranscript').textContent = reply; void speak(reply); } catch (error) { toast(error.message); } });
 $('trackForm').onsubmit = withSubmit(async (event) => { try { const reference = $('trackReference').value.trim().toUpperCase(), token = $('trackToken').value.trim(); const result = await showCase(reference,token); bubble(`Case ${reference} is ${STATUS[result.status] || result.status}. ${result.updates[0]?.body || ''}`,'poppy'); } catch (error) { toast(error.message); } });
 $('messageForm').onsubmit = withSubmit(async (event) => { try { const reference = $('messageReference').value.trim().toUpperCase(), token = $('messageToken').value.trim(), message = $('workerMessage').value.trim(); const result = await api('/cases/message', { reference, token, message }); remember({reference,token}); $('messageDialog').close(); $('workerMessage').value = ''; const reply = result.workerAssigned ? 'Your message is saved for the assigned worker and property office. Poppy will include it in the next worker call.' : 'Your message is saved for the office. The worker will see it when assigned.'; bubble(reply, 'poppy'); $('voiceTranscript').textContent = reply; void speak(reply); } catch (error) { toast(error.message); } });
 void api('/status').then((result) => { state.voice = result.voice; $('voiceStatus').textContent = result.voice ? 'Gradium voice ready' : 'Voice unavailable · chat is ready'; }).catch(() => { $('voiceStatus').textContent = 'Voice unavailable · chat is ready'; });

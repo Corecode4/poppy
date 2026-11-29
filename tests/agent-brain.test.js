@@ -530,3 +530,91 @@ test('bounds halt runaway loops/token spikes and block unverified hallucinated s
     await executor.close();
   }
 });
+
+test('multi-turn agent preserves conversation history and active complaint context across turns and interruptions', async () => {
+  const { executor, foundation } = await setupSeededAgentEnv();
+  const a = SYNTHETIC_SEED_IDS.orgAlpha;
+  try {
+    const convId = '11111111-2222-4333-8444-555555555555';
+    await executor.asActor(a.tenant1UserId, async (tx) => {
+      await tx.query(
+        `INSERT INTO public.conversations (id, organization_id, complaint_id, participant_user_id, channel, language)
+         VALUES ($1, $2, NULL, $3, 'in_app_voice', 'en')`,
+        [convId, a.id, a.tenant1UserId]
+      );
+    });
+
+    // Turn 1: User reports problem, agent asks clarifying follow-up
+    const turn1 = await runMasterAgent({
+      executor,
+      foundation,
+      modelClient: createScriptedModelClient([
+        { text: 'When did the living room radiator stop heating?' }
+      ]),
+      actorUserId: a.tenant1UserId,
+      organizationId: a.id,
+      conversationId: convId,
+      language: 'en',
+      userMessage: 'My living room radiator is completely cold.'
+    });
+    assert.equal(turn1.status, 'completed');
+
+    // Simulate an interrupted utterance saved before model replied, followed immediately by user barge-in Turn 2
+    await executor.asActor(a.tenant1UserId, async (tx) => {
+      await tx.query(
+        `INSERT INTO public.conversation_messages (organization_id, conversation_id, sender_user_id, sender_role, body)
+         VALUES ($1, $2, $3, 'tenant', $4)`,
+        [a.id, convId, a.tenant1UserId, 'Wait let me check—']
+      );
+    });
+
+    let capturedContents = [];
+    const turn2 = await runMasterAgent({
+      executor,
+      foundation,
+      modelClient: createScriptedModelClient([
+        (input) => {
+          capturedContents = input.contents;
+          return {
+            modelName: 'gemini-3.5-flash-lite-mock',
+            mode: 'mock',
+            text: 'Got it, I noted that your living room radiator stopped heating yesterday at 7 PM.',
+            functionCalls: [],
+            usage: { inputTokens: 180, outputTokens: 35 }
+          };
+        }
+      ]),
+      actorUserId: a.tenant1UserId,
+      organizationId: a.id,
+      conversationId: convId,
+      language: 'en',
+      userMessage: 'It stopped yesterday evening at 7 PM.'
+    });
+
+    assert.equal(turn2.status, 'completed');
+    // Gemini contents must alternate user -> model -> user (merging the interrupted user fragment + follow-up cleanly)
+    assert.deepEqual(
+      capturedContents.map((c) => c.role),
+      ['user', 'model', 'user']
+    );
+    const serialized = JSON.stringify(capturedContents);
+    assert.match(serialized, /living room radiator is completely cold/);
+    assert.match(serialized, /When did the living room radiator stop heating/);
+    assert.match(serialized, /Wait let me check/);
+    assert.match(serialized, /yesterday evening at 7 PM/);
+
+    // Verify all messages persisted in public.conversation_messages under RLS
+    const stored = await executor.asActor(a.tenant1UserId, async (tx) =>
+      (await tx.query(
+        'SELECT sender_role, body FROM public.conversation_messages WHERE conversation_id = $1 ORDER BY created_at ASC',
+        [convId]
+      )).rows
+    );
+    assert.equal(stored.length, 5);
+    assert.equal(stored[0].sender_role, 'tenant');
+    assert.equal(stored[1].sender_role, 'agent');
+    assert.equal(stored[4].sender_role, 'agent');
+  } finally {
+    await executor.close();
+  }
+});

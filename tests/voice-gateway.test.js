@@ -406,3 +406,106 @@ test('browser voice controller handles microphone-denied and disconnect cleanly 
   const foundation = createPlatformFoundation({ APP_ENV: 'local', GRADIUM_PROVIDER_MODE: 'mock', KILL_SWITCH_VOICE: 'true' });
   assert.equal(foundation.adapters.gradium.enabled, false);
 });
+
+test('Audio Gateway barge-in during TTS suppresses stale audio while preserving context and serializing follow-up turns', async () => {
+  const signingSecret = 'synthetic-audio-gateway-bargein-2026-xyz';
+  const a = SYNTHETIC_SEED_IDS.orgAlpha;
+  const order = [];
+  let ttsDelayMs = 140;
+
+  const mockGradium = {
+    enabled: true,
+    getHealth: () => ({
+      provider: 'gradium-voice',
+      plane: 'realtime_audio',
+      status: 'mock',
+      ready: true,
+      commercialVerified: false,
+      summary: 'mock',
+      blockers: []
+    }),
+    estimateTtsCredits: (text) => text.length,
+    estimateSttCredits: (sec) => Math.ceil(sec) * 3,
+    async transcribeAudioBuffer({ language }) {
+      return { text: language === 'de' ? 'Heizung kalt im Wohnzimmer' : 'Radiator cold in living room' };
+    },
+    async synthesizeWav({ text }) {
+      if (ttsDelayMs > 0) await new Promise((r) => setTimeout(r, ttsDelayMs));
+      return {
+        buffer: Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'latin1'),
+        contentType: 'audio/wav',
+        estimatedCredits: text.length
+      };
+    }
+  };
+
+  const gateway = await startAudioGatewayServer({
+    signingSecret,
+    gradium: mockGradium,
+    async onTurnTranscript({ turnId, text }) {
+      order.push(`start:${turnId}`);
+      await new Promise((r) => setTimeout(r, 30));
+      order.push(`end:${turnId}`);
+      return {
+        replyText: `Processed ${turnId}: ${text}`,
+        complaintId: a.complaint1Id,
+        referenceCode: 'P-ALP001'
+      };
+    }
+  });
+
+  try {
+    const ticket = signVoiceGatewayTicket(
+      {
+        sessionId: '22222222-2222-4222-8222-dddddddddddd',
+        organizationId: a.id,
+        userId: a.tenant1UserId,
+        username: 'alpha_tenant1',
+        role: 'tenant',
+        calleeType: 'ai_agent',
+        calleeUserId: null,
+        language: 'en'
+      },
+      signingSecret
+    );
+
+    const ws = new WebSocket(`${gateway.wsUrl}?ticket=${encodeURIComponent(ticket.ticket)}`);
+    const mq = createMessageQueue(ws);
+    await new Promise((resolve, reject) => {
+      ws.once('open', resolve);
+      ws.once('error', reject);
+    });
+    await mq.next((m) => m.type === 'call.state');
+
+    const wavB64 = Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'latin1').toString('base64');
+    ws.send(JSON.stringify({ type: 'audio.commit', turnId: 'barge-turn-1', audioBase64: wavB64, durationSeconds: 2 }));
+    await mq.next((m) => m.type === 'transcript.final' && m.turnId === 'barge-turn-1');
+
+    // Interrupt while Turn 1 is mid-TTS, then immediately send follow-up Turn 2
+    await new Promise((r) => setTimeout(r, 60));
+    ttsDelayMs = 0;
+    ws.send(JSON.stringify({ type: 'turn.interrupt' }));
+    const interrupted = await mq.next((m) => m.type === 'turn.interrupted');
+    assert.equal(interrupted.epoch, 2);
+
+    ws.send(JSON.stringify({ type: 'text.fallback', turnId: 'barge-turn-2', text: 'It started yesterday at 7 PM.' }));
+
+    const discarded = await mq.next((m) => m.type === 'turn.discarded' && m.turnId === 'barge-turn-1');
+    assert.equal(discarded.reason, 'interrupted_during_tts');
+    assert.deepEqual(discarded.confirmedComplaintIds, [a.complaint1Id]);
+    assert.match(discarded.replyText, /Processed barge-turn-1/);
+
+    const reply2 = await mq.next((m) => m.type === 'assistant.reply' && m.turnId === 'barge-turn-2');
+    assert.equal(reply2.epoch, 2);
+    assert.equal(reply2.complaintId, a.complaint1Id);
+    assert.match(reply2.text, /yesterday at 7 PM/);
+
+    // Verify strict serialization: Turn 1 finished committing before Turn 2 began!
+    assert.deepEqual(order, ['start:barge-turn-1', 'end:barge-turn-1', 'start:barge-turn-2', 'end:barge-turn-2']);
+
+    ws.send(JSON.stringify({ type: 'session.end' }));
+    await mq.next((m) => m.type === 'call.state' && m.status === 'completed');
+  } finally {
+    await gateway.close();
+  }
+});
