@@ -17,6 +17,13 @@
   },
   "routes": [
     {
+      "src": "/android/(poppy\\.apk|latest\\.json)",
+      "status": 410,
+      "headers": {
+        "Cache-Control": "no-store"
+      }
+    },
+    {
       "src": "/api/minute",
       "dest": "/api/minute.js"
     },
