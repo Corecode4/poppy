@@ -67,13 +67,13 @@ const blank=await device.command('Target.createTarget',{url:'about:blank'});
 assert.ok(blank.targetId);
 device.close();
 await fetch(local+'/json/close/'+target.id);
-adb('shell','am','force-stop','app.poppy.ops');
+
 adb('shell','input','keyevent','3');
 await sleep(17000);
 assert.equal((await tabs()).some(t=>t.type==='page' && t.url.startsWith(origin)),false);
 const lookup=(await api('/lookup',{handle:worker.handle},dispatcherCookie)).body.user;
 assert.ok(lookup.closedAppCalls && lookup.allowAI && !lookup.online);
-const code='QA-'+Date.now().toString(36).toUpperCase();
+const code='QA-'+String(Date.now()).slice(-6);
 const {issue}=(await api('/poppy/issues',{propertyCode:code,guestName:'Cloud test',problem:'The bathroom sink pipe is leaking.'},dispatcherCookie)).body;
 try {
   assert.equal(issue.workerHandle,worker.handle);
