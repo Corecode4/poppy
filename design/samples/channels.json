@@ -1,0 +1,35 @@
+{
+  "speech": "off",
+  "public_url": false,
+  "outbound_destination": null,
+  "channels": {
+    "vonage": {
+      "ready": false,
+      "answer": false,
+      "dial": false,
+      "text": false,
+      "webhook": "/api/channels/vonage/answer"
+    },
+    "twilio": {
+      "ready": false,
+      "answer": false,
+      "dial": false,
+      "text": false,
+      "webhook": "/api/channels/twilio/answer"
+    },
+    "selfhosted": {
+      "ready": false,
+      "answer": false,
+      "dial": false,
+      "text": false,
+      "webhook": "/api/channels/selfhosted/answer"
+    },
+    "browser": {
+      "ready": true,
+      "answer": false,
+      "dial": false,
+      "text": false,
+      "webhook": null
+    }
+  }
+}

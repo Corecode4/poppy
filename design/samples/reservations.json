@@ -1,0 +1,124 @@
+{
+  "reservations": [
+    {
+      "id": "rsv-4008fed7aa7f",
+      "unitId": "unt-a80ad179fd0b",
+      "unitName": "Lindenhof Loft 31",
+      "guestFirstName": "Owen",
+      "language": "en",
+      "arrival": "2026-11-10 15:00",
+      "departure": "2026-11-14 11:00",
+      "state": "completed",
+      "channel": "airbnbOfficial",
+      "adults": null,
+      "children": null,
+      "situations": [
+        {
+          "id": "S12",
+          "title": "An old promise",
+          "prompt": "No answer yet. I am writing my review tonight."
+        }
+      ]
+    },
+    {
+      "id": "rsv-c3c3c18f9dec",
+      "unitId": "unt-467bd4d4d64f",
+      "unitName": "Kanalblick Work and Stay",
+      "guestFirstName": "Henrik",
+      "language": "en",
+      "arrival": "2026-11-21 15:00",
+      "departure": "2026-12-03 11:00",
+      "state": "during_stay",
+      "channel": "direct",
+      "adults": null,
+      "children": null,
+      "situations": [
+        {
+          "id": "S09",
+          "title": "Internet down before an important call",
+          "prompt": "Still nothing. Is there anything else I can try? Otherwise I need to find a café with good wifi."
+        }
+      ]
+    },
+    {
+      "id": "rsv-42e3c5922f83",
+      "unitId": "unt-a3bd2dc97b50",
+      "unitName": "Hofgarten Classic 3",
+      "guestFirstName": "Arjun",
+      "language": "en",
+      "arrival": "2026-11-23 15:00",
+      "departure": "2026-11-30 10:00",
+      "state": "during_stay",
+      "channel": "direct",
+      "adults": null,
+      "children": null,
+      "situations": [
+        {
+          "id": "S07",
+          "title": "Can I stay one more week?",
+          "prompt": "Hi, could you confirm today? My company needs to approve the cost by Monday."
+        }
+      ]
+    },
+    {
+      "id": "rsv-20f03ee86992",
+      "unitId": "unt-7c8c5824772c",
+      "unitName": "Hofgarten Family 7",
+      "guestFirstName": "Markus",
+      "language": "de",
+      "arrival": "2026-11-25 15:00",
+      "departure": "2026-11-28 10:00",
+      "state": "during_stay",
+      "channel": "airbnbOfficial",
+      "adults": null,
+      "children": null,
+      "situations": [
+        {
+          "id": "S06",
+          "title": "Stay longer, come earlier",
+          "prompt": "Hallo, können wir nun bis 13 Uhr bleiben oder nicht? Wir müssen packen."
+        }
+      ]
+    },
+    {
+      "id": "rsv-03585cf0370c",
+      "unitId": "unt-6afae923ccc8",
+      "unitName": "Lindenhof Balcony 21",
+      "guestFirstName": "Sarah",
+      "language": "en",
+      "arrival": "2026-11-25 15:00",
+      "departure": "2026-11-29 11:00",
+      "state": "during_stay",
+      "channel": "airbnbOfficial",
+      "adults": null,
+      "children": null,
+      "situations": [
+        {
+          "id": "S04",
+          "title": "Cold shower in flat 21",
+          "prompt": "Any update? We would like to shower before going out."
+        }
+      ]
+    },
+    {
+      "id": "rsv-3a2725a885d0",
+      "unitId": "unt-cab3955b7c25",
+      "unitName": "Stadtbahn Studio",
+      "guestFirstName": "Chloé",
+      "language": "fr",
+      "arrival": "2026-11-25 15:00",
+      "departure": "2026-11-29 10:00",
+      "state": "during_stay",
+      "channel": "airbnbOfficial",
+      "adults": null,
+      "children": null,
+      "situations": [
+        {
+          "id": "S11",
+          "title": "Bites in the bed",
+          "prompt": "Here are photos of the bites and the bugs."
+        }
+      ]
+    }
+  ]
+}

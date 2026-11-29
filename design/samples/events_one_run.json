@@ -1,0 +1,1203 @@
+[
+  {
+    "seq": 1,
+    "id": "e24d00acfadf405192947d498e1aa9bf",
+    "at": "2026-11-29T01:53:11.602+00:00",
+    "type": "message.received",
+    "case_id": null,
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "guest",
+    "summary": "Sarah wrote from Lindenhof Balcony 21",
+    "payload": {
+      "text": "The shower is cold, no hot water since this morning",
+      "reservation_id": "rsv-03585cf0370c",
+      "_prev_seq": -1
+    },
+    "refs": [
+      "rsv-03585cf0370c"
+    ]
+  },
+  {
+    "seq": 2,
+    "id": "6f498a58a0fb4dde819f3a086bf70b7d",
+    "at": "2026-11-29T01:53:11.607+00:00",
+    "type": "entity.resolved",
+    "case_id": null,
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "resolver",
+    "summary": "rsv-03585cf0370c → Lindenhof Balcony 21 → BLD-9011 → Lindenhof → Berlin",
+    "payload": {
+      "reservation": {
+        "id": "rsv-03585cf0370c",
+        "unitId": "unt-6afae923ccc8",
+        "unitName": "Lindenhof Balcony 21",
+        "guestFirstName": "Sarah",
+        "language": "en",
+        "arrival": "2026-11-25 15:00",
+        "departure": "2026-11-29 11:00",
+        "state": "during_stay",
+        "channel": "airbnbOfficial",
+        "adults": null,
+        "children": null
+      },
+      "chain": [
+        "unt-6afae923ccc8",
+        "bld-c4dd6b9eba2c",
+        "prp-0efd576848a5",
+        "cty-a263a36bd223"
+      ],
+      "_prev_seq": 1
+    },
+    "refs": [
+      "bld-c4dd6b9eba2c",
+      "cty-a263a36bd223",
+      "prp-0efd576848a5",
+      "rsv-03585cf0370c",
+      "unt-6afae923ccc8"
+    ]
+  },
+  {
+    "seq": 3,
+    "id": "0679ed5bcda942e69b4141d674d9af04",
+    "at": "2026-11-29T01:53:11.611+00:00",
+    "type": "memory.loaded",
+    "case_id": null,
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "memory",
+    "summary": "Thread: 3 earlier guest and 6 team message(s)",
+    "payload": {
+      "lines": [
+        {
+          "at": "2026-10-30T20:42:00+01:00",
+          "who": "automation",
+          "text": "Hi Sarah, thank you for booking Lindenhof Balcony 21 from 2026-11-25 to 2026-11-29! We will send you all check-in details two days before arrival.",
+          "source": "pack"
+        },
+        {
+          "at": "2026-11-23T10:00:00+01:00",
+          "who": "automation",
+          "text": "Hi Sarah, your stay at Lindenhof Balcony 21 starts on 2026-11-25. Check-in from 15:00, check-out until 11:00.\nAddress: Lindenhofer Straße 38, [redacted] Berlin. Front building, 2nd floor, door on the right.\nYour personal code for all doors:",
+          "source": "pack"
+        },
+        {
+          "at": "2026-11-25T11:20:00+01:00",
+          "who": "guest",
+          "text": "Hi! Can we drop our bags before 3pm?",
+          "source": "pack"
+        },
+        {
+          "at": "2026-11-25T11:21:00+01:00",
+          "who": "automation",
+          "text": "Hi Sarah! There is no luggage storage in the building. The nearest option is Bags & More on Kastanienallee (6 EUR per bag per day, open 9 to 20).",
+          "source": "pack"
+        },
+        {
+          "at": "2026-11-28T08:15:00+01:00",
+          "who": "guest",
+          "text": "Good morning, there is no hot water, the shower is ice cold.",
+          "source": "pack"
+        },
+        {
+          "at": "2026-11-28T08:16:00+01:00",
+          "who": "automation",
+          "text": "Good morning Sarah, in this building it can take about a minute until the water gets warm, please let it run for a moment.",
+          "source": "pack"
+        },
+        {
+          "at": "2026-11-28T09:10:00+01:00",
+          "who": "guest",
+          "text": "We let it run for 5 minutes. Still cold. The radiators are cold too.",
+          "source": "pack"
+        },
+        {
+          "at": "2026-11-28T09:11:00+01:00",
+          "who": "automation",
+          "text": "Thank you for checking. I have passed this on to my colleagues, they will get back to you shortly.",
+          "source": "pack"
+        },
+        {
+          "at": "2026-11-28T09:14:00+01:00",
+          "who": "team",
+          "text": "Hi Sarah, sorry about this! We are checking what is going on and will come back to you.",
+          "source": "pack"
+        }
+      ],
+      "guest_messages": 3,
+      "team_messages": 6,
+      "open_cases": [],
+      "_prev_seq": 2
+    },
+    "refs": [
+      "rsv-03585cf0370c"
+    ]
+  },
+  {
+    "seq": 4,
+    "id": "053ec3ed11f84fc78ef595be1e8ed45a",
+    "at": "2026-11-29T01:53:11.626+00:00",
+    "type": "classified",
+    "case_id": null,
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "classifier",
+    "summary": "heating_hot_water (keywords, conf 0.95, 11.04 ms)",
+    "payload": {
+      "case_type": "heating_hot_water",
+      "confidence": 0.95,
+      "method": "keywords",
+      "latency_ms": 11.04,
+      "runner_up": "access",
+      "urgency": null,
+      "probabilities": null,
+      "input_tokens": 0,
+      "cost_usd": null,
+      "used_context": false,
+      "_prev_seq": 3
+    },
+    "refs": []
+  },
+  {
+    "seq": 5,
+    "id": "c5459c60318f4fdbb55aaed6fca29e13",
+    "at": "2026-11-29T01:53:11.631+00:00",
+    "type": "agent.output",
+    "case_id": null,
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "triage(fallback)",
+    "summary": "heating_hot_water, P2 (classifier + playbook)",
+    "payload": {
+      "triage": null,
+      "priority_reason": "P2 is the playbook default for heating_hot_water",
+      "_prev_seq": 4
+    },
+    "refs": []
+  },
+  {
+    "seq": 6,
+    "id": "83f1ebfec99b44738585960d74acbb62",
+    "at": "2026-11-29T01:53:11.635+00:00",
+    "type": "case.opened",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "case_manager",
+    "summary": "Case case-215328ff: heating_hot_water, P2. P2 is the playbook default for heating_hot_water",
+    "payload": {
+      "case_type": "heating_hot_water",
+      "priority": "P2",
+      "reservation_id": "rsv-03585cf0370c",
+      "unit_id": "unt-6afae923ccc8",
+      "building_id": "bld-c4dd6b9eba2c",
+      "owner_team": "guest_comm_de_at",
+      "_prev_seq": 5
+    },
+    "refs": [
+      "rsv-03585cf0370c",
+      "unt-6afae923ccc8"
+    ]
+  },
+  {
+    "seq": 7,
+    "id": "288bba4a32744de3a848abd1af3b8ebd",
+    "at": "2026-11-29T01:53:11.640+00:00",
+    "type": "budget.checked",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "guards",
+    "summary": "Ticket budget 350 EUR, committed 0, left 350",
+    "payload": {
+      "budget_eur": 350.0,
+      "committed_eur": 0,
+      "left_eur": 350.0,
+      "_prev_seq": 6
+    },
+    "refs": []
+  },
+  {
+    "seq": 8,
+    "id": "68d819ceb8974902be87fbe87c609f4e",
+    "at": "2026-11-29T01:53:11.645+00:00",
+    "type": "detector.fired",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "detector:ops_mailbox",
+    "summary": "Ops mailbox: 'Angebot Gastherme Lindenhofer Str. 38, HH 3. OG' (2026-11-26)",
+    "payload": {
+      "email_id": "521d6787-9c6b-4b4b-a3f9-3f61714bd89f",
+      "_prev_seq": 7
+    },
+    "refs": [
+      "521d6787-9c6b-4b4b-a3f9-3f61714bd89f",
+      "unt-6afae923ccc8"
+    ]
+  },
+  {
+    "seq": 9,
+    "id": "af43fc9cf58b43f7ba7520aaedc4dd52",
+    "at": "2026-11-29T01:53:11.648+00:00",
+    "type": "fact.recorded",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "detector:ops_mailbox",
+    "summary": "mailbox: Angebot Gastherme Lindenhofer Str. 38, HH 3. OG",
+    "payload": {
+      "predicate": "ops_mailbox.notice",
+      "value": "Angebot Gastherme Lindenhofer Str. 38, HH 3. OG",
+      "source": "521d6787-9c6b-4b4b-a3f9-3f61714bd89f",
+      "confidence": 0.8,
+      "_prev_seq": 8
+    },
+    "refs": [
+      "bld-c4dd6b9eba2c"
+    ]
+  },
+  {
+    "seq": 10,
+    "id": "e77f01a82d5a4191964fdef6873e7992",
+    "at": "2026-11-29T01:53:11.652+00:00",
+    "type": "detector.fired",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "detector:ops_mailbox",
+    "summary": "Ops mailbox: 'WG: Wartungsarbeiten Heizung Vorderhaus' (2026-11-27)",
+    "payload": {
+      "email_id": "9acba215-6b9d-4140-afae-b387688639c7",
+      "_prev_seq": 9
+    },
+    "refs": [
+      "9acba215-6b9d-4140-afae-b387688639c7",
+      "unt-6afae923ccc8"
+    ]
+  },
+  {
+    "seq": 11,
+    "id": "561f9be710b846d2889e25ca16b04155",
+    "at": "2026-11-29T01:53:11.655+00:00",
+    "type": "fact.recorded",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "detector:ops_mailbox",
+    "summary": "mailbox: WG: Wartungsarbeiten Heizung Vorderhaus",
+    "payload": {
+      "predicate": "ops_mailbox.notice",
+      "value": "WG: Wartungsarbeiten Heizung Vorderhaus",
+      "source": "9acba215-6b9d-4140-afae-b387688639c7",
+      "confidence": 0.8,
+      "_prev_seq": 10
+    },
+    "refs": [
+      "bld-c4dd6b9eba2c"
+    ]
+  },
+  {
+    "seq": 12,
+    "id": "d1f2922a59644ca3a0729e0e30e2280b",
+    "at": "2026-11-29T01:53:11.659+00:00",
+    "type": "tool.called",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "investigator(fallback)",
+    "summary": "investigator → get_unit_context",
+    "payload": {
+      "tool": "get_unit_context",
+      "args": {
+        "unit_id": "unt-6afae923ccc8"
+      },
+      "via": "direct",
+      "from": "investigator(fallback)",
+      "_prev_seq": 11
+    },
+    "refs": [
+      "unt-6afae923ccc8"
+    ]
+  },
+  {
+    "seq": 13,
+    "id": "e6a1cb83125b4709828eed808c538a6a",
+    "at": "2026-11-29T01:53:11.663+00:00",
+    "type": "tool.result",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "get_unit_context",
+    "summary": "get_unit_context → 11 fields",
+    "payload": {
+      "tool": "get_unit_context",
+      "to": "investigator(fallback)",
+      "size": 2044,
+      "result": {
+        "id": "unt-6afae923ccc8",
+        "name": "Lindenhof Balcony 21",
+        "hierarchy": [
+          {
+            "layer": "unit",
+            "id": "unt-6afae923ccc8",
+            "name": "Lindenhof Balcony 21"
+          },
+          {
+            "layer": "building",
+            "id": "bld-c4dd6b9eba2c",
+            "name": "BLD-9011"
+          },
+          {
+            "layer": "property",
+            "id": "prp-0efd576848a5",
+            "name": "Lindenhof"
+          },
+          "… 1 more"
+        ],
+        "maxOccupancy": 3,
+        "maxPetsAllowed": 0,
+        "amenities": [
+          {
+            "name": "Smoke detector",
+            "status": "operational",
+            "note": null
+          },
+          {
+            "name": "Washing machine",
+            "status": "operational",
+            "note": null
+          },
+          {
+            "name": "Dishwasher",
+            "status": "operational",
+            "note": null
+          },
+          "… 1 more"
+        ],
+        "outOfOrder": [],
+        "locks": [
+          {
+            "id": "sml-8a4cbabb6d8b",
+            "name": "Lindenhof 21",
+            "level": "unit",
+            "battery": 64,
+            "status": "online",
+            "provider": "vendor_b",
+            "lastSeenAt": "2026-11-28T09:58:00+01:00"
+          },
+          {
+            "id": "sml-32265bcdf9fd",
+            "name": "Lindenhof front building door",
+            "level": "building",
+            "battery": null,
+            "status": "online",
+            "provider": "vendor_a",
+            "lastSeenAt": "2026-11-28T09:58:00+01:00"
+          },
+          {
+            "id": "sml-66f47d830895",
+            "name": "Lindenhof gate",
+            "level": "property",
+            "battery": null,
+            "status": "online",
+            "provider": "vendor_a",
+            "lastSeenAt": "2026-11-28T09:58:00+01:00"
+          }
+        ],
+        "checkInSteps": [
+          {
+            "level": "property",
+            "step": "Courtyard gate"
+          },
+          {
+            "level": "building",
+            "step": "Front building door"
+          },
+          {
+            "level": "unit",
+            "step": "Apartment door"
+          },
+          "… 1 more"
+        ],
+        "operationalNotes": "Balcony door sticks a bit, needs a push.\nNo pets in the whole Lindenhof (owner rule, also in the lease).",
+        "openJobs": [
+          {
+            "jobId": 31453191,
+            "name": "Departure clean Lindenhof Balcony 21",
+            "department": "housekeeping",
+            "status": "not_started",
+            "scheduled": "2026-11-29"
+          },
+          {
+            "jobId": 31928003,
+            "name": "Departure clean Lindenhof Balcony 21",
+            "department": "housekeeping",
+            "status": "not_started",
+            "scheduled": "2026-12-06"
+          },
+          {
+            "jobId": 31105138,
+            "name": "Departure clean Lindenhof Balcony 21",
+            "department": "housekeeping",
+            "status": "not_started",
+            "scheduled": "2026-12-15"
+          }
+        ]
+      },
+      "_prev_seq": 12
+    },
+    "refs": [
+      "bld-c4dd6b9eba2c",
+      "cty-a263a36bd223",
+      "prp-0efd576848a5",
+      "sml-32265bcdf9fd",
+      "sml-66f47d830895",
+      "sml-8a4cbabb6d8b",
+      "unt-6afae923ccc8"
+    ]
+  },
+  {
+    "seq": 14,
+    "id": "b3f0829b4b2c4a8aa2572dd2baf9cb63",
+    "at": "2026-11-29T01:53:11.667+00:00",
+    "type": "tool.called",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "investigator(fallback)",
+    "summary": "investigator → past_cases_for_unit",
+    "payload": {
+      "tool": "past_cases_for_unit",
+      "args": {
+        "unit_id": "unt-6afae923ccc8"
+      },
+      "via": "direct",
+      "from": "investigator(fallback)",
+      "_prev_seq": 13
+    },
+    "refs": [
+      "unt-6afae923ccc8"
+    ]
+  },
+  {
+    "seq": 15,
+    "id": "09d0428631824ba0b3b1ff95d1e23dbc",
+    "at": "2026-11-29T01:53:11.671+00:00",
+    "type": "tool.result",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "past_cases_for_unit",
+    "summary": "past_cases_for_unit → 0 items",
+    "payload": {
+      "tool": "past_cases_for_unit",
+      "to": "investigator(fallback)",
+      "size": 2,
+      "result": [],
+      "_prev_seq": 14
+    },
+    "refs": []
+  },
+  {
+    "seq": 16,
+    "id": "e95d4b59723f4e7d9b3ab3ab7bf18eaa",
+    "at": "2026-11-29T01:53:11.675+00:00",
+    "type": "tool.called",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "investigator(fallback)",
+    "summary": "investigator → building_occupancy",
+    "payload": {
+      "tool": "building_occupancy",
+      "args": {
+        "building_id": "bld-c4dd6b9eba2c"
+      },
+      "via": "direct",
+      "from": "investigator(fallback)",
+      "_prev_seq": 15
+    },
+    "refs": [
+      "bld-c4dd6b9eba2c"
+    ]
+  },
+  {
+    "seq": 17,
+    "id": "42679572db7844269a5afad677ad7f52",
+    "at": "2026-11-29T01:53:11.679+00:00",
+    "type": "tool.result",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "building_occupancy",
+    "summary": "building_occupancy → 2 items",
+    "payload": {
+      "tool": "building_occupancy",
+      "to": "investigator(fallback)",
+      "size": 576,
+      "result": [
+        {
+          "id": "rsv-03585cf0370c",
+          "unitId": "unt-6afae923ccc8",
+          "unitName": "Lindenhof Balcony 21",
+          "guestFirstName": "Sarah",
+          "language": "en",
+          "arrival": "2026-11-25 15:00",
+          "departure": "2026-11-29 11:00",
+          "state": "during_stay",
+          "channel": "airbnbOfficial",
+          "adults": null,
+          "children": null
+        },
+        {
+          "id": "rsv-198d6c3f0eda",
+          "unitId": "unt-04d1cfc2733a",
+          "unitName": "Lindenhof Studio 11",
+          "guestFirstName": "Daniel",
+          "language": "en",
+          "arrival": "2026-11-28 15:00",
+          "departure": "2026-12-01 11:00",
+          "state": "pre_checkin",
+          "channel": "bookingcom",
+          "adults": null,
+          "children": null
+        }
+      ],
+      "_prev_seq": 16
+    },
+    "refs": [
+      "rsv-03585cf0370c",
+      "rsv-198d6c3f0eda",
+      "unt-04d1cfc2733a",
+      "unt-6afae923ccc8"
+    ]
+  },
+  {
+    "seq": 18,
+    "id": "cf7cd5c995074b209cc6b10d93e10bfc",
+    "at": "2026-11-29T01:53:11.682+00:00",
+    "type": "tool.called",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "investigator(fallback)",
+    "summary": "investigator → search_knowledge",
+    "payload": {
+      "tool": "search_knowledge",
+      "args": {
+        "query": "The shower is cold, no hot water since this morning",
+        "scope_ids": [
+          "unt-6afae923ccc8",
+          "bld-c4dd6b9eba2c",
+          "prp-0efd576848a5",
+          "cty-a263a36bd223"
+        ]
+      },
+      "via": "direct",
+      "from": "investigator(fallback)",
+      "_prev_seq": 17
+    },
+    "refs": [
+      "bld-c4dd6b9eba2c",
+      "cty-a263a36bd223",
+      "prp-0efd576848a5",
+      "unt-6afae923ccc8"
+    ]
+  },
+  {
+    "seq": 19,
+    "id": "f31d2c44165943d9853922320da940c6",
+    "at": "2026-11-29T01:53:11.689+00:00",
+    "type": "tool.result",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "search_knowledge",
+    "summary": "search_knowledge → 5 items",
+    "payload": {
+      "tool": "search_knowledge",
+      "to": "investigator(fallback)",
+      "size": 3235,
+      "result": [
+        {
+          "id": "kne-354d3eb61abf",
+          "title": "Lindenhof: heating and hot water",
+          "revision": 1,
+          "updatedAt": "2025-11-04T10:15:00+01:00",
+          "links": [
+            "prp-0efd576848a5"
+          ],
+          "excerpt": "Front building (VH, flats 11 and 21): central gas heating and central hot water for the whole building. Run by HV Brandl, NOT by us. Boiler room in the basement… (+307 chars)",
+          "score": 17
+        },
+        {
+          "id": "kne-c8bca49063ac",
+          "title": "Lindenhof house manual",
+          "revision": 1,
+          "updatedAt": "2026-08-19T15:40:00+02:00",
+          "links": [
+            "prp-0efd576848a5"
+          ],
+          "excerpt": "# Lindenhof house manual\n\n**Gate:** big wooden gate next to the bakery. Keypad on the left. Same personal code as the apartment.\n\n**Quiet hours:** 22:00 to 06:0… (+440 chars)",
+          "score": 15
+        },
+        {
+          "id": "kne-940f5a5a1162",
+          "title": "Berlin: Sundays and public holidays",
+          "revision": 1,
+          "updatedAt": "2026-09-02T11:20:00+02:00",
+          "links": [
+            "cty-a263a36bd223"
+          ],
+          "excerpt": "Shops are closed on Sundays and public holidays in Berlin.\n\nOpen anyway:\n- supermarkets in Hauptbahnhof, Ostbahnhof, Friedrichstraße station\n- Spätis (small cor… (+164 chars)",
+          "score": 8
+        },
+        "… 2 more"
+      ],
+      "_prev_seq": 18
+    },
+    "refs": [
+      "cty-a263a36bd223",
+      "kne-354d3eb61abf",
+      "kne-43feb2ed2cf0",
+      "kne-68cf4ec7d881",
+      "kne-940f5a5a1162",
+      "kne-c8bca49063ac",
+      "prp-0efd576848a5",
+      "prp-2907a8a99479",
+      "prp-2a58d584daf5",
+      "unt-01c572fed84c"
+    ]
+  },
+  {
+    "seq": 20,
+    "id": "cb84f2f99291419f8f6e8c554c9cf3a6",
+    "at": "2026-11-29T01:53:11.694+00:00",
+    "type": "agent.output",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "investigator(fallback)",
+    "summary": "Evidence collected",
+    "payload": {
+      "evidence": "- get_unit_context: {\"id\": \"unt-6afae923ccc8\", \"name\": \"Lindenhof Balcony 21\", \"hierarchy\": [{\"layer\": \"unit\", \"id\": \"unt-6afae923ccc8\", \"name\": \"Lindenhof Balcony 21\"}, {\"layer\": \"building\", \"id\": \"bld-c4dd6b9eba2c\", \"name\": \"BLD-9011\"}, {\"layer\": \"property\", \"id\": \"prp-0efd576848a5\", \"name\": \"Lindenhof\"}, {\"layer\": \"\n- past_cases_for_unit: []\n- building_occupancy: [{\"id\": \"rsv-03585cf0370c\", \"unitId\": \"unt-6afae923ccc8\", \"unitName\": \"Lindenhof Balcony 21\", \"guestFirstName\": \"Sarah\", \"language\": \"en\", \"arrival\": \"2026-11-25 15:00\", \"departure\": \"2026-11-29 11:00\", \"state\": \"during_stay\", \"channel\": \"airbnbOfficial\", \"adults\": null, \"children\": null}, {\"id\": \"r\n- search_knowledge: [{\"id\": \"kne-354d3eb61abf\", \"title\": \"Lindenhof: heating and hot water\", \"revision\": 1, \"updatedAt\": \"2025-11-04T10:15:00+01:00\", \"links\": [\"prp-0efd576848a5\"], \"excerpt\": \"Front building (VH, flats 11 and 21): central gas heating and central hot water for the whole building. Run by HV Brandl, NOT b",
+      "evidence_ids": 19,
+      "_prev_seq": 19
+    },
+    "refs": [
+      "unt-6afae923ccc8"
+    ]
+  },
+  {
+    "seq": 21,
+    "id": "6a509abcfcc447bcb68e85b8cee1dd97",
+    "at": "2026-11-29T01:53:11.698+00:00",
+    "type": "agent.output",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "planner(fallback)",
+    "summary": "Deterministic playbook order (no model)",
+    "payload": {
+      "plan": {
+        "steps": [
+          {
+            "step": "send_self_help",
+            "team": null,
+            "job_title": null,
+            "amount_eur": null,
+            "why": "playbook default order",
+            "refs": [],
+            "category": null
+          },
+          {
+            "step": "create_job",
+            "team": "property_management",
+            "job_title": "heating hot water: inspect and fix",
+            "amount_eur": null,
+            "why": "playbook default order",
+            "refs": [],
+            "category": null
+          },
+          {
+            "step": "reply_guest",
+            "team": null,
+            "job_title": null,
+            "amount_eur": null,
+            "why": "the guest must always know what happens next",
+            "refs": [],
+            "category": null
+          }
+        ],
+        "summary": "Deterministic playbook order (no model)"
+      },
+      "_prev_seq": 20
+    },
+    "refs": []
+  },
+  {
+    "seq": 22,
+    "id": "2103abe3599541bab683d3464bbfa99a",
+    "at": "2026-11-29T01:53:11.702+00:00",
+    "type": "step.proposed",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "planner(fallback)",
+    "summary": "send_self_help: playbook default order",
+    "payload": {
+      "step": "send_self_help",
+      "team": null,
+      "job_title": null,
+      "amount_eur": null,
+      "why": "playbook default order",
+      "refs": [
+        "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+        "fact:561f9be710b846d2889e25ca16b04155",
+        "kne-354d3eb61abf"
+      ],
+      "category": null,
+      "ref_source": "auto",
+      "_prev_seq": 21
+    },
+    "refs": [
+      "fact:561f9be710b846d2889e25ca16b04155",
+      "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+      "kne-354d3eb61abf"
+    ]
+  },
+  {
+    "seq": 23,
+    "id": "4d49373c4af74fc2966288d150c5f177",
+    "at": "2026-11-29T01:53:11.706+00:00",
+    "type": "guard.passed",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "guards",
+    "summary": "send_self_help: allowed by playbook",
+    "payload": {
+      "step": "send_self_help",
+      "_prev_seq": 22
+    },
+    "refs": []
+  },
+  {
+    "seq": 24,
+    "id": "5d8f2c5eadc44927833b98ee8501331d",
+    "at": "2026-11-29T01:53:11.710+00:00",
+    "type": "step.executed",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "actuator",
+    "summary": "Executed send_self_help",
+    "payload": {
+      "step": "send_self_help",
+      "args": {
+        "team": null,
+        "amount_eur": null
+      },
+      "status_after": "in_progress",
+      "_prev_seq": 23
+    },
+    "refs": []
+  },
+  {
+    "seq": 25,
+    "id": "fa01bf8e277d447d9172ddfa6984afae",
+    "at": "2026-11-29T01:53:11.714+00:00",
+    "type": "decision.recorded",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "guards",
+    "summary": "send_self_help executed · 3 reference(s) (auto)",
+    "payload": {
+      "step": "send_self_help",
+      "outcome": "executed",
+      "why": "playbook default order",
+      "refs": [
+        "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+        "fact:561f9be710b846d2889e25ca16b04155",
+        "kne-354d3eb61abf"
+      ],
+      "precedents": [],
+      "ref_source": "auto",
+      "case_type": "heating_hot_water",
+      "_prev_seq": 24
+    },
+    "refs": [
+      "fact:561f9be710b846d2889e25ca16b04155",
+      "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+      "kne-354d3eb61abf"
+    ]
+  },
+  {
+    "seq": 26,
+    "id": "80ad2c6d7b0f408b854e8e5bd158438e",
+    "at": "2026-11-29T01:53:11.717+00:00",
+    "type": "step.proposed",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "planner(fallback)",
+    "summary": "create_job: playbook default order",
+    "payload": {
+      "step": "create_job",
+      "team": "property_management",
+      "job_title": "heating hot water: inspect and fix",
+      "amount_eur": null,
+      "why": "playbook default order",
+      "refs": [
+        "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+        "fact:561f9be710b846d2889e25ca16b04155"
+      ],
+      "category": "heating_hot_water",
+      "ref_source": "auto",
+      "_prev_seq": 25
+    },
+    "refs": [
+      "fact:561f9be710b846d2889e25ca16b04155",
+      "fact:af43fc9cf58b43f7ba7520aaedc4dd52"
+    ]
+  },
+  {
+    "seq": 27,
+    "id": "b1c1a38161804d85a483675fa7a76c25",
+    "at": "2026-11-29T01:53:11.741+00:00",
+    "type": "vendor.search",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "dispatcher",
+    "summary": "2 option(s) for a heating_hot_water job, 350 EUR left: chose Haustechnik Kowalczyk (arrives today 16:00, about 330 EUR (price assumed))",
+    "payload": {
+      "category": "heating_hot_water",
+      "budget_left_eur": 350.0,
+      "chosen": "haustechnik-kowalczyk",
+      "options": [
+        {
+          "vendor_id": "haustechnik-kowalczyk",
+          "name": "Haustechnik Kowalczyk",
+          "team": "property_management_de",
+          "available": true,
+          "eta": "2026-11-28T16:00:00+01:00",
+          "est_cost_eur": 330.0,
+          "fits_budget": true,
+          "assumed_price": true,
+          "why": "arrives today 16:00, about 330 EUR (price assumed)"
+        },
+        {
+          "vendor_id": "notdienst-berlin",
+          "name": "Heating emergency service (generic)",
+          "team": "property_management_de",
+          "available": true,
+          "eta": "2026-11-28T11:30:00+01:00",
+          "est_cost_eur": 470.0,
+          "fits_budget": false,
+          "assumed_price": true,
+          "why": "arrives today 11:30, about 470 EUR (price assumed); over the 350 EUR left on the ticket"
+        }
+      ],
+      "_prev_seq": 26
+    },
+    "refs": []
+  },
+  {
+    "seq": 28,
+    "id": "ab8910d841c147a1a2ca82f6e962fbe8",
+    "at": "2026-11-29T01:53:11.745+00:00",
+    "type": "guard.passed",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "guards",
+    "summary": "create_job: allowed by playbook",
+    "payload": {
+      "step": "create_job",
+      "_prev_seq": 27
+    },
+    "refs": []
+  },
+  {
+    "seq": 29,
+    "id": "b1105b2c691540d5b9bcc92cd0fc076c",
+    "at": "2026-11-29T01:53:11.749+00:00",
+    "type": "job.created",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "actuator",
+    "summary": "Job for property_management_de: heating hot water: inspect and fix → Haustechnik Kowalczyk, arrives today 16:00, about 330 EUR (price assumed)",
+    "payload": {
+      "job_id": "job-sk-090c7c",
+      "team": "property_management_de",
+      "category": "heating_hot_water",
+      "title": "heating hot water: inspect and fix",
+      "sla_minutes": 120,
+      "due": "2026-11-29T03:53+00:00",
+      "vendor_id": "haustechnik-kowalczyk",
+      "vendor": "Haustechnik Kowalczyk",
+      "eta": "2026-11-28T16:00:00+01:00",
+      "est_cost_eur": 330.0,
+      "price_assumed": true,
+      "budget_left_eur": 20.0,
+      "_prev_seq": 28
+    },
+    "refs": [
+      "unt-6afae923ccc8"
+    ]
+  },
+  {
+    "seq": 30,
+    "id": "4c38d3bd62114cf6aa6353c12821d281",
+    "at": "2026-11-29T01:53:11.752+00:00",
+    "type": "step.executed",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "actuator",
+    "summary": "Executed create_job",
+    "payload": {
+      "step": "create_job",
+      "args": {
+        "team": "property_management",
+        "amount_eur": null
+      },
+      "status_after": "in_progress",
+      "_prev_seq": 29
+    },
+    "refs": []
+  },
+  {
+    "seq": 31,
+    "id": "a6a6c8a60b3d45d18bedf0579f64e04a",
+    "at": "2026-11-29T01:53:11.756+00:00",
+    "type": "decision.recorded",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "guards",
+    "summary": "create_job executed · 2 reference(s) (auto)",
+    "payload": {
+      "step": "create_job",
+      "outcome": "executed",
+      "why": "playbook default order",
+      "refs": [
+        "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+        "fact:561f9be710b846d2889e25ca16b04155"
+      ],
+      "precedents": [],
+      "ref_source": "auto",
+      "case_type": "heating_hot_water",
+      "_prev_seq": 30
+    },
+    "refs": [
+      "fact:561f9be710b846d2889e25ca16b04155",
+      "fact:af43fc9cf58b43f7ba7520aaedc4dd52"
+    ]
+  },
+  {
+    "seq": 32,
+    "id": "659f62cce9ba46318243296b39bf4054",
+    "at": "2026-11-29T01:53:11.760+00:00",
+    "type": "step.proposed",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "planner(fallback)",
+    "summary": "reply_guest: the guest must always know what happens next",
+    "payload": {
+      "step": "reply_guest",
+      "team": null,
+      "job_title": null,
+      "amount_eur": null,
+      "why": "the guest must always know what happens next",
+      "refs": [
+        "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+        "fact:561f9be710b846d2889e25ca16b04155",
+        "kne-354d3eb61abf"
+      ],
+      "category": null,
+      "ref_source": "auto",
+      "_prev_seq": 31
+    },
+    "refs": [
+      "fact:561f9be710b846d2889e25ca16b04155",
+      "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+      "kne-354d3eb61abf"
+    ]
+  },
+  {
+    "seq": 33,
+    "id": "569ca3900cc747df948b7e972a877524",
+    "at": "2026-11-29T01:53:11.764+00:00",
+    "type": "guard.passed",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "guards",
+    "summary": "reply_guest: allowed by playbook",
+    "payload": {
+      "step": "reply_guest",
+      "_prev_seq": 32
+    },
+    "refs": []
+  },
+  {
+    "seq": 34,
+    "id": "78e1d20cbcba4187a0d1037b899b2d41",
+    "at": "2026-11-29T01:53:11.767+00:00",
+    "type": "step.executed",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "actuator",
+    "summary": "Executed reply_guest",
+    "payload": {
+      "step": "reply_guest",
+      "args": {
+        "team": null,
+        "amount_eur": null
+      },
+      "status_after": "in_progress",
+      "_prev_seq": 33
+    },
+    "refs": []
+  },
+  {
+    "seq": 35,
+    "id": "11624a5897c54e2abd73b4051b09685d",
+    "at": "2026-11-29T01:53:11.771+00:00",
+    "type": "decision.recorded",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "guards",
+    "summary": "reply_guest executed · 3 reference(s) (auto)",
+    "payload": {
+      "step": "reply_guest",
+      "outcome": "executed",
+      "why": "the guest must always know what happens next",
+      "refs": [
+        "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+        "fact:561f9be710b846d2889e25ca16b04155",
+        "kne-354d3eb61abf"
+      ],
+      "precedents": [],
+      "ref_source": "auto",
+      "case_type": "heating_hot_water",
+      "_prev_seq": 34
+    },
+    "refs": [
+      "fact:561f9be710b846d2889e25ca16b04155",
+      "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+      "kne-354d3eb61abf"
+    ]
+  },
+  {
+    "seq": 36,
+    "id": "6e680f3af1344edebdab8837a396dc9d",
+    "at": "2026-11-29T01:53:11.776+00:00",
+    "type": "budget.checked",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "guards",
+    "summary": "After the plan: 330 of 350 EUR committed",
+    "payload": {
+      "budget_eur": 350.0,
+      "committed_eur": 330.0,
+      "left_eur": 20.0,
+      "_prev_seq": 35
+    },
+    "refs": []
+  },
+  {
+    "seq": 37,
+    "id": "17840b61ba88482e85529ffeb712f31b",
+    "at": "2026-11-29T01:53:11.790+00:00",
+    "type": "reply.reviewed",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "reviewer",
+    "summary": "2 claim(s) checked, 0 unsupported",
+    "payload": {
+      "checked": 2,
+      "unsupported": [],
+      "unsupported_after": [],
+      "final": "writer",
+      "claims": [
+        {
+          "kind": "time",
+          "text": "11:00",
+          "value": "11:00",
+          "grounded": true,
+          "source": "grounding"
+        },
+        {
+          "kind": "commitment",
+          "text": "technician",
+          "value": "create_job",
+          "grounded": true,
+          "source": "executed step"
+        }
+      ],
+      "_prev_seq": 36
+    },
+    "refs": []
+  },
+  {
+    "seq": 38,
+    "id": "4df240c8ccb94c07b5faf3cf4c35297b",
+    "at": "2026-11-29T01:53:11.794+00:00",
+    "type": "reply.sent",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "writer(fallback)",
+    "summary": "Reply sent to the guest",
+    "payload": {
+      "text": "Thanks Sarah, we're on it. A technician request is open. We'll update you by today 11:00.",
+      "reviewed": "writer",
+      "_prev_seq": 37
+    },
+    "refs": [
+      "rsv-03585cf0370c"
+    ]
+  },
+  {
+    "seq": 39,
+    "id": "cad441a771754166b90b0096b29309da",
+    "at": "2026-11-29T01:53:11.799+00:00",
+    "type": "case.state",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "projection",
+    "summary": "Case is in_progress, scope reservation, 1 job(s)",
+    "payload": {
+      "status": "in_progress",
+      "scope": "reservation",
+      "priority": "P2",
+      "_prev_seq": 38
+    },
+    "refs": []
+  },
+  {
+    "seq": 40,
+    "id": "fbc9746363ec493b9a1d8281829b9992",
+    "at": "2026-11-29T01:53:11.803+00:00",
+    "type": "budget.status",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "meter",
+    "summary": "0 tokens · $0.0000 · 0.21s",
+    "payload": {
+      "tokens": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cost_usd": 0,
+      "seconds": 0.21,
+      "tool_calls": 0,
+      "limits": {
+        "max_seconds": 45.0,
+        "max_tokens": 80000,
+        "max_cost_usd": 0.05,
+        "max_tool_calls": 14
+      },
+      "used_pct": {
+        "time": 0.5,
+        "tokens": 0.0,
+        "cost": 0.0
+      },
+      "by_agent": [],
+      "tripped": [],
+      "_prev_seq": 39
+    },
+    "refs": []
+  },
+  {
+    "seq": 41,
+    "id": "f421ed29f161418eb9d76038680f407c",
+    "at": "2026-11-29T01:53:11.807+00:00",
+    "type": "run.completed",
+    "case_id": "case-215328ff",
+    "run_id": "a1a1a1a1a1a1",
+    "actor": "brain",
+    "summary": "Done in 0.2s",
+    "payload": {
+      "duration_ms": 214,
+      "trace_id": null,
+      "mode": "case",
+      "_prev_seq": 40
+    },
+    "refs": []
+  }
+]

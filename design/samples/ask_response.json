@@ -1,0 +1,117 @@
+{
+  "run_id": "a1a1a1a1a1a1",
+  "case_id": "case-215328ff",
+  "answer": "Thanks Sarah, we're on it. A technician request is open. We'll update you by today 11:00.",
+  "trace_id": null,
+  "events": 41,
+  "mode": "case",
+  "llm": false,
+  "notes": [],
+  "meter": {
+    "tokens": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "thinking_tokens": 0,
+    "cost_usd": 0,
+    "seconds": 0.21,
+    "tool_calls": 0,
+    "limits": {
+      "max_seconds": 45.0,
+      "max_tokens": 80000,
+      "max_cost_usd": 0.05,
+      "max_tool_calls": 14
+    },
+    "used_pct": {
+      "time": 0.5,
+      "tokens": 0.0,
+      "cost": 0.0
+    },
+    "by_agent": [],
+    "tripped": []
+  },
+  "timings": {
+    "total_ms": 205,
+    "stages": [
+      {
+        "stage": "intake",
+        "label": "Find guest, stay and history",
+        "ms": 9,
+        "model_ms": 0,
+        "tools": 0,
+        "events": 3
+      },
+      {
+        "stage": "classifier",
+        "label": "Fast classifier",
+        "ms": 15,
+        "model_ms": 0,
+        "tools": 0,
+        "events": 1
+      },
+      {
+        "stage": "triage",
+        "label": "Triage agent",
+        "ms": 5,
+        "model_ms": 0,
+        "tools": 0,
+        "events": 1
+      },
+      {
+        "stage": "case",
+        "label": "Open case, run detectors",
+        "ms": 19,
+        "model_ms": 0,
+        "tools": 0,
+        "events": 5
+      },
+      {
+        "stage": "actions",
+        "label": "Guards and actions",
+        "ms": 72,
+        "model_ms": 0,
+        "tools": 0,
+        "events": 13
+      },
+      {
+        "stage": "investigator",
+        "label": "Investigator (evidence via tools)",
+        "ms": 20,
+        "model_ms": 0,
+        "tools": 4,
+        "events": 5
+      },
+      {
+        "stage": "finish",
+        "label": "Wrap-up",
+        "ms": 32,
+        "model_ms": 0,
+        "tools": 0,
+        "events": 7
+      },
+      {
+        "stage": "planner",
+        "label": "Planner (choose steps)",
+        "ms": 15,
+        "model_ms": 0,
+        "tools": 0,
+        "events": 4
+      },
+      {
+        "stage": "review",
+        "label": "Fact check and leak filter",
+        "ms": 14,
+        "model_ms": 0,
+        "tools": 0,
+        "events": 1
+      },
+      {
+        "stage": "writer",
+        "label": "Reply writer",
+        "ms": 4,
+        "model_ms": 0,
+        "tools": 0,
+        "events": 1
+      }
+    ]
+  }
+}

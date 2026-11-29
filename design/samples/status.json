@@ -1,0 +1,10 @@
+{
+  "llm": false,
+  "model": null,
+  "graph": false,
+  "tavily": false,
+  "classifier": "keywords",
+  "phoenix": false,
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "graph_version": "v1"
+}

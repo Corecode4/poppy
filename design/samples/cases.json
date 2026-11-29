@@ -1,0 +1,450 @@
+[
+  {
+    "id": "case-215328ff",
+    "status": "in_progress",
+    "case_type": "heating_hot_water",
+    "scope": "building",
+    "scope_id": "bld-c4dd6b9eba2c",
+    "priority": "P2",
+    "owner_team": "guest_comm_de_at",
+    "reservations": [
+      "rsv-03585cf0370c"
+    ],
+    "unit_id": "unt-6afae923ccc8",
+    "building_id": "bld-c4dd6b9eba2c",
+    "facts": [
+      {
+        "predicate": "ops_mailbox.notice",
+        "value": "Angebot Gastherme Lindenhofer Str. 38, HH 3. OG",
+        "source": "521d6787-9c6b-4b4b-a3f9-3f61714bd89f",
+        "confidence": 0.8,
+        "_prev_seq": 8
+      },
+      {
+        "predicate": "ops_mailbox.notice",
+        "value": "WG: Wartungsarbeiten Heizung Vorderhaus",
+        "source": "9acba215-6b9d-4140-afae-b387688639c7",
+        "confidence": 0.8,
+        "_prev_seq": 10
+      }
+    ],
+    "conflicts": [],
+    "jobs": [
+      {
+        "job_id": "job-sk-090c7c",
+        "team": "property_management_de",
+        "category": "heating_hot_water",
+        "title": "heating hot water: inspect and fix",
+        "sla_minutes": 120,
+        "due": "2026-11-29T03:53+00:00",
+        "vendor_id": "haustechnik-kowalczyk",
+        "vendor": "Haustechnik Kowalczyk",
+        "eta": "2026-11-28T16:00:00+01:00",
+        "est_cost_eur": 330.0,
+        "price_assumed": true,
+        "budget_left_eur": 20.0,
+        "_prev_seq": 28
+      }
+    ],
+    "steps": [
+      {
+        "step": "send_self_help",
+        "status": "done",
+        "args": {
+          "team": null,
+          "amount_eur": null
+        }
+      },
+      {
+        "step": "create_job",
+        "status": "done",
+        "args": {
+          "team": "property_management",
+          "amount_eur": null
+        }
+      },
+      {
+        "step": "reply_guest",
+        "status": "done",
+        "args": {
+          "team": null,
+          "amount_eur": null
+        }
+      }
+    ],
+    "replies": [
+      "Thanks Sarah, we're on it. A technician request is open. We'll update you by today 11:00."
+    ],
+    "because": [
+      "Case case-215328ff: heating_hot_water, P2. P2 is the playbook default for heating_hot_water",
+      "Ops mailbox: 'Angebot Gastherme Lindenhofer Str. 38, HH 3. OG' (2026-11-26)",
+      "Ops mailbox: 'WG: Wartungsarbeiten Heizung Vorderhaus' (2026-11-27)",
+      "Scope unit → building: 2 heating_hot_water cases, same building, within 1 min (rule: 90 min)"
+    ],
+    "linked_cases": [
+      "case-215328ff",
+      "case-eb97f674"
+    ],
+    "decisions": [
+      {
+        "step": "send_self_help",
+        "outcome": "executed",
+        "why": "playbook default order",
+        "refs": [
+          "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+          "fact:561f9be710b846d2889e25ca16b04155",
+          "kne-354d3eb61abf"
+        ],
+        "precedents": [],
+        "ref_source": "auto"
+      },
+      {
+        "step": "create_job",
+        "outcome": "executed",
+        "why": "playbook default order",
+        "refs": [
+          "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+          "fact:561f9be710b846d2889e25ca16b04155"
+        ],
+        "precedents": [],
+        "ref_source": "auto"
+      },
+      {
+        "step": "reply_guest",
+        "outcome": "executed",
+        "why": "the guest must always know what happens next",
+        "refs": [
+          "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+          "fact:561f9be710b846d2889e25ca16b04155",
+          "kne-354d3eb61abf"
+        ],
+        "precedents": [],
+        "ref_source": "auto"
+      }
+    ],
+    "flags": [],
+    "followups": 0,
+    "pending": "waiting_team",
+    "opened_at": "2026-11-29T01:53:11.635+00:00",
+    "first_reply_at": "2026-11-29T01:53:11.794+00:00",
+    "last_event_at": "2026-11-29T01:53:11.859+00:00",
+    "resolved_at": null,
+    "pruned": false,
+    "budget_eur": 350.0,
+    "committed_eur": 330.0,
+    "disruptions": [],
+    "reviews": [
+      {
+        "final": "writer",
+        "unsupported": 0
+      }
+    ],
+    "last_seq": 49
+  },
+  {
+    "id": "case-7ee8c7cb",
+    "status": "in_progress",
+    "case_type": "heating_hot_water",
+    "scope": "reservation",
+    "scope_id": "rsv-3eeb36b503f1",
+    "priority": "P2",
+    "owner_team": "guest_comm_de_at",
+    "reservations": [
+      "rsv-3eeb36b503f1"
+    ],
+    "unit_id": "unt-a80ad179fd0b",
+    "building_id": "bld-650cdd7b0c00",
+    "facts": [
+      {
+        "predicate": "ops_mailbox.notice",
+        "value": "Angebot Gastherme Lindenhofer Str. 38, HH 3. OG",
+        "source": "521d6787-9c6b-4b4b-a3f9-3f61714bd89f",
+        "confidence": 0.8,
+        "_prev_seq": 99
+      },
+      {
+        "predicate": "ops_mailbox.notice",
+        "value": "WG: Wartungsarbeiten Heizung Vorderhaus",
+        "source": "9acba215-6b9d-4140-afae-b387688639c7",
+        "confidence": 0.8,
+        "_prev_seq": 101
+      }
+    ],
+    "conflicts": [],
+    "jobs": [
+      {
+        "job_id": "job-sk-694a6e",
+        "team": "property_management_de",
+        "category": "heating_hot_water",
+        "title": "heating hot water: inspect and fix",
+        "sla_minutes": 120,
+        "due": "2026-11-29T03:53+00:00",
+        "vendor_id": "haustechnik-kowalczyk",
+        "vendor": "Haustechnik Kowalczyk",
+        "eta": "2026-11-28T16:00:00+01:00",
+        "est_cost_eur": 330.0,
+        "price_assumed": true,
+        "budget_left_eur": 20.0,
+        "_prev_seq": 120
+      }
+    ],
+    "steps": [
+      {
+        "step": "send_self_help",
+        "status": "done",
+        "args": {
+          "team": null,
+          "amount_eur": null
+        }
+      },
+      {
+        "step": "create_job",
+        "status": "done",
+        "args": {
+          "team": "property_management",
+          "amount_eur": null
+        }
+      },
+      {
+        "step": "reply_guest",
+        "status": "done",
+        "args": {
+          "team": null,
+          "amount_eur": null
+        }
+      }
+    ],
+    "replies": [
+      "Thanks Anna, we're on it. A technician request is open. We'll update you by today 11:00."
+    ],
+    "because": [
+      "Case case-7ee8c7cb: heating_hot_water, P2. P2 is the playbook default for heating_hot_water",
+      "Ops mailbox: 'Angebot Gastherme Lindenhofer Str. 38, HH 3. OG' (2026-11-26)",
+      "Ops mailbox: 'WG: Wartungsarbeiten Heizung Vorderhaus' (2026-11-27)",
+      "Repeat failure: 1 earlier heating_hot_water job(s) in this unit; last note: Ignition electrode dirty, cleaned, boiler works again. The boiler is from 2009, we recommend replacing it. Offer follows by email."
+    ],
+    "linked_cases": [],
+    "decisions": [
+      {
+        "step": "send_self_help",
+        "outcome": "executed",
+        "why": "playbook default order",
+        "refs": [
+          "fact:132216cc5dfd4220ae21817f79657d9e",
+          "fact:b40b4a039c6d4634ace28f7f61b0c2e4",
+          "kne-0c2424dac83b"
+        ],
+        "precedents": [],
+        "ref_source": "auto"
+      },
+      {
+        "step": "create_job",
+        "outcome": "executed",
+        "why": "playbook default order",
+        "refs": [
+          "fact:132216cc5dfd4220ae21817f79657d9e",
+          "fact:b40b4a039c6d4634ace28f7f61b0c2e4"
+        ],
+        "precedents": [],
+        "ref_source": "auto"
+      },
+      {
+        "step": "reply_guest",
+        "outcome": "executed",
+        "why": "the guest must always know what happens next",
+        "refs": [
+          "fact:132216cc5dfd4220ae21817f79657d9e",
+          "fact:b40b4a039c6d4634ace28f7f61b0c2e4",
+          "kne-0c2424dac83b"
+        ],
+        "precedents": [],
+        "ref_source": "auto"
+      }
+    ],
+    "flags": [],
+    "followups": 0,
+    "pending": "waiting_team",
+    "opened_at": "2026-11-29T01:53:12.073+00:00",
+    "first_reply_at": "2026-11-29T01:53:12.202+00:00",
+    "last_event_at": "2026-11-29T01:53:12.212+00:00",
+    "resolved_at": null,
+    "pruned": false,
+    "budget_eur": 350.0,
+    "committed_eur": 330.0,
+    "disruptions": [],
+    "reviews": [
+      {
+        "final": "writer",
+        "unsupported": 0
+      }
+    ],
+    "last_seq": 133
+  },
+  {
+    "id": "case-eb97f674",
+    "status": "in_progress",
+    "case_type": "heating_hot_water",
+    "scope": "building",
+    "scope_id": "bld-c4dd6b9eba2c",
+    "priority": "P2",
+    "owner_team": "guest_comm_de_at",
+    "reservations": [
+      "rsv-198d6c3f0eda"
+    ],
+    "unit_id": "unt-04d1cfc2733a",
+    "building_id": "bld-c4dd6b9eba2c",
+    "facts": [
+      {
+        "predicate": "lock.battery",
+        "value": 9,
+        "source": "smart_lock telemetry",
+        "confidence": 1.0,
+        "_prev_seq": 51
+      },
+      {
+        "predicate": "ops_mailbox.notice",
+        "value": "Angebot Gastherme Lindenhofer Str. 38, HH 3. OG",
+        "source": "521d6787-9c6b-4b4b-a3f9-3f61714bd89f",
+        "confidence": 0.8,
+        "_prev_seq": 53
+      },
+      {
+        "predicate": "ops_mailbox.notice",
+        "value": "WG: Wartungsarbeiten Heizung Vorderhaus",
+        "source": "9acba215-6b9d-4140-afae-b387688639c7",
+        "confidence": 0.8,
+        "_prev_seq": 55
+      }
+    ],
+    "conflicts": [],
+    "jobs": [
+      {
+        "job_id": "job-sk-c9fef7",
+        "team": "property_management_de",
+        "category": "lock_battery",
+        "title": "Replace smart lock battery (9%) before tonight's arrival",
+        "sla_minutes": 120,
+        "due": "2026-11-29T03:53+00:00",
+        "vendor_id": "sophie-wendt",
+        "vendor": "Sophie Wendt",
+        "eta": "2026-11-28T10:40:00+01:00",
+        "est_cost_eur": 0.0,
+        "price_assumed": false,
+        "budget_left_eur": 350.0,
+        "_prev_seq": 70
+      }
+    ],
+    "steps": [
+      {
+        "step": "create_job",
+        "status": "done",
+        "args": {
+          "team": "maintenance",
+          "amount_eur": null
+        }
+      },
+      {
+        "step": "send_self_help",
+        "status": "done",
+        "args": {
+          "team": null,
+          "amount_eur": null
+        }
+      },
+      {
+        "step": "create_job",
+        "status": "blocked",
+        "reason": "dedupe building incident"
+      },
+      {
+        "step": "reply_guest",
+        "status": "done",
+        "args": {
+          "team": null,
+          "amount_eur": null
+        }
+      }
+    ],
+    "replies": [
+      "Thanks Daniel, we're on it. A technician request is open. We'll update you by today 11:00."
+    ],
+    "because": [
+      "Case case-eb97f674: heating_hot_water, P2. P2 is the playbook default for heating_hot_water",
+      "Scope unit → building: 2 heating_hot_water cases, same building, within 1 min (rule: 90 min)",
+      "Lock 'Lindenhof 11' (unit) is at 9% battery; arrival tonight: Daniel",
+      "Ops mailbox: 'Angebot Gastherme Lindenhofer Str. 38, HH 3. OG' (2026-11-26)",
+      "Ops mailbox: 'WG: Wartungsarbeiten Heizung Vorderhaus' (2026-11-27)",
+      "No second ticket: the building incident already has a job"
+    ],
+    "linked_cases": [
+      "case-215328ff",
+      "case-eb97f674"
+    ],
+    "decisions": [
+      {
+        "step": "create_job",
+        "outcome": "executed",
+        "why": "Lock battery below 15% and a guest arrives tonight",
+        "refs": [
+          "sml-a8eb8ee4c426",
+          "fact:3a46f423f9664c1ca1fdda0a495b8cae"
+        ],
+        "precedents": [],
+        "ref_source": "planner"
+      },
+      {
+        "step": "send_self_help",
+        "outcome": "executed",
+        "why": "playbook default order",
+        "refs": [
+          "fact:3a46f423f9664c1ca1fdda0a495b8cae",
+          "fact:8d2d42d4017c4c93a8931dc61efe8252",
+          "kne-354d3eb61abf"
+        ],
+        "precedents": [],
+        "ref_source": "auto"
+      },
+      {
+        "step": "create_job",
+        "outcome": "blocked",
+        "why": "dedupe building incident",
+        "refs": [
+          "fact:3a46f423f9664c1ca1fdda0a495b8cae",
+          "fact:8d2d42d4017c4c93a8931dc61efe8252"
+        ],
+        "precedents": [],
+        "ref_source": "auto"
+      },
+      {
+        "step": "reply_guest",
+        "outcome": "executed",
+        "why": "the guest must always know what happens next",
+        "refs": [
+          "fact:3a46f423f9664c1ca1fdda0a495b8cae",
+          "fact:8d2d42d4017c4c93a8931dc61efe8252",
+          "kne-354d3eb61abf"
+        ],
+        "precedents": [],
+        "ref_source": "auto"
+      }
+    ],
+    "flags": [],
+    "followups": 0,
+    "pending": "waiting_team",
+    "opened_at": "2026-11-29T01:53:11.849+00:00",
+    "first_reply_at": "2026-11-29T01:53:12.005+00:00",
+    "last_event_at": "2026-11-29T01:53:12.014+00:00",
+    "resolved_at": null,
+    "pruned": false,
+    "budget_eur": 350.0,
+    "committed_eur": 0.0,
+    "disruptions": [],
+    "reviews": [
+      {
+        "final": "writer",
+        "unsupported": 0
+      }
+    ],
+    "last_seq": 90
+  }
+]

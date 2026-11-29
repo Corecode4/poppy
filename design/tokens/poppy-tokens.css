@@ -1,0 +1,107 @@
+/*
+ * Poppy design tokens: two worlds.
+ *   Ops world (Poppy):  :root / [data-theme="dark"]
+ *   Guest world (Arbio): .ark  (values taken from Arbio's guest-reservation-page-mock.html)
+ * Colour is meaning: violet = Poppy acted/proposes, red = needs a human, amber = waiting,
+ * blue = a team is working, green = done or prevented, lime = guest-world highlight.
+ */
+
+:root {
+  /* surfaces */
+  --bg: #f5f5f1;
+  --paper: #fbfbf8;
+  --card: #ffffff;
+  --line: #e6e6e0;
+  --line-2: #efefea;
+  /* text */
+  --ink: #121212;
+  --ink-2: #3a3a40;
+  --muted: #76767d;
+  /* state colours */
+  --violet: #6d3fc0;
+  --violet-2: #9f6ad5;
+  --violet-soft: #f1eafc;
+  --red: #e5484d;
+  --red-soft: #fdecec;
+  --amber: #e69a0e;
+  --amber-ink: #a86a00;
+  --amber-soft: #fdf3dd;
+  --blue: #2f6fed;
+  --blue-soft: #e8effd;
+  --green: #18a058;
+  --green-soft: #e5f6ec;
+  --lime: #ddf299;
+  --lime-ink: #34400c;
+  /* shape */
+  --radius-sm: 8px;
+  --radius: 14px;
+  --radius-lg: 20px;
+  --radius-pill: 9999px;
+  --shadow:
+    0 0 0 1px rgb(0 0 0 / 0.05), 0 1px 3px rgb(0 0 0 / 0.04), 0 8px 24px -12px rgb(0 0 0 / 0.12);
+  /* type */
+  --font-display: "Space Grotesk", system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  /* motion */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --dur-fast: 150ms;
+  --dur: 220ms;
+  --dur-slow: 340ms;
+  /* layout */
+  --space: 4px; /* 4 px grid */
+}
+
+[data-theme="dark"] {
+  --bg: #0b0b0d;
+  --paper: #101013;
+  --card: #16161a;
+  --line: #26262c;
+  --line-2: #1d1d22;
+  --ink: #ededee;
+  --ink-2: #c4c4c9;
+  --muted: #8b8b93;
+  --violet-soft: #241a36;
+  --red-soft: #3a1618;
+  --amber-soft: #36290d;
+  --amber-ink: #e69a0e;
+  --blue-soft: #121f3b;
+  --green-soft: #0f2d1d;
+  --shadow: 0 0 0 1px rgb(255 255 255 / 0.06), 0 10px 30px -12px rgb(0 0 0 / 0.6);
+}
+
+/* Guest world: wrap guest screens in class="ark" (add "ark-dark" for Arbio's dark theme). */
+.ark {
+  --ark-brand: #ddf299;
+  --ark-ink: #121212;
+  --ark-secondary: #f3f3f3;
+  --ark-soft: #e2e2e2;
+  --ark-muted: #939393;
+  --ark-subtle: #717171;
+  --ark-divider: rgba(18, 18, 18, 0.1);
+  --ark-radius-card: 1.25rem;
+  --ark-radius-xl: 0.75rem;
+  --ark-radius-lg: 0.5rem;
+  --ark-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --ark-ease-out: cubic-bezier(0, 0, 0.2, 1);
+  /* Arbio's licensed fonts first (only if installed), then free look-alikes. Do not embed the licensed fonts. */
+  --ark-font-display: "Neue Haas Grotesk Display Pro", "Inter Tight", system-ui, sans-serif;
+  --ark-font-mono: "ABC Monument Grotesk Mono", "JetBrains Mono", ui-monospace, monospace;
+  background: #ffffff;
+  color: var(--ark-ink);
+  font-family: var(--ark-font-display);
+  letter-spacing: -0.01em;
+}
+
+.ark.ark-dark {
+  --ark-ink: #ffffff;
+  --ark-secondary: #212121;
+  --ark-soft: #2c2c2c;
+  --ark-muted: #939393;
+  --ark-divider: rgba(255, 255, 255, 0.1);
+  background: #121212;
+}
+
+/* Fonts (Google Fonts):
+   https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&family=Inter+Tight:wght@300;400;500&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap
+*/

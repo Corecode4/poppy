@@ -1,0 +1,199 @@
+{
+  "now": "2026-11-29T01:53:12+00:00",
+  "rules": {
+    "stuck_after_minutes": 20,
+    "first_reply_target_minutes": 15,
+    "sla_minutes": {
+      "P1": 0,
+      "P2": 120,
+      "P3": 480,
+      "P4": 1440
+    }
+  },
+  "kpis": {
+    "open": 3,
+    "p1_open": 0,
+    "stuck": 0,
+    "needs_human": 0,
+    "waiting_guest": 0,
+    "waiting_team": 3,
+    "breached": 0,
+    "resolved": 0,
+    "median_first_reply_min": 0.0,
+    "decisions": 10,
+    "reference_coverage_pct": 100.0,
+    "flagged_decisions": 0,
+    "disruptions": 0,
+    "replies_rewritten": 0,
+    "over_budget": 0,
+    "runs": 3,
+    "tokens": 0,
+    "cost_usd": 0,
+    "avg_run_seconds": 0.2,
+    "guardrail_trips": 0,
+    "pruned_cases": 0
+  },
+  "by_team": [
+    {
+      "team": "property_management_de",
+      "open": 3,
+      "stuck": 0,
+      "breached": 0
+    }
+  ],
+  "tickets": [
+    {
+      "id": "case-215328ff",
+      "guest": "Sarah",
+      "unit": "Lindenhof Balcony 21",
+      "case_type": "heating_hot_water",
+      "priority": "P2",
+      "status": "in_progress",
+      "state": "waiting_team",
+      "pending": "waiting_team",
+      "scope": "building",
+      "owner_team": "guest_comm_de_at",
+      "job_teams": [
+        "property_management_de"
+      ],
+      "jobs": [
+        {
+          "job_id": "job-sk-090c7c",
+          "team": "property_management_de",
+          "title": "heating hot water: inspect and fix",
+          "category": "heating_hot_water",
+          "due": "2026-11-29T03:53+00:00",
+          "vendor": "Haustechnik Kowalczyk",
+          "eta": "2026-11-28T16:00:00+01:00",
+          "est_cost_eur": 330.0,
+          "status": null,
+          "replaces": null
+        }
+      ],
+      "budget_eur": 350.0,
+      "committed_eur": 330.0,
+      "disruptions": 0,
+      "replies_reviewed": 1,
+      "replies_rewritten": 0,
+      "opened_at": "2026-11-29T01:53:11.635+00:00",
+      "age_min": 0.0,
+      "idle_min": 0.0,
+      "first_reply_min": 0.0,
+      "resolve_min": null,
+      "sla_minutes": 120,
+      "sla_left_min": 120.0,
+      "breached": false,
+      "followups": 0,
+      "decisions": 3,
+      "decisions_backed": 3,
+      "flags": [],
+      "blocked": [],
+      "last_reason": "Scope unit → building: 2 heating_hot_water cases, same building, within 1 min (rule: 90 min)",
+      "pruned": false
+    },
+    {
+      "id": "case-eb97f674",
+      "guest": "Daniel",
+      "unit": "Lindenhof Studio 11",
+      "case_type": "heating_hot_water",
+      "priority": "P2",
+      "status": "in_progress",
+      "state": "waiting_team",
+      "pending": "waiting_team",
+      "scope": "building",
+      "owner_team": "guest_comm_de_at",
+      "job_teams": [
+        "property_management_de"
+      ],
+      "jobs": [
+        {
+          "job_id": "job-sk-c9fef7",
+          "team": "property_management_de",
+          "title": "Replace smart lock battery (9%) before tonight's arrival",
+          "category": "lock_battery",
+          "due": "2026-11-29T03:53+00:00",
+          "vendor": "Sophie Wendt",
+          "eta": "2026-11-28T10:40:00+01:00",
+          "est_cost_eur": 0.0,
+          "status": null,
+          "replaces": null
+        }
+      ],
+      "budget_eur": 350.0,
+      "committed_eur": 0.0,
+      "disruptions": 0,
+      "replies_reviewed": 1,
+      "replies_rewritten": 0,
+      "opened_at": "2026-11-29T01:53:11.849+00:00",
+      "age_min": 0.0,
+      "idle_min": 0.0,
+      "first_reply_min": 0.0,
+      "resolve_min": null,
+      "sla_minutes": 120,
+      "sla_left_min": 120.0,
+      "breached": false,
+      "followups": 0,
+      "decisions": 4,
+      "decisions_backed": 4,
+      "flags": [],
+      "blocked": [
+        {
+          "step": "create_job",
+          "status": "blocked",
+          "reason": "dedupe building incident"
+        }
+      ],
+      "last_reason": "No second ticket: the building incident already has a job",
+      "pruned": false
+    },
+    {
+      "id": "case-7ee8c7cb",
+      "guest": "Anna",
+      "unit": "Lindenhof Loft 31",
+      "case_type": "heating_hot_water",
+      "priority": "P2",
+      "status": "in_progress",
+      "state": "waiting_team",
+      "pending": "waiting_team",
+      "scope": "reservation",
+      "owner_team": "guest_comm_de_at",
+      "job_teams": [
+        "property_management_de"
+      ],
+      "jobs": [
+        {
+          "job_id": "job-sk-694a6e",
+          "team": "property_management_de",
+          "title": "heating hot water: inspect and fix",
+          "category": "heating_hot_water",
+          "due": "2026-11-29T03:53+00:00",
+          "vendor": "Haustechnik Kowalczyk",
+          "eta": "2026-11-28T16:00:00+01:00",
+          "est_cost_eur": 330.0,
+          "status": null,
+          "replaces": null
+        }
+      ],
+      "budget_eur": 350.0,
+      "committed_eur": 330.0,
+      "disruptions": 0,
+      "replies_reviewed": 1,
+      "replies_rewritten": 0,
+      "opened_at": "2026-11-29T01:53:12.073+00:00",
+      "age_min": 0.0,
+      "idle_min": 0.0,
+      "first_reply_min": 0.0,
+      "resolve_min": null,
+      "sla_minutes": 120,
+      "sla_left_min": 120.0,
+      "breached": false,
+      "followups": 0,
+      "decisions": 3,
+      "decisions_backed": 3,
+      "flags": [],
+      "blocked": [],
+      "last_reason": "Repeat failure: 1 earlier heating_hot_water job(s) in this unit; last note: Ignition electrode dirty, cleaned, boiler works again. The boiler is from 2009, we recommend replacing it. Offer follows by email.",
+      "pruned": false
+    }
+  ]
+}

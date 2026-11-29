@@ -1,0 +1,37 @@
+[
+  {
+    "step": "send_self_help",
+    "outcome": "executed",
+    "why": "playbook default order",
+    "refs": [
+      "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+      "fact:561f9be710b846d2889e25ca16b04155",
+      "kne-354d3eb61abf"
+    ],
+    "precedents": [],
+    "ref_source": "auto"
+  },
+  {
+    "step": "create_job",
+    "outcome": "executed",
+    "why": "playbook default order",
+    "refs": [
+      "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+      "fact:561f9be710b846d2889e25ca16b04155"
+    ],
+    "precedents": [],
+    "ref_source": "auto"
+  },
+  {
+    "step": "reply_guest",
+    "outcome": "executed",
+    "why": "the guest must always know what happens next",
+    "refs": [
+      "fact:af43fc9cf58b43f7ba7520aaedc4dd52",
+      "fact:561f9be710b846d2889e25ca16b04155",
+      "kne-354d3eb61abf"
+    ],
+    "precedents": [],
+    "ref_source": "auto"
+  }
+]

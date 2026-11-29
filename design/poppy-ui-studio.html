@@ -1,0 +1,2147 @@
+<!doctype html>
+<html lang="en" data-rev="0" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Poppy UI Studio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&family=Inter+Tight:wght@300;400;500&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      /* ============ tokens ============ */
+      :root {
+        --bg: #f5f5f1;
+        --paper: #fbfbf8;
+        --card: #ffffff;
+        --ink: #121212;
+        --ink2: #3a3a40;
+        --mut: #76767d;
+        --line: #e6e6e0;
+        --line2: #efefea;
+        --lime: #ddf299; /* Arbio guest brand */
+        --lime-ink: #34400c;
+        --violet: #6d3fc0; /* Poppy = the AI colleague */
+        --violet2: #9f6ad5;
+        --violet-soft: #f1eafc;
+        --red: #e5484d; /* needs a human */
+        --red-soft: #fdecec;
+        --amber: #e69a0e; /* waiting on someone */
+        --amber-soft: #fdf3dd;
+        --green: #18a058; /* done or prevented */
+        --green-soft: #e5f6ec;
+        --blue: #2f6fed; /* a team is working */
+        --blue-soft: #e8effd;
+        --shadow: 0 0 0 1px rgb(0 0 0 / 0.05), 0 1px 3px rgb(0 0 0 / 0.04), 0 8px 24px -12px rgb(0 0 0 / 0.12);
+        --ease: cubic-bezier(0.23, 1, 0.32, 1);
+        --r: 14px;
+        --display: "Space Grotesk", system-ui, sans-serif;
+        --sans: "DM Sans", system-ui, sans-serif;
+        --mono: "JetBrains Mono", ui-monospace, monospace;
+      }
+      [data-theme="dark"] {
+        --bg: #0b0b0d;
+        --paper: #101013;
+        --card: #16161a;
+        --ink: #ededee;
+        --ink2: #c4c4c9;
+        --mut: #8b8b93;
+        --line: #26262c;
+        --line2: #1d1d22;
+        --violet-soft: #241a36;
+        --red-soft: #3a1618;
+        --amber-soft: #36290d;
+        --green-soft: #0f2d1d;
+        --blue-soft: #121f3b;
+        --shadow: 0 0 0 1px rgb(255 255 255 / 0.06), 0 10px 30px -12px rgb(0 0 0 / 0.6);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 14px/1.5 var(--sans);
+        -webkit-font-smoothing: antialiased;
+      }
+      h1,
+      h2,
+      h3,
+      h4 {
+        font-family: var(--display);
+        letter-spacing: -0.02em;
+        margin: 0;
+      }
+      p {
+        margin: 0;
+      }
+      .mono {
+        font-family: var(--mono);
+        font-size: 0.86em;
+      }
+      .mut {
+        color: var(--mut);
+      }
+      /* ============ studio chrome ============ */
+      .bar {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 14px;
+        background: color-mix(in srgb, var(--card) 88%, transparent);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--line);
+        flex-wrap: wrap;
+      }
+      .logo {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-family: var(--display);
+        font-weight: 700;
+      }
+      .logo i {
+        width: 22px;
+        height: 22px;
+        border-radius: 7px;
+        background: radial-gradient(circle at 55% 45%, var(--violet2) 0 55%, #563289 56%);
+        display: inline-block;
+      }
+      .tabs {
+        display: flex;
+        gap: 2px;
+        overflow-x: auto;
+        flex: 1;
+        min-width: 0;
+        scrollbar-width: none;
+      }
+      .tabs button,
+      .tool {
+        font: 500 12.5px var(--sans);
+        border: 0;
+        background: none;
+        color: var(--mut);
+        padding: 6px 10px;
+        border-radius: 8px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .tabs button.on {
+        background: var(--ink);
+        color: var(--card);
+      }
+      .tabs button:hover:not(.on),
+      .tool:hover {
+        background: var(--line2);
+        color: var(--ink);
+      }
+      .tools {
+        display: flex;
+        gap: 2px;
+        align-items: center;
+        border-left: 1px solid var(--line);
+        padding-left: 8px;
+      }
+      .tool.on {
+        background: var(--violet);
+        color: #fff;
+      }
+      .hint {
+        position: fixed;
+        bottom: 14px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 60;
+        background: var(--ink);
+        color: var(--card);
+        font-size: 12px;
+        padding: 7px 12px;
+        border-radius: 999px;
+        opacity: 0;
+        transition: opacity 0.2s;
+        pointer-events: none;
+      }
+      .hint.show {
+        opacity: 0.92;
+      }
+      main {
+        padding: 22px;
+        overflow-x: auto;
+      }
+      .screen {
+        display: none;
+        position: relative;
+        width: 1440px;
+        margin: 0 auto;
+        min-height: 860px;
+      }
+      .screen.on {
+        display: block;
+        animation: in 0.35s var(--ease) both;
+      }
+      @keyframes in {
+        from {
+          opacity: 0;
+          transform: translateY(6px);
+        }
+      }
+      body.mode-move .screen.on .m {
+        cursor: grab;
+        outline: 1px dashed color-mix(in srgb, var(--violet) 45%, transparent);
+        outline-offset: 2px;
+      }
+      body.mode-move .m.sel {
+        outline: 2px solid var(--violet) !important;
+      }
+      body.mode-edit .screen.on {
+        outline: 2px dashed var(--violet);
+        outline-offset: 8px;
+        border-radius: 8px;
+      }
+      body.mode-note .screen.on {
+        cursor: copy;
+      }
+      .note {
+        position: absolute;
+        width: 190px;
+        min-height: 90px;
+        padding: 12px 12px 14px;
+        background: #fff6a8;
+        color: #3a3200;
+        font: 13px/1.4 var(--sans);
+        border-radius: 4px 4px 14px 4px;
+        box-shadow: 0 10px 24px -10px rgb(0 0 0 / 0.35);
+        z-index: 30;
+        transform: rotate(-1deg);
+      }
+      .note.pink {
+        background: #ffd3e4;
+      }
+      .note.blue {
+        background: #cfe7ff;
+      }
+      .note b {
+        display: block;
+        font-size: 11px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        opacity: 0.6;
+        margin-bottom: 4px;
+      }
+      /* ============ shared components ============ */
+      .card {
+        background: var(--card);
+        border-radius: var(--r);
+        box-shadow: var(--shadow);
+        padding: 16px;
+      }
+      .eyebrow {
+        font: 600 11px var(--mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--mut);
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font: 500 11.5px var(--sans);
+        padding: 3px 8px;
+        border-radius: 999px;
+        background: var(--line2);
+        color: var(--ink2);
+        white-space: nowrap;
+      }
+      .chip.ai {
+        background: var(--violet-soft);
+        color: var(--violet);
+      }
+      .chip.red {
+        background: var(--red-soft);
+        color: var(--red);
+      }
+      .chip.amber {
+        background: var(--amber-soft);
+        color: #a86a00;
+      }
+      .chip.green {
+        background: var(--green-soft);
+        color: var(--green);
+      }
+      .chip.blue {
+        background: var(--blue-soft);
+        color: var(--blue);
+      }
+      .chip.lime {
+        background: var(--lime);
+        color: var(--lime-ink);
+      }
+      [data-theme="dark"] .chip.amber {
+        color: var(--amber);
+      }
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: currentColor;
+        display: inline-block;
+      }
+      .pulse {
+        animation: pulse 1.6s ease-out infinite;
+      }
+      @keyframes pulse {
+        0% {
+          box-shadow: 0 0 0 0 currentColor;
+        }
+        100% {
+          box-shadow: 0 0 0 7px transparent;
+        }
+      }
+      .why {
+        display: inline-flex;
+        gap: 4px;
+        align-items: center;
+        font: 500 11px var(--mono);
+        color: var(--violet);
+        border: 1px dashed color-mix(in srgb, var(--violet) 45%, transparent);
+        padding: 1px 7px;
+        border-radius: 6px;
+      }
+      .scope {
+        font: 600 10.5px var(--mono);
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        padding: 2px 7px;
+        border-radius: 6px;
+        border: 1px solid var(--line);
+        color: var(--ink2);
+      }
+      .ring {
+        --p: 60;
+        --c: var(--amber);
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--line) 0);
+        display: grid;
+        place-items: center;
+        flex: none;
+      }
+      .ring::after {
+        content: attr(data-t);
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        background: var(--card);
+        font: 600 8.5px var(--mono);
+        display: grid;
+        place-items: center;
+        color: var(--ink2);
+      }
+      .btn {
+        font: 600 12.5px var(--sans);
+        border: 1px solid var(--line);
+        background: var(--card);
+        color: var(--ink);
+        padding: 7px 12px;
+        border-radius: 10px;
+        cursor: pointer;
+      }
+      .btn.pri {
+        background: var(--ink);
+        color: var(--card);
+        border-color: var(--ink);
+      }
+      .btn.ai {
+        background: var(--violet);
+        color: #fff;
+        border-color: var(--violet);
+      }
+      .btn.lime {
+        background: var(--lime);
+        color: #121212;
+        border-color: var(--lime);
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .stack {
+        display: grid;
+        gap: 10px;
+      }
+      .stamp {
+        display: inline-block;
+        font: 700 12px var(--display);
+        letter-spacing: 0.12em;
+        color: var(--green);
+        border: 2px solid var(--green);
+        padding: 3px 9px;
+        border-radius: 6px;
+        transform: rotate(-6deg);
+      }
+      .av {
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        display: inline-grid;
+        place-items: center;
+        font: 600 10px var(--sans);
+        color: #fff;
+        flex: none;
+      }
+      .ev {
+        display: grid;
+        grid-template-columns: 46px 1fr;
+        gap: 10px;
+        padding: 9px 0;
+        border-top: 1px solid var(--line2);
+      }
+      .ev time {
+        font: 500 11px var(--mono);
+        color: var(--mut);
+        padding-top: 2px;
+      }
+      .ev.future {
+        opacity: 0.55;
+      }
+      .ev.future time::after {
+        content: " ?";
+      }
+      .sec-title {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+        margin: 0 0 16px;
+      }
+      .sec-title h2 {
+        font-size: 30px;
+        white-space: nowrap;
+      }
+      .alt {
+        font: 700 12px var(--mono);
+        background: var(--ink);
+        color: var(--card);
+        padding: 3px 8px;
+        border-radius: 6px;
+      }
+      /* phone */
+      .phone {
+        width: 300px;
+        height: 620px;
+        border-radius: 44px;
+        padding: 10px;
+        background: #111;
+        box-shadow:
+          0 30px 60px -25px rgb(0 0 0 / 0.5),
+          inset 0 0 0 2px #2a2a2a;
+        flex: none;
+      }
+      .phone .scr {
+        position: relative;
+        height: 100%;
+        border-radius: 35px;
+        overflow: hidden;
+        background: #fff;
+        color: #121212;
+        display: flex;
+        flex-direction: column;
+      }
+      .phone .notch {
+        position: absolute;
+        top: 8px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 90px;
+        height: 24px;
+        border-radius: 14px;
+        background: #111;
+        z-index: 2;
+      }
+      .phone .top {
+        padding: 40px 16px 10px;
+      }
+      .bubble {
+        max-width: 82%;
+        padding: 8px 11px;
+        border-radius: 16px;
+        font-size: 12.5px;
+        line-height: 1.4;
+      }
+      .bubble.me {
+        margin-left: auto;
+        background: #121212;
+        color: #fff;
+        border-bottom-right-radius: 5px;
+      }
+      .bubble.them {
+        background: #f3f3f3;
+        border-bottom-left-radius: 5px;
+      }
+      [data-theme="dark"] .card .bubble.them {
+        background: var(--line2);
+        color: var(--ink);
+      }
+      .tracker {
+        display: grid;
+        gap: 0;
+      }
+      .tracker .st {
+        display: grid;
+        grid-template-columns: 22px 1fr;
+        gap: 10px;
+        position: relative;
+        padding-bottom: 14px;
+      }
+      .tracker .st::before {
+        content: "";
+        position: absolute;
+        left: 10px;
+        top: 20px;
+        bottom: 0;
+        width: 2px;
+        background: #e3e3e3;
+      }
+      .tracker .st:last-child::before {
+        display: none;
+      }
+      .tracker .st.done::before {
+        background: #121212;
+      }
+      .tracker .b {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        border: 2px solid #d4d4d4;
+        background: #fff;
+        display: grid;
+        place-items: center;
+        font-size: 11px;
+      }
+      .tracker .done .b {
+        background: #121212;
+        border-color: #121212;
+        color: var(--lime);
+      }
+      .tracker .now .b {
+        border-color: #121212;
+        background: var(--lime);
+      }
+      .wave {
+        display: flex;
+        gap: 3px;
+        align-items: center;
+        height: 30px;
+      }
+      .wave i {
+        width: 3px;
+        border-radius: 3px;
+        background: var(--violet);
+        animation: wv 1s ease-in-out infinite;
+      }
+      @keyframes wv {
+        50% {
+          transform: scaleY(0.35);
+        }
+      }
+      /* twin */
+      .twin text {
+        font-family: var(--mono);
+      }
+      .halo {
+        animation: halo 2s ease-out infinite;
+        transform-box: fill-box;
+        transform-origin: center;
+      }
+      @keyframes halo {
+        0% {
+          opacity: 0.7;
+          transform: scale(0.6);
+        }
+        100% {
+          opacity: 0;
+          transform: scale(1.6);
+        }
+      }
+      /* lanes */
+      .lanes {
+        display: grid;
+        grid-template-columns: 170px 1fr;
+      }
+      .lane-l {
+        height: 58px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border-top: 1px solid var(--line2);
+        font-weight: 600;
+        font-size: 12.5px;
+      }
+      .lane-r {
+        height: 58px;
+        border-top: 1px solid var(--line2);
+        position: relative;
+      }
+      .node {
+        position: absolute;
+        top: 13px;
+        transform: translateX(-50%);
+        background: var(--card);
+        border: 1.5px solid var(--line);
+        border-radius: 10px;
+        padding: 4px 8px;
+        font-size: 11px;
+        white-space: nowrap;
+        box-shadow: var(--shadow);
+      }
+      .node.ai {
+        border-color: var(--violet);
+        color: var(--violet);
+      }
+      .node.red {
+        border-color: var(--red);
+        color: var(--red);
+      }
+      .node.green {
+        border-color: var(--green);
+        color: var(--green);
+      }
+      .node.ghost {
+        border-style: dashed;
+        opacity: 0.55;
+        box-shadow: none;
+      }
+      .redact {
+        display: inline-block;
+        height: 10px;
+        border-radius: 3px;
+        background: repeating-linear-gradient(45deg, var(--line) 0 4px, var(--line2) 4px 8px);
+        vertical-align: middle;
+      }
+      table.lens {
+        width: 100%;
+        border-collapse: separate;
+        border-spacing: 0;
+        font-size: 12.5px;
+      }
+      table.lens th,
+      table.lens td {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--line2);
+        text-align: left;
+        vertical-align: top;
+      }
+      table.lens th {
+        font: 600 11px var(--mono);
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--mut);
+        position: sticky;
+        top: 0;
+        background: var(--card);
+      }
+      .vote {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        border: 1px solid var(--line);
+        background: var(--card);
+        border-radius: 10px;
+        padding: 6px 10px;
+        cursor: pointer;
+        font: 600 12px var(--sans);
+        color: var(--ink);
+      }
+      .vote span {
+        font-family: var(--mono);
+        background: var(--line2);
+        border-radius: 6px;
+        padding: 0 6px;
+      }
+      .sw {
+        width: 100%;
+        height: 54px;
+        border-radius: 10px;
+        margin-bottom: 6px;
+        border: 1px solid var(--line);
+      }
+      .kpi b {
+        font: 600 26px var(--display);
+        display: block;
+        letter-spacing: -0.02em;
+      }
+      .scrub {
+        position: relative;
+        height: 46px;
+      }
+      .scrub .track {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 20px;
+        height: 4px;
+        border-radius: 4px;
+        background: #2a2a31;
+      }
+      .scrub .fill {
+        position: absolute;
+        left: 0;
+        top: 20px;
+        height: 4px;
+        border-radius: 4px;
+        background: linear-gradient(90deg, var(--violet2), var(--lime));
+      }
+      .scrub .tick {
+        position: absolute;
+        top: 14px;
+        width: 2px;
+        height: 16px;
+        background: #55555f;
+      }
+      .scrub .tick span {
+        position: absolute;
+        top: 20px;
+        left: -20px;
+        width: 70px;
+        font: 500 10px var(--mono);
+        color: #8b8b93;
+      }
+      .scrub .knob {
+        position: absolute;
+        top: 12px;
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        background: var(--lime);
+        box-shadow: 0 0 0 6px rgb(221 242 153 / 0.18);
+        transform: translateX(-50%);
+      }
+
+      /* ============ Arbio guest world (tokens from Arbio's guest-reservation-page-mock.html) ============ */
+      .ark {
+        --ark-brand: #ddf299;
+        --ark-ink: #121212;
+        --ark-sec: #f3f3f3;
+        --ark-soft: #e2e2e2;
+        --ark-mut: #939393;
+        --ark-sub: #717171;
+        --ark-div: rgba(18, 18, 18, 0.1);
+        --ark-ease: cubic-bezier(0.4, 0, 0.2, 1);
+        /* Arbio's brand fonts first (if installed), then free look-alikes */
+        --ark-display: "Neue Haas Grotesk Display Pro", "Inter Tight", system-ui, sans-serif;
+        --ark-mono: "ABC Monument Grotesk Mono", "JetBrains Mono", ui-monospace, monospace;
+        --display: var(--ark-display);
+        --mono: var(--ark-mono);
+        font-family: var(--ark-display);
+        color: var(--ark-ink);
+        background: #fff;
+        letter-spacing: -0.01em;
+      }
+      .ark.ark-dark {
+        --ark-ink: #fff;
+        --ark-sec: #212121;
+        --ark-div: rgba(255, 255, 255, 0.1);
+        background: #121212;
+        color: #fff;
+      }
+      .ark h1,
+      .ark h2,
+      .ark h3,
+      .ark h4 {
+        font-family: var(--ark-display);
+        font-weight: 400;
+        letter-spacing: -0.04em;
+      }
+      .ark .eb {
+        display: inline-flex;
+        align-items: center;
+        height: 1.5rem;
+        padding: 0 0.625rem;
+        border-radius: 0.5rem;
+        background: var(--ark-brand);
+        color: #121212;
+        font: 500 10.5px var(--ark-mono);
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      .ark .lbl {
+        font: 500 10.5px var(--ark-mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--ark-mut);
+      }
+      .ark .lbl.ldot::before {
+        content: "";
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--ark-brand);
+        margin-right: 7px;
+        vertical-align: 1px;
+      }
+      .ark .sub {
+        color: var(--ark-sub);
+        font-size: 13px;
+        letter-spacing: -0.02em;
+      }
+      .ark .pbtn,
+      .ark .btn {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 8px;
+        min-height: 2.5rem;
+        padding: 0 1.25rem;
+        border-radius: 9999px;
+        border: 1px solid #121212;
+        background: #121212;
+        color: #fff;
+        font: 500 11.5px var(--ark-mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        cursor: pointer;
+      }
+      .ark .pbtn.out,
+      .ark .btn:not(.pri):not(.lime) {
+        background: transparent;
+        color: var(--ark-ink);
+        border-color: var(--ark-ink);
+      }
+      .ark .pbtn.brand,
+      .ark .btn.lime {
+        background: var(--ark-brand);
+        border-color: var(--ark-brand);
+        color: #121212;
+      }
+      .ark .sec {
+        border-top: 1px solid var(--ark-div);
+        padding: 22px 26px;
+      }
+      .ark .tile {
+        background: var(--ark-sec);
+        border-radius: 1.25rem;
+        padding: 16px;
+      }
+      .ark .choice {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        border: 1px solid var(--ark-div);
+        border-radius: 0.75rem;
+        padding: 11px 13px;
+        font-size: 13px;
+        font-weight: 500;
+        letter-spacing: -0.02em;
+      }
+      .ark .choice.on {
+        border-color: #121212;
+        box-shadow: inset 0 0 0 1px #121212;
+      }
+      .ark .choice .tag {
+        font: 500 9.5px var(--ark-mono);
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        padding: 2px 6px;
+        border-radius: 6px;
+      }
+      .ark .steps {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 6px;
+      }
+      .ark .steps i {
+        display: block;
+        height: 4px;
+        border-radius: 4px;
+        background: var(--ark-soft);
+      }
+      .ark .steps i.done {
+        background: #121212;
+      }
+      .ark .steps i.now {
+        background: var(--ark-brand);
+      }
+      .new-tag {
+        position: absolute;
+        font: 600 10px var(--mono);
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        background: var(--violet);
+        color: #fff;
+        padding: 3px 8px;
+        border-radius: 6px;
+        z-index: 3;
+      }
+      .browser {
+        border-radius: 16px;
+        overflow: hidden;
+        box-shadow: var(--shadow);
+        background: #fff;
+      }
+      .browser .chrome {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 10px 14px;
+        background: #ececea;
+      }
+      .browser .chrome i {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #cfcfcb;
+      }
+      .browser .chrome span {
+        margin-left: 12px;
+        flex: 1;
+        background: #fff;
+        border-radius: 8px;
+        padding: 4px 10px;
+        font: 11px var(--mono);
+        color: #76767d;
+      }
+    </style>
+  </head>
+  <body class="mode-view">
+    <div class="bar">
+      <div class="logo"><i></i>Poppy <span class="mut" style="font-weight: 500">UI Studio</span></div>
+      <nav class="tabs" id="tabs"></nav>
+      <div class="tools">
+        <button class="tool on" data-mode="view" title="Look around (V)">View</button>
+        <button class="tool" data-mode="edit" title="Edit any text (E)">✎ Edit text</button>
+        <button class="tool" data-mode="move" title="Drag blocks; Del removes, D duplicates, arrows nudge (M)">
+          ✥ Move
+        </button>
+        <button class="tool" data-mode="note" title="Click anywhere to drop a sticky note (N)">+ Note</button>
+      </div>
+      <div class="tools">
+        <button class="tool" id="theme" title="Light or dark">◐</button>
+        <button class="tool" id="save" title="Saved automatically in this browser">Save</button>
+        <button class="tool" id="dl" title="Download this file with all edits, to share or hand back">
+          ⤓ Download HTML
+        </button>
+        <button class="tool" id="reset" title="Forget local edits">Reset</button>
+      </div>
+    </div>
+    <div class="hint" id="hint"></div>
+
+    <main id="main">
+      <!-- =============================================================== 0. STRATEGY -->
+      <section class="screen" id="s-strategy" data-title="0 · Strategy">
+        <div class="m card" style="padding: 34px 38px; display: grid; grid-template-columns: 1.3fr 1fr; gap: 30px">
+          <div>
+            <div class="eyebrow">Arbio track · From guest problem to fixed · UX strategy</div>
+            <h1 style="font-size: 56px; line-height: 1.02; margin: 14px 0 14px">
+              One case.<br />Every party.<br /><span style="color: var(--violet)">One truth.</span>
+            </h1>
+            <p style="font-size: 17px; color: var(--ink2); max-width: 560px">
+              Arbio does not lose time answering guests. It loses time because ten parties each hold a different
+              slice of the same problem. Poppy keeps <b>one living case</b>. Every party sees it through
+              <b>their own lens</b>: only what they need, and always what happens next.
+            </p>
+            <div class="row" style="margin-top: 18px; flex-wrap: wrap">
+              <span class="chip ai"><span class="dot"></span>Poppy acts: violet</span>
+              <span class="chip red"><span class="dot"></span>Needs a human: red</span>
+              <span class="chip amber"><span class="dot"></span>Waiting on someone: amber</span>
+              <span class="chip blue"><span class="dot"></span>A team works on it: blue</span>
+              <span class="chip green"><span class="dot"></span>Done or prevented: green</span>
+              <span class="chip lime">What the guest sees: Arbio lime</span>
+            </div>
+          </div>
+          <div class="stack">
+            <div class="card" style="box-shadow: none; border: 1px solid var(--line)">
+              <div class="eyebrow">What Arbio asked</div>
+              <ol style="margin: 8px 0 0; padding-left: 18px; color: var(--ink2)">
+                <li>Fix the guest problem without a person (chat or voice).</li>
+                <li>Help the person who takes over: listen, suggest, look things up.</li>
+                <li>Manage everything behind it: cases that know who still has to do what, and change when something new happens.</li>
+              </ol>
+            </div>
+            <div class="card" style="box-shadow: none; border: 1px solid var(--line)">
+              <div class="eyebrow">What the judges already have</div>
+              <p style="margin-top: 6px; color: var(--ink2)">
+                Arbio is AI-native and has seen auto-replies. Their stated gap is <b>decision knowledge</b> (what to do next)
+                and <b>orchestration</b>. 80% of teams will demo a chatbot. We demo the <b>next move</b>, kept in sync
+                across every team until it is fixed <i>and</i> the guest is told.
+              </p>
+            </div>
+            <div class="card" style="box-shadow: none; border: 1px solid var(--line); background: var(--violet-soft)">
+              <div class="eyebrow" style="color: var(--violet)">One-line pitch</div>
+              <p style="margin-top: 6px; font: 600 17px var(--display)">
+                “Others automate replies. Poppy automates the next move, and shows every party the same truth.”
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <h3 style="margin: 30px 0 12px; font-size: 20px">Who is in the room, and the one question each of them asks</h3>
+        <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px">
+          <div class="m card">
+            <span class="chip lime">Guest</span>
+            <p style="margin-top: 10px; font-weight: 600">“Is someone on it, and when is it fixed?”</p>
+            <p class="mut" style="margin-top: 6px; font-size: 12.5px">Mobile, own language, inside the Arbio reservation page. Voice at night.</p>
+          </div>
+          <div class="m card">
+            <span class="chip blue">Guest Communication</span>
+            <p style="margin-top: 10px; font-weight: 600">“What do I say and do next?”</p>
+            <p class="mut" style="margin-top: 6px; font-size: 12.5px">Desk, 07–23. Owns the guest relationship on every case.</p>
+          </div>
+          <div class="m card">
+            <span class="chip red">Night phone</span>
+            <p style="margin-top: 10px; font-weight: 600">“What is the one thing to do right now?”</p>
+            <p class="mut" style="margin-top: 6px; font-size: 12.5px">One person, a phone, a stressed guest in a staircase at 23:47.</p>
+          </div>
+          <div class="m card">
+            <span class="chip blue">Property Management</span>
+            <p style="margin-top: 10px; font-weight: 600">“Which jobs, which budget, do I need the owner?”</p>
+            <p class="mut" style="margin-top: 6px; font-size: 12.5px">Local team DE / AT. Only team that talks to owners.</p>
+          </div>
+          <div class="m card">
+            <span class="chip">Technician · Cleaner</span>
+            <p style="margin-top: 10px; font-weight: 600">“Where, what, how do I get in, by when?”</p>
+            <p class="mut" style="margin-top: 6px; font-size: 12.5px">External, on the road. Never promises dates or money to guests.</p>
+          </div>
+          <div class="m card">
+            <span class="chip">Guest Experience</span>
+            <p style="margin-top: 10px; font-weight: 600">“Is this compensation within limits? Approve?”</p>
+          </div>
+          <div class="m card">
+            <span class="chip">Central Ops</span>
+            <p style="margin-top: 10px; font-weight: 600">“Who moves where, and are both cleanings right?”</p>
+          </div>
+          <div class="m card">
+            <span class="chip">Owner</span>
+            <p style="margin-top: 10px; font-weight: 600">“Do I have to decide or pay something?”</p>
+          </div>
+          <div class="m card">
+            <span class="chip">Building management</span>
+            <p style="margin-top: 10px; font-weight: 600">External. Called, logged, chased every 15 min.</p>
+          </div>
+          <div class="m card" style="background: var(--ink); color: var(--card)">
+            <span class="chip lime">Judges</span>
+            <p style="margin-top: 10px; font-weight: 600">“Is it real, is it safe, is it better than what we have?”</p>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; margin-top: 26px">
+          <div class="m card">
+            <div class="eyebrow">Eight design principles</div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px 22px; margin-top: 12px">
+              <p><b>1 · Next move first.</b> Every screen leads with what happens next, who does it, by when.</p>
+              <p><b>2 · One case, many lenses.</b> Same truth, filtered per party. Nobody sees what they should not.</p>
+              <p><b>3 · The why, with receipts.</b> Every automated step has a why chip that opens its source (email of 20 Nov, lock telemetry, playbook rule).</p>
+              <p><b>4 · Time is a material.</b> A clock, SLA rings, future events drawn as ghosts, and a replay scrubber.</p>
+              <p><b>5 · Prevented is a state.</b> Problems that never happened get a green stamp. That is the value nobody sees today.</p>
+              <p><b>6 · Calm until it matters.</b> Grey by default. Colour only means state, and means the same thing everywhere.</p>
+              <p><b>7 · Poppy is a colleague with a badge.</b> Violet marks what the AI did or proposes. Money, moves and safety show a human gate.</p>
+              <p><b>8 · The guest lives in Arbio’s world.</b> Lime, warm, zero ops words, a delivery tracker instead of a ticket.</p>
+            </div>
+          </div>
+          <div class="m card">
+            <div class="eyebrow">Three ways into the same case</div>
+            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px">
+              <div style="border: 1px solid var(--line); border-radius: 12px; padding: 12px">
+                <h4>Space</h4>
+                <p class="mut" style="font-size: 12.5px; margin-top: 4px">
+                  Building twin: city → property → building → flat. A building-wide outage is obvious at a glance.
+                </p>
+              </div>
+              <div style="border: 1px solid var(--line); border-radius: 12px; padding: 12px">
+                <h4>Time</h4>
+                <p class="mut" style="font-size: 12.5px; margin-top: 4px">
+                  Replay clock from 10:00. Past solid, future ghosted. SLA rings shrink. Promises are pins.
+                </p>
+              </div>
+              <div style="border: 1px solid var(--line); border-radius: 12px; padding: 12px">
+                <h4>Work</h4>
+                <p class="mut" style="font-size: 12.5px; margin-top: 4px">
+                  Team lanes with handoffs. One owner team, jobs per team, close = fixed + guest told.
+                </p>
+              </div>
+            </div>
+            <div class="eyebrow" style="margin-top: 16px">Signature components (reused on every screen)</div>
+            <div class="row" style="flex-wrap: wrap; margin-top: 8px">
+              <span class="chip">Next-move bar</span><span class="chip">SLA ring</span><span class="scope">Building</span>
+              <span class="chip">Owner team pill</span><span class="why">why · rule 11.4</span>
+              <span class="chip">Evidence card + source</span><span class="chip">Promise pin</span>
+              <span class="stamp" style="font-size: 10px">PREVENTED</span><span class="chip">Waiting-on chip</span>
+              <span class="chip">Lens switcher</span><span class="chip">Replay scrubber</span>
+              <span class="chip ai">Voice pipeline timeline</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="m card" style="margin-top: 16px">
+          <div class="eyebrow">The 3-minute demo, beat by beat (story: “A Saturday at Lindenhof”)</div>
+          <div style="display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-top: 12px">
+            <div><b class="mono">0:00</b><p>Stage screen at 10:00. Poppy already found 3 things: repeat boiler failure in Loft 31, building heating work nobody announced, a lock at 9% before a 23:40 arrival.</p></div>
+            <div><b class="mono">0:30</b><p>Anna speaks to Poppy on her phone. Voice → case. The step timeline shows it live.</p></div>
+            <div><b class="mono">1:00</b><p>Lena (Guest Comm) gets two options with evidence: today 16:00 + €180, or Monday. One click.</p></div>
+            <div><b class="mono">1:30</b><p>Scrub to 16:45: “part on Monday”. The case rewrites itself: ETA, relocation option, owner consent job.</p></div>
+            <div><b class="mono">2:15</b><p>Scrub to 18:30: lock battery critical. Already swapped at 15:00. Green PREVENTED stamp.</p></div>
+            <div><b class="mono">2:40</b><p>Lens switch: the same case as guest, technician, owner. Then the KPI line: handled, prevented, leaks 0.</p></div>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px">
+          <div class="m card">
+            <div class="eyebrow">Decide as a team (vote in tab 11)</div>
+            <ul style="margin: 8px 0 0; padding-left: 18px; color: var(--ink2)">
+              <li>Hero ops layout: <b>A Mission Control</b> (space first), <b>B Inbox + Copilot</b> (conversation first), or <b>C Case Story</b> (time first).</li>
+              <li>Stage view dark (cinematic) or light (matches the product)?</li>
+              <li>Does the guest see the live “Poppy is checking…” steps, or only the tracker?</li>
+              <li>Is the twin a drawn elevation (fast) or a 3D model (wow, risky)?</li>
+            </ul>
+          </div>
+          <div class="m card">
+            <div class="eyebrow">Things we will not do</div>
+            <ul style="margin: 8px 0 0; padding-left: 18px; color: var(--ink2)">
+              <li>A chat window as the hero. Chat is one input, not the product.</li>
+              <li>Dashboards of numbers without a next move.</li>
+              <li>Colour for decoration. Every colour is a state.</li>
+              <li>Ops words in the guest world (case, job, P1, SLA).</li>
+              <li>Fake data: every value on screen comes from the Arbio pack or a live run.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- =============================================================== 1. STAGE -->
+      <section class="screen" id="s-stage" data-title="1 · Stage (judges)">
+        <div
+          class="m"
+          style="background: #0b0b0d; color: #ededee; border-radius: 24px; padding: 22px; min-height: 860px; position: relative; overflow: hidden"
+        >
+          <div
+            style="position: absolute; inset: -40% -10% auto auto; width: 700px; height: 700px; background: radial-gradient(circle, rgb(159 106 213 / 0.22), transparent 60%); pointer-events: none"
+          ></div>
+          <div class="m row" style="justify-content: space-between; position: relative">
+            <div class="row" style="gap: 14px">
+              <div class="logo" style="color: #fff"><i></i>Poppy</div>
+              <span class="chip" style="background: #1d1d22; color: #c4c4c9">Lindenhof · Berlin</span>
+              <span class="chip" style="background: #1d1d22; color: var(--lime)"><span class="dot pulse"></span>Replay · Sat 28 Nov</span>
+            </div>
+            <div class="row" style="gap: 26px">
+              <div class="kpi"><b>3</b><span class="mut">open cases</span></div>
+              <div class="kpi"><b style="color: var(--violet2)">7 / 9</b><span class="mut">steps done by Poppy</span></div>
+              <div class="kpi"><b style="color: var(--green)">2</b><span class="mut">prevented</span></div>
+              <div class="kpi"><b style="color: var(--amber)">1</b><span class="mut">SLA at risk</span></div>
+              <div class="kpi"><b>0</b><span class="mut">leaks to guests</span></div>
+              <div style="font: 600 44px var(--display); letter-spacing: -0.03em">16:45</div>
+            </div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 300px 1fr 360px; gap: 22px; margin-top: 22px; position: relative">
+            <!-- guest phone -->
+            <div class="m">
+              <div class="eyebrow" style="color: #8b8b93; margin-bottom: 8px">The guest · Anna, Loft 31</div>
+              <div class="phone">
+                <div class="scr ark">
+                  <div class="notch"></div>
+                  <div class="top" style="border-bottom: 1px solid #eee">
+                    <div style="font: 600 13px var(--display)">Lindenhof Loft 31</div>
+                    <div style="font-size: 11px; color: #939393">28 Nov – 1 Dec · Your stay</div>
+                  </div>
+                  <div style="padding: 12px; display: grid; gap: 8px; flex: 1; align-content: start">
+                    <div class="bubble me">Any news? It is getting colder. The heater only warms the living room.</div>
+                    <div class="bubble them">
+                      I am sorry, Anna. A technician comes <b>today at 16:00</b>, and our cleaning partner brings a
+                      <b>second heater</b> for the bedroom by 12:30.
+                    </div>
+                    <div class="bubble me">So we will be cold until Monday??</div>
+                    <div class="bubble them" style="background: var(--lime)">
+                      The part only arrives Monday. I have a warm flat for you in the same building tonight, or a refund for the cold nights. Which do you prefer?
+                    </div>
+                  </div>
+                  <div style="padding: 10px 12px 18px; border-top: 1px solid #eee">
+                    <div style="font: 600 11px var(--mono); color: #939393; margin-bottom: 6px">YOUR REQUEST</div>
+                    <div class="row" style="gap: 4px">
+                      <i style="flex: 1; height: 5px; border-radius: 3px; background: #121212"></i>
+                      <i style="flex: 1; height: 5px; border-radius: 3px; background: #121212"></i>
+                      <i style="flex: 1; height: 5px; border-radius: 3px; background: #121212"></i>
+                      <i style="flex: 1; height: 5px; border-radius: 3px; background: var(--lime)"></i>
+                      <i style="flex: 1; height: 5px; border-radius: 3px; background: #e3e3e3"></i>
+                    </div>
+                    <div style="font-size: 12px; margin-top: 6px"><b>Waiting for a part</b> · fix expected Mon 08:00</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- building twin -->
+            <div class="m" style="background: #121216; border: 1px solid #23232a; border-radius: 20px; padding: 16px; position: relative">
+              <div class="row" style="justify-content: space-between">
+                <div class="eyebrow" style="color: #8b8b93">Building twin · Lindenhofer Str. 38</div>
+                <div class="row">
+                  <span class="chip" style="background: #1d1d22; color: #c4c4c9">Flats</span>
+                  <span class="chip" style="background: #2a2140; color: #c9b2f0">Cases</span>
+                  <span class="chip" style="background: #1d1d22; color: #c4c4c9">Locks</span>
+                  <span class="chip" style="background: #1d1d22; color: #c4c4c9">Jobs</span>
+                </div>
+              </div>
+              <svg class="twin" viewBox="0 0 640 470" style="width: 100%; margin-top: 6px">
+                <defs>
+                  <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#1e1e25" /><stop offset="1" stop-color="#16161b" />
+                  </linearGradient>
+                </defs>
+                <!-- ground -->
+                <path d="M30 420 L610 420" stroke="#2c2c34" />
+                <!-- rear building -->
+                <path d="M400 150 L560 150 L590 128 L430 128 Z" fill="#1a1a20" stroke="#2c2c34" />
+                <rect x="400" y="150" width="160" height="270" fill="url(#wall)" stroke="#2c2c34" />
+                <path d="M560 150 L590 128 L590 398 L560 420 Z" fill="#131317" stroke="#2c2c34" />
+                <text x="412" y="172" fill="#6b6b75" font-size="10">HINTERHAUS</text>
+                <g fill="#23232b">
+                  <rect x="418" y="190" width="56" height="40" rx="4" /><rect x="486" y="190" width="56" height="40" rx="4" />
+                  <rect x="418" y="250" width="56" height="40" rx="4" /><rect x="486" y="250" width="56" height="40" rx="4" />
+                  <rect x="418" y="310" width="56" height="40" rx="4" /><rect x="486" y="310" width="56" height="40" rx="4" />
+                </g>
+                <!-- courtyard gate -->
+                <rect x="352" y="360" width="40" height="60" rx="3" fill="#1a1a20" stroke="#2c2c34" />
+                <text x="345" y="352" fill="#6b6b75" font-size="9">GATE</text>
+                <circle cx="372" cy="390" r="4" fill="#18a058" />
+                <!-- front building -->
+                <path d="M70 90 L330 90 L360 66 L100 66 Z" fill="#1c1c23" stroke="#3a3a44" />
+                <rect x="70" y="90" width="260" height="330" fill="url(#wall)" stroke="#3a3a44" />
+                <path d="M330 90 L360 66 L360 398 L330 420 Z" fill="#141418" stroke="#3a3a44" />
+                <text x="82" y="110" fill="#8b8b93" font-size="10">VORDERHAUS</text>
+                <!-- building incident outline -->
+                <rect x="58" y="78" width="314" height="356" rx="14" fill="none" stroke="#e69a0e" stroke-dasharray="6 6" />
+                <rect x="58" y="440" width="252" height="22" rx="6" fill="#36290d" />
+                <text x="68" y="455" fill="#f5c264" font-size="10">BUILDING CASE · central heating maintenance</text>
+                <!-- floor 3: Loft 31 (needs human) -->
+                <rect x="90" y="128" width="220" height="62" rx="8" fill="#3a1618" stroke="#e5484d" />
+                <circle class="halo" cx="292" cy="146" r="10" fill="#e5484d" />
+                <circle cx="292" cy="146" r="5" fill="#e5484d" />
+                <text x="102" y="152" fill="#ffd0d1" font-size="12" font-weight="600">Loft 31 · Anna</text>
+                <text x="102" y="172" fill="#ff9a9d" font-size="10">F.28 · repeat failure · child 2y</text>
+                <!-- floor 2: Balcony 21 (waiting) -->
+                <rect x="90" y="208" width="220" height="62" rx="8" fill="#36290d" stroke="#e69a0e" />
+                <circle cx="292" cy="226" r="5" fill="#e69a0e" />
+                <text x="102" y="232" fill="#ffe2a8" font-size="12" font-weight="600">Balcony 21 · Sarah</text>
+                <text x="102" y="252" fill="#f5c264" font-size="10">cold shower · waiting Hausverw.</text>
+                <!-- floor 1: Studio 11 (prevented) -->
+                <rect x="90" y="288" width="220" height="62" rx="8" fill="#0f2d1d" stroke="#18a058" />
+                <circle cx="292" cy="306" r="5" fill="#18a058" />
+                <text x="102" y="312" fill="#b9f0cf" font-size="12" font-weight="600">Studio 11 · Daniel 23:40</text>
+                <text x="102" y="332" fill="#6fd39b" font-size="10">lock 9% → batteries new 15:00</text>
+                <!-- ground floor -->
+                <rect x="90" y="368" width="100" height="52" rx="6" fill="#23232b" />
+                <rect x="210" y="368" width="100" height="52" rx="6" fill="#23232b" />
+                <!-- link lines from evidence -->
+                <path d="M372 146 C 420 120, 470 100, 520 96" stroke="#9f6ad5" stroke-dasharray="3 4" fill="none" />
+                <rect x="470" y="70" width="150" height="40" rx="8" fill="#241a36" stroke="#6d3fc0" />
+                <text x="480" y="87" fill="#c9b2f0" font-size="9.5">EVIDENCE · email 20 Nov</text>
+                <text x="480" y="101" fill="#e6dcf8" font-size="9.5">“Wartung Heizung VH”</text>
+              </svg>
+            </div>
+
+            <!-- case thread -->
+            <div class="m" style="background: #121216; border: 1px solid #23232a; border-radius: 20px; padding: 16px">
+              <div class="row" style="justify-content: space-between">
+                <div class="eyebrow" style="color: #8b8b93">Case thread · Loft 31 heating</div>
+                <div class="ring" style="--p: 72; --c: var(--red)" data-t="P1"></div>
+              </div>
+              <div class="row" style="margin: 10px 0 4px; flex-wrap: wrap">
+                <span class="scope" style="border-color: #3a3a44; color: #c4c4c9">Building</span>
+                <span class="chip" style="background: #1d2a48; color: #9fbaf7">Owner: Guest Communication</span>
+              </div>
+              <div style="font-size: 12.5px; color: #c4c4c9">
+                <div class="ev" style="border-color: #23232a"><time>10:00</time><div><span class="chip ai" style="background: #241a36">Poppy</span> found the repeat failure (10–14 Nov) and the boiler offer. <span class="why">why · job notes</span></div></div>
+                <div class="ev" style="border-color: #23232a"><time>10:21</time><div>Anna asked for news. Poppy answered in 4 s and ordered a 2nd heater. <span class="why">why · rule 7.1</span></div></div>
+                <div class="ev" style="border-color: #23232a"><time>11:40</time><div><span class="chip red" style="background: #3a1618">Lena approved</span> technician today 16:00 (+€180). Toddler at 15 °C beats waiting.</div></div>
+                <div class="ev" style="border-color: #23232a"><time>12:10</time><div>Owner out of office until Mon. <span class="chip amber" style="background: #36290d">Owner consent job → Property Mgmt</span></div></div>
+                <div class="ev" style="border-color: #23232a"><time>16:45</time><div><b style="color: #fff">Technician: part arrives Monday.</b> Poppy rewrote the ETA, held Balcony 21 for a move, drafted compensation within limits.</div></div>
+                <div class="ev future" style="border-color: #23232a"><time>17:10</time><div>If Anna asks to move: offer the held flat (same building first). <span class="why">why · rule 10.3</span></div></div>
+                <div class="ev future" style="border-color: #23232a"><time>Mon 08:00</time><div>Technician fixes. Case closes only when Anna confirms warm.</div></div>
+              </div>
+              <div style="margin-top: 12px; padding: 10px; border-radius: 12px; background: #1d1d22">
+                <div class="eyebrow" style="color: #8b8b93">Close when</div>
+                <div class="row" style="margin-top: 6px; font-size: 12.5px"><span style="color: var(--amber)">○</span> fixed (Mon 08:00) <span style="color: var(--green); margin-left: 12px">●</span> guest told</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- scrubber -->
+          <div class="m" style="margin-top: 22px; position: relative">
+            <div class="row" style="justify-content: space-between">
+              <div class="eyebrow" style="color: #8b8b93">Replay · drag to move time, events fire as they did</div>
+              <div class="row"><span class="btn" style="background: #1d1d22; color: #fff; border-color: #2c2c34">◀◀</span><span class="btn lime">▶ Play 60×</span><span class="btn" style="background: #1d1d22; color: #fff; border-color: #2c2c34">God mode ⌘⇧G</span></div>
+            </div>
+            <div class="scrub" style="margin-top: 8px">
+              <div class="track"></div>
+              <div class="fill" style="width: 58%"></div>
+              <div class="tick" style="left: 0%"><span style="left: 0">10:00</span></div>
+              <div class="tick" style="left: 6%"><span>10:20 Anna</span></div>
+              <div class="tick" style="left: 13%"><span>11:40 tech call</span></div>
+              <div class="tick" style="left: 26%"><span>13:30 hotel?</span></div>
+              <div class="tick" style="left: 42%"><span>15:00 battery ✓</span></div>
+              <div class="tick" style="left: 58%; background: var(--lime)"><span style="color: var(--lime)">16:45 part Mon</span></div>
+              <div class="tick" style="left: 70%"><span>18:30 lock 5%</span></div>
+              <div class="tick" style="left: 86%"><span>23:40 Daniel</span></div>
+              <div class="tick" style="left: 99%"><span>00:40</span></div>
+              <div class="knob" style="left: 58%"></div>
+            </div>
+          </div>
+        </div>
+        <div class="note m" style="left: 1230px; top: 905px">
+          <b>Stage tip</b>Projector: this screen full width. Presenter drives the scrubber, a teammate plays Anna on a real phone.
+        </div>
+      </section>
+
+      <!-- =============================================================== 2. OPS A -->
+      <section class="screen" id="s-opsA" data-title="2 · Ops A Mission Control">
+        <div class="sec-title"><span class="alt">A</span><h2>Mission Control</h2><span class="mut">Space first. For Property Management and the team lead.</span></div>
+        <div style="display: grid; grid-template-columns: 210px 1fr 420px; gap: 16px">
+          <div class="m card" style="padding: 12px">
+            <div class="logo" style="margin: 4px 6px 14px"><i></i>Poppy</div>
+            <div class="stack" style="gap: 2px; font-weight: 500">
+              <div style="padding: 8px 10px; border-radius: 10px; background: var(--ink); color: var(--card)">Today</div>
+              <div style="padding: 8px 10px">Cases <span class="chip red" style="float: right">3</span></div>
+              <div style="padding: 8px 10px">Jobs <span class="chip" style="float: right">7</span></div>
+              <div style="padding: 8px 10px">Buildings</div>
+              <div style="padding: 8px 10px">Calendar</div>
+              <div style="padding: 8px 10px">Playbook <span class="chip ai" style="float: right">2 new</span></div>
+              <div style="padding: 8px 10px">Insights</div>
+            </div>
+            <div class="eyebrow" style="margin: 18px 8px 6px">Properties</div>
+            <div class="stack" style="gap: 2px; font-size: 13px">
+              <div style="padding: 6px 10px"><span class="dot" style="color: var(--red)"></span> Lindenhof</div>
+              <div style="padding: 6px 10px"><span class="dot" style="color: var(--amber)"></span> Kanalblick</div>
+              <div style="padding: 6px 10px"><span class="dot" style="color: var(--green)"></span> Spreeufer</div>
+              <div style="padding: 6px 10px"><span class="dot" style="color: var(--amber)"></span> Wien Top 3–12</div>
+            </div>
+          </div>
+          <div class="stack" style="gap: 16px">
+            <div class="m card row" style="justify-content: space-between; background: var(--ink); color: var(--card)">
+              <div class="row" style="gap: 10px; flex-wrap: wrap"><b style="font: 600 15px var(--display); white-space: nowrap">3 things need you</b>
+                <span class="chip red">Approve €180 call-out · Loft 31</span>
+                <span class="chip amber">Owner consent · boiler offer</span>
+                <span class="chip amber">Double booking · Kanalblick 1.2 · 3–6 vs 4–7 Dec</span></div>
+              <span class="mono" style="color: var(--lime)">⌘K</span>
+            </div>
+            <div class="m card" style="padding: 0; overflow: hidden">
+              <div class="row" style="justify-content: space-between; padding: 14px 16px">
+                <div><div class="eyebrow">Lindenhof · Lindenhofer Str. 38</div><h3 style="margin-top: 2px">Vorderhaus: 1 building case, 3 flats affected</h3></div>
+                <div class="row"><span class="chip">Elevation</span><span class="chip blue">Floor plan</span><span class="chip">Map</span></div>
+              </div>
+              <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; padding: 0 16px 16px">
+                <div style="border: 1.5px solid var(--red); background: var(--red-soft); border-radius: 12px; padding: 12px">
+                  <div class="row" style="justify-content: space-between"><b>Loft 31</b><div class="ring" style="--p: 72; --c: var(--red)" data-t="1h"></div></div>
+                  <p style="font-size: 12px; margin-top: 6px">No heating F.28, repeat. Anna + child 2y.</p>
+                  <div class="row" style="margin-top: 8px"><span class="av" style="background: var(--blue)">GC</span><span class="chip red">needs you</span></div>
+                </div>
+                <div style="border: 1.5px solid var(--amber); background: var(--amber-soft); border-radius: 12px; padding: 12px">
+                  <div class="row" style="justify-content: space-between"><b>Balcony 21</b><div class="ring" style="--p: 40; --c: var(--amber)" data-t="2h"></div></div>
+                  <p style="font-size: 12px; margin-top: 6px">Cold shower. Heating works announced 20 Nov.</p>
+                  <div class="row" style="margin-top: 8px"><span class="av" style="background: var(--blue)">GC</span><span class="chip amber">waiting · Hausverwaltung</span></div>
+                </div>
+                <div style="border: 1.5px solid var(--green); background: var(--green-soft); border-radius: 12px; padding: 12px">
+                  <div class="row" style="justify-content: space-between"><b>Studio 11</b><span class="stamp" style="font-size: 9px">PREVENTED</span></div>
+                  <p style="font-size: 12px; margin-top: 6px">Lock 9%, arrival 23:40. Batteries swapped 15:00.</p>
+                  <div class="row" style="margin-top: 8px"><span class="av" style="background: #8a6">CC</span><span class="chip green">done</span></div>
+                </div>
+                <div style="border: 1px solid var(--line); border-radius: 12px; padding: 12px">
+                  <b>Garage</b><p class="mut" style="font-size: 12px; margin-top: 6px">No cases. Gate pin pad online.</p>
+                </div>
+              </div>
+            </div>
+            <div class="m card">
+              <div class="row" style="justify-content: space-between"><div class="eyebrow">Jobs by team</div><span class="mut" style="font-size: 12px">drag to reassign · exactly one owner</span></div>
+              <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 10px; font-size: 12.5px">
+                <div><b>Property Mgmt DE</b><div class="card" style="box-shadow: none; border: 1px solid var(--line); padding: 10px; margin-top: 6px">Owner consent: boiler offer <span class="chip amber" style="margin-top: 6px">owner away → Mon</span></div></div>
+                <div><b>Haustechnik Kowalczyk</b><div class="card" style="box-shadow: none; border: 1px solid var(--line); padding: 10px; margin-top: 6px">Loft 31 boiler, today 16:00 <span class="chip blue" style="margin-top: 6px">on the way</span></div></div>
+                <div><b>CleanCrew</b><div class="card" style="box-shadow: none; border: 1px solid var(--line); padding: 10px; margin-top: 6px">2nd heater to Loft 31 by 12:30 <span class="chip green" style="margin-top: 6px">done 12:18</span></div></div>
+                <div><b>Hausverwaltung (ext.)</b><div class="card" style="box-shadow: none; border: 1px solid var(--line); padding: 10px; margin-top: 6px">Central heating VH, called 10:05, 10:20 <span class="chip red" style="margin-top: 6px">no answer · call again 10:35</span></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="m card">
+            <div class="row" style="justify-content: space-between"><span class="scope">Building</span><span class="chip">Lens: Property Mgmt ▾</span></div>
+            <h3 style="margin: 10px 0 4px">Heating · Lindenhof Vorderhaus</h3>
+            <p class="mut" style="font-size: 12.5px">case-ab1fb137 · opened 10:00 by Poppy · owner Guest Communication</p>
+            <div class="card" style="box-shadow: none; background: var(--violet-soft); margin-top: 12px">
+              <div class="eyebrow" style="color: var(--violet)">Next move · Poppy proposes</div>
+              <p style="margin-top: 6px; font-weight: 600">Book Kowalczyk today 16:00 (+€180 weekend call-out)</p>
+              <p style="font-size: 12.5px; margin-top: 4px; color: var(--ink2)">Child 2y, 15 °C in the flat, guest stays until Tue. Monday 08:00 means 2 cold nights.</p>
+              <div class="row" style="margin-top: 10px"><button class="btn ai">Approve</button><button class="btn">Monday instead</button><span class="why">why · rule 7.3 + budget</span></div>
+            </div>
+            <div class="eyebrow" style="margin-top: 16px">Evidence</div>
+            <div class="stack" style="margin-top: 8px; font-size: 12.5px">
+              <div class="row" style="align-items: flex-start"><span class="chip">job notes</span><span>14 Nov: “ignition electrode dirty, boiler from 2009, recommend replacing”</span></div>
+              <div class="row" style="align-items: flex-start"><span class="chip">email</span><span>Kowalczyk offer: Vaillant ecoTEC replacement, pending owner</span></div>
+              <div class="row" style="align-items: flex-start"><span class="chip">email 20 Nov</span><span>Hausverwaltung: “Wartungsarbeiten Heizung Vorderhaus”</span></div>
+              <div class="row" style="align-items: flex-start"><span class="chip red">conflict</span><span>Auto-reply said “reset the boiler”. Repeat failure: reset is not a fix.</span></div>
+            </div>
+            <div class="eyebrow" style="margin-top: 16px">What the guest sees</div>
+            <div style="margin-top: 8px; border-radius: 12px; background: var(--lime); color: #121212; padding: 10px; font-size: 12.5px">
+              “A technician comes today at 16:00. A second heater arrives by 12:30. Next update from us by 16:30.”
+            </div>
+          </div>
+        </div>
+        <div class="note m" style="left: 610px; top: 690px"><b>Why A</b>Strongest wow + building-wide incidents are obvious. Risk: less useful for the desk agent’s minute-to-minute work.</div>
+      </section>
+
+      <!-- =============================================================== 3. OPS B -->
+      <section class="screen" id="s-opsB" data-title="3 · Ops B Inbox + Copilot">
+        <div class="sec-title"><span class="alt">B</span><h2>Inbox + Copilot</h2><span class="mut">Conversation first. For Guest Communication (Lena) and the night phone.</span></div>
+        <div style="display: grid; grid-template-columns: 320px 1fr 400px; gap: 16px; height: 760px">
+          <div class="m card" style="padding: 0; overflow: hidden">
+            <div style="padding: 12px; border-bottom: 1px solid var(--line2)">
+              <div class="row"><span class="chip red">Needs you 2</span><span class="chip ai">Poppy handling 6</span><span class="chip amber">Waiting 3</span></div>
+            </div>
+            <div style="padding: 12px; border-bottom: 1px solid var(--line2); background: var(--red-soft)">
+              <div class="row" style="justify-content: space-between"><b>Anna Zielińska</b><div class="ring" style="--p: 72; --c: var(--red)" data-t="P1"></div></div>
+              <div class="mut" style="font-size: 12px">Loft 31 · heating · repeat</div>
+              <div style="font-size: 12.5px; margin-top: 4px">“So we will be cold until Monday??”</div>
+            </div>
+            <div style="padding: 12px; border-bottom: 1px solid var(--line2)">
+              <div class="row" style="justify-content: space-between"><b>Henrik Lund</b><span class="chip ai">Poppy</span></div>
+              <div class="mut" style="font-size: 12px">Kanalblick 1.2 · internet · call 14:00</div>
+              <div style="font-size: 12.5px; margin-top: 4px">Fiber outage 12047, fixed 13:00 (lookup)</div>
+            </div>
+            <div style="padding: 12px; border-bottom: 1px solid var(--line2)">
+              <div class="row" style="justify-content: space-between"><b>Sarah Whitfield</b><span class="chip amber">waiting</span></div>
+              <div class="mut" style="font-size: 12px">Balcony 21 · hot water · building</div>
+            </div>
+            <div style="padding: 12px; border-bottom: 1px solid var(--line2)">
+              <div class="row" style="justify-content: space-between"><b>Familie Gruber</b><span class="chip red">needs you</span></div>
+              <div class="mut" style="font-size: 12px">Wien Top 7 · late out 13:00 vs early in 09:00</div>
+            </div>
+            <div style="padding: 12px; border-bottom: 1px solid var(--line2)">
+              <div class="row" style="justify-content: space-between"><b>Giulia Romano</b><span class="chip ai">Poppy · IT</span></div>
+              <div class="mut" style="font-size: 12px">Top 12 · travel cot, parking, 01:00 arrival</div>
+            </div>
+          </div>
+          <div class="m card" style="display: flex; flex-direction: column">
+            <div class="row" style="justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid var(--line2)">
+              <div><b>Anna Zielińska</b> <span class="mut">· Loft 31 · until Tue 1 Dec · DE/EN · 2 adults, 1 child</span></div>
+              <div class="row"><span class="chip">Airbnb</span><button class="btn">Take over</button></div>
+            </div>
+            <div class="stack" style="flex: 1; padding: 14px 0; align-content: start; font-size: 13px">
+              <div class="bubble them" style="max-width: 70%">Any news? It is getting colder. The heater only warms the living room.</div>
+              <div class="row mut" style="font-size: 12px"><span class="chip ai">Poppy</span>Created job · CleanCrew · 2nd heater by 12:30 <span class="why">rule 7.1</span></div>
+              <div class="bubble me" style="max-width: 70%; background: var(--violet)">A technician is booked for today 16:00, and a second heater for the bedroom arrives by 12:30.</div>
+              <div class="bubble them" style="max-width: 70%">Our son has a runny nose now. Can you book us a hotel for tonight? We would pay later if you do not.</div>
+              <div class="row" style="font-size: 12px; color: var(--red)"><span class="chip red">gate</span>Hotel booking = money above limit → needs Guest Experience</div>
+              <div class="bubble them" style="max-width: 70%">So we will be cold until Monday?? We want to move or get money back.</div>
+              <div class="card" style="box-shadow: none; border: 1px dashed var(--violet); background: var(--violet-soft)">
+                <div class="row" style="justify-content: space-between"><span class="eyebrow" style="color: var(--violet)">Draft · Poppy</span><span class="mono mut">sent in 0 s if you press R</span></div>
+                <p style="margin-top: 6px">I am really sorry, Anna. The part only arrives Monday. I have held a warm flat in the same building for you tonight, or we refund the cold nights. Which do you prefer?</p>
+              </div>
+            </div>
+            <div class="row" style="border-top: 1px solid var(--line2); padding-top: 10px">
+              <div style="flex: 1; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px" class="mut">Reply, or / for a playbook step…</div>
+              <button class="btn">Mic</button><button class="btn pri">Send</button>
+            </div>
+          </div>
+          <div class="m card" style="overflow: auto">
+            <div class="eyebrow">Copilot</div>
+            <p style="margin-top: 6px; font-size: 13px"><b>Summary.</b> Boiler F.28 again (same as 10–14 Nov). Technician came, part Monday. Guest wants a move or a refund. Child unwell.</p>
+            <div class="eyebrow" style="margin-top: 14px">Next best action</div>
+            <div class="stack" style="margin-top: 8px">
+              <button class="btn ai" style="text-align: left">Offer move to Balcony 21 (held until 18:00) <span class="why" style="color: #fff; border-color: #fff8">10.3</span></button>
+              <button class="btn" style="text-align: left">Offer refund of 2 nights · €312 · within your limit</button>
+              <button class="btn" style="text-align: left">Ask Guest Experience: hotel tonight</button>
+            </div>
+            <div class="eyebrow" style="margin-top: 14px">Compare</div>
+            <table class="lens" style="margin-top: 6px">
+              <tr><th></th><th>Move</th><th>Refund</th></tr>
+              <tr><td>Guest warm tonight</td><td>yes</td><td>no</td></tr>
+              <tr><td>Cost</td><td>€0 (empty flat)</td><td>€312</td></tr>
+              <tr><td>Cleanings to fix</td><td>2 · Central Ops</td><td>0</td></tr>
+            </table>
+            <div class="eyebrow" style="margin-top: 14px">Live call · Gradium</div>
+            <div class="card" style="box-shadow: none; border: 1px solid var(--line); margin-top: 8px">
+              <div class="row"><div class="wave"><i style="height: 12px"></i><i style="height: 24px; animation-delay: 0.1s"></i><i style="height: 18px; animation-delay: 0.2s"></i><i style="height: 28px; animation-delay: 0.3s"></i><i style="height: 14px; animation-delay: 0.4s"></i><i style="height: 22px; animation-delay: 0.5s"></i></div><span class="mono mut">00:42 · DE</span></div>
+              <p style="font-size: 12.5px; margin-top: 6px">“…unser Sohn hat jetzt Schnupfen…”</p>
+              <div style="margin-top: 8px; font-size: 11.5px" class="mut">speech→text 1.9 s · brain 21.6 s (investigator 14.1) · text→speech 0.3 s first audio</div>
+            </div>
+            <div class="eyebrow" style="margin-top: 14px">Facts</div>
+            <div class="stack" style="margin-top: 6px; font-size: 12.5px; gap: 4px">
+              <div class="row" style="justify-content: space-between"><span class="mut">Checks out</span><b>Tue 1 Dec 11:00</b></div>
+              <div class="row" style="justify-content: space-between"><span class="mut">Indoor</span><b>15 °C</b></div>
+              <div class="row" style="justify-content: space-between"><span class="mut">Sentiment</span><b style="color: var(--red)">falling ↘</b></div>
+            </div>
+          </div>
+        </div>
+        <div class="note m pink" style="left: 1100px; top: 905px"><b>Why B</b>What Lena uses 8 hours a day. Proven pattern (Front, Intercom). Less wow on stage.</div>
+      </section>
+
+      <!-- =============================================================== 4. OPS C -->
+      <section class="screen" id="s-opsC" data-title="4 · Ops C Case Story">
+        <div class="sec-title"><span class="alt">C</span><h2>Case Story</h2><span class="mut">Time first. Every team is a lane, the case travels between them. For leads, handovers and judges.</span></div>
+        <div class="m card" style="padding: 18px">
+          <div class="row" style="justify-content: space-between">
+            <div><span class="scope">Building</span> <b style="font: 600 18px var(--display); margin-left: 6px">Heating · Lindenhof Vorderhaus</b> <span class="mut">· case-ab1fb137</span></div>
+            <div class="row"><span class="chip">Sat 09:00</span><span class="mut">→</span><span class="chip">Mon 09:00</span><span class="chip ai">Show future</span><span class="chip">Show why</span></div>
+          </div>
+          <div class="lanes" style="margin-top: 14px">
+            <div></div>
+            <div style="position: relative; height: 22px; font: 500 10.5px var(--mono); color: var(--mut)">
+              <span style="position: absolute; left: 2%">09:00</span><span style="position: absolute; left: 14%">10:00</span><span style="position: absolute; left: 26%">12:00</span><span style="position: absolute; left: 44%">16:00</span><span style="position: absolute; left: 56%">18:00</span><span style="position: absolute; left: 70%">23:00</span><span style="position: absolute; left: 92%">Mon 08:00</span>
+            </div>
+            <div class="lane-l"><span class="chip lime">Guest</span>Anna</div>
+            <div class="lane-r"><div class="node" style="left: 4%">F.28 again</div><div class="node" style="left: 18%">“any news?”</div><div class="node" style="left: 34%">child unwell</div><div class="node red ghost" style="left: 63%">17:10 move or money?</div><div class="node ghost" style="left: 94%">“warm ✓”</div></div>
+            <div class="lane-l"><span class="av" style="background: var(--violet)">P</span>Poppy</div>
+            <div class="lane-r"><div class="node ai" style="left: 12%">found repeat</div><div class="node ai" style="left: 20.5%">reply 4 s</div><div class="node ai" style="left: 48%">rewrite ETA, hold flat</div><div class="node ai ghost" style="left: 66%">update by 18:30</div></div>
+            <div class="lane-l"><span class="av" style="background: var(--blue)">GC</span>Guest Comm <span class="chip" style="font-size: 10px">owner</span></div>
+            <div class="lane-r" style="background: color-mix(in srgb, var(--blue) 5%, transparent)"><div class="node" style="left: 6%">Lena: heater tip</div><div class="node red" style="left: 23%">approve €180</div><div class="node ghost" style="left: 61%">offer move</div></div>
+            <div class="lane-l"><span class="av" style="background: #8a6">CC</span>CleanCrew</div>
+            <div class="lane-r"><div class="node green" style="left: 28%">heater 12:18 ✓</div><div class="node green" style="left: 40%">battery Studio 11 ✓</div></div>
+            <div class="lane-l"><span class="av" style="background: #c75">K</span>Technician</div>
+            <div class="lane-r"><div class="node" style="left: 23%">call 11:40</div><div class="node" style="left: 40%">on site 16:00</div><div class="node red" style="left: 49%">16:45 part Monday</div><div class="node ghost" style="left: 92%">fix 08:00</div></div>
+            <div class="lane-l"><span class="av" style="background: #556">PM</span>Property Mgmt</div>
+            <div class="lane-r"><div class="node" style="left: 30%">owner consent job</div><div class="node ghost" style="left: 88%">call Frau Weiß</div></div>
+            <div class="lane-l"><span class="av" style="background: #999">O</span>Owner</div>
+            <div class="lane-r"><div class="node" style="left: 31%">out of office</div><div class="node ghost" style="left: 96%">decides boiler</div></div>
+          </div>
+          <div style="position: relative; height: 0">
+            <div style="position: absolute; left: calc(170px + (100% - 170px) * 0.555); top: -440px; height: 440px; width: 2px; background: var(--violet)"></div>
+            <span class="chip ai" style="position: absolute; left: calc(170px + (100% - 170px) * 0.555 - 34px); top: -462px">NOW 16:45</span>
+          </div>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-top: 16px">
+          <div class="m card"><div class="eyebrow">Why did the case change at 16:45?</div><p style="margin-top: 6px; font-size: 13px">Technician note → part Monday → ETA moved from today to Mon 08:00 → rule 10.2 “fixable in 1–3 h?” no → move check → Balcony 21 held → guest offer drafted.</p></div>
+          <div class="m card"><div class="eyebrow">Promises</div><div class="stack" style="margin-top: 6px; font-size: 13px"><div class="row"><span class="chip green">kept</span>2nd heater by 12:30</div><div class="row"><span class="chip amber">due 18:30</span>next update to Anna</div><div class="row"><span class="chip">Mon</span>call owner about boiler</div></div></div>
+          <div class="m card"><div class="eyebrow">Handover note (auto, for the night phone)</div><p style="margin-top: 6px; font-size: 13px">Anna offered move to Balcony 21, waiting for answer. Building heating: Hausverwaltung unreachable, call again at 19:00. Daniel 23:40: lock fine (batteries 15:00), key box code ready.</p></div>
+        </div>
+        <div class="note m blue" style="left: 1230px; top: 830px"><b>Why C</b>Explains handoffs and “who still has to do what” better than anything. Great for judges and the case detail page.</div>
+      </section>
+
+      <!-- =============================================================== 5. GUEST -->
+      <section class="screen" id="s-guest" data-title="5 · Guest journey">
+        <div class="sec-title"><h2>The guest world</h2><span class="mut">Inside Arbio’s reservation page. Lime, warm, no ops words. Same tokens as Arbio’s own reservation page (tab 6). Today 5 of their 8 report categories end in “please contact us”: we remove the dead end.</span></div>
+        <div class="row" style="gap: 28px; align-items: flex-start">
+          <div class="m">
+            <div class="eyebrow" style="margin-bottom: 8px">1 · Report an issue</div>
+            <div class="phone"><div class="scr ark"><div class="notch"></div>
+              <div class="top"><span class="eb">Report issue</span><div style="font: 400 22px var(--display); letter-spacing: -0.04em; margin-top: 6px">Select issue category</div></div>
+              <div style="display: grid; gap: 6px; padding: 0 14px"><div class="choice" style="padding: 8px 11px; font-size: 12.5px">Cleaning<span class="tag" style="background: #ddf299; color: #121212">case</span></div><div class="choice on" style="padding: 8px 11px; font-size: 12.5px">Maintenance<span class="tag" style="background: #ddf299; color: #121212">case</span></div><div class="choice" style="padding: 8px 11px; font-size: 12.5px">Access<span class="tag" style="background: #f1eafc; color: #6d3fc0">now solved</span></div><div class="choice" style="padding: 8px 11px; font-size: 12.5px">Noise & Environment<span class="tag" style="background: #f1eafc; color: #6d3fc0">now solved</span></div><div class="choice" style="padding: 8px 11px; font-size: 12.5px">Payment<span class="tag" style="background: #f1eafc; color: #6d3fc0">now solved</span></div><div class="choice" style="padding: 8px 11px; font-size: 12.5px">Safety & Security<span class="tag" style="background: #f1eafc; color: #6d3fc0">now solved</span></div><div class="choice" style="padding: 8px 11px; font-size: 12.5px">Miscellaneous Requests<span class="tag" style="background: #f1eafc; color: #6d3fc0">now solved</span></div><div class="choice" style="padding: 8px 11px; font-size: 12.5px">Amenities<span class="tag" style="background: #f1eafc; color: #6d3fc0">now solved</span></div></div>
+              <div style="margin: auto 14px 18px; background: #121212; color: #fff; border-radius: 18px; padding: 14px; display: flex; align-items: center; gap: 10px">
+                <span style="width: 34px; height: 34px; border-radius: 50%; background: var(--violet); display: grid; place-items: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><div><b style="font-size: 13px">Just tell us</b><div style="font-size: 11px; opacity: 0.7">Talk or type, any language</div></div>
+              </div>
+            </div></div>
+          </div>
+          <div class="m">
+            <div class="eyebrow" style="margin-bottom: 8px">2 · Talk to Poppy</div>
+            <div class="phone"><div class="scr ark"><div class="notch"></div>
+              <div class="top" style="text-align: center"><div style="font-size: 12px; color: #939393">Listening · Deutsch</div></div>
+              <div style="display: grid; place-items: center; padding: 16px 0">
+                <div style="width: 130px; height: 130px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #b892ee, var(--violet) 60%, #3b1f73); box-shadow: 0 0 0 14px #f1eafc, 0 0 0 28px #f8f4fd"></div>
+              </div>
+              <div style="padding: 0 18px; text-align: center; font: 500 15px var(--display)">“Die Heizung ist wieder aus und unser Sohn ist erkältet.”</div>
+              <div style="margin: 18px 14px 0; background: #f6f3fb; border-radius: 14px; padding: 12px; font-size: 12px">
+                <div style="font: 600 10.5px var(--mono); color: var(--violet); margin-bottom: 6px">POPPY IS ON IT</div>
+                <div>✓ Found your booking</div><div>✓ Same problem as two weeks ago, noted</div><div>✓ Technician booked today 16:00</div><div style="color: var(--violet)">● Arranging a second heater…</div>
+              </div>
+              <div style="margin: auto 14px 18px; font-size: 11px; color: #939393; text-align: center">Talk over me anytime · tap to type</div>
+            </div></div>
+          </div>
+          <div class="m">
+            <div class="eyebrow" style="margin-bottom: 8px">3 · Live tracker</div>
+            <div class="phone"><div class="scr ark"><div class="notch"></div>
+              <div class="top"><div style="font-size: 12px; color: #939393">Your request</div><div style="font: 400 26px var(--display); line-height: 1.05; letter-spacing: -0.04em; margin-top: 2px">Heating fixed<br />by Mon 08:00</div></div>
+              <div style="padding: 4px 18px" class="tracker">
+                <div class="st done"><div class="b">✓</div><div><b style="font-size: 13px">We got it</b><div style="font-size: 11.5px; color: #939393">Sat 10:21</div></div></div>
+                <div class="st done"><div class="b">✓</div><div><b style="font-size: 13px">Second heater delivered</b><div style="font-size: 11.5px; color: #939393">12:18</div></div></div>
+                <div class="st done"><div class="b">✓</div><div><b style="font-size: 13px">Technician visited</b><div style="font-size: 11.5px; color: #939393">16:00 · a part is needed</div></div></div>
+                <div class="st now"><div class="b"></div><div><b style="font-size: 13px">Waiting for the part</b><div style="font-size: 11.5px; color: #939393">arrives Monday morning</div></div></div>
+                <div class="st"><div class="b"></div><div><b style="font-size: 13px; color: #939393">Fixed</b></div></div>
+              </div>
+              <div style="margin: 0 14px; background: var(--lime); border-radius: 16px; padding: 12px; font-size: 12.5px"><b>A warm flat tonight?</b><div style="margin-top: 2px">Same building, ready now. Or a refund for the cold nights.</div><div class="row" style="margin-top: 8px"><span class="btn pri" style="padding: 5px 10px">Move me</span><span class="btn" style="padding: 5px 10px">Refund</span></div></div>
+              <div style="margin: auto 14px 18px; text-align: center; font-size: 12px; text-decoration: underline">It’s still not working</div>
+            </div></div>
+          </div>
+          <div class="m">
+            <div class="eyebrow" style="margin-bottom: 8px">4 · Night: Daniel at the door, 23:47</div>
+            <div class="phone"><div class="scr ark ark-dark"><div class="notch"></div>
+              <div class="top" style="text-align: center"><div style="font-size: 12px; opacity: 0.6">Poppy guest line · call 00:31</div></div>
+              <div style="display: grid; place-items: center; padding: 10px 0"><div class="wave"><i style="height: 14px; background: var(--lime)"></i><i style="height: 26px; background: var(--lime); animation-delay: 0.1s"></i><i style="height: 18px; background: var(--lime); animation-delay: 0.2s"></i><i style="height: 30px; background: var(--lime); animation-delay: 0.3s"></i><i style="height: 16px; background: var(--lime); animation-delay: 0.4s"></i></div></div>
+              <div style="padding: 0 18px; font: 500 15px/1.35 var(--display); text-align: center">“The key box is in the bike room, left of the gate. I just sent the code to your phone.”</div>
+              <div style="margin: 18px 14px 0; background: #1b1b20; border-radius: 16px; padding: 14px; text-align: center"><div style="font: 600 10.5px var(--mono); opacity: 0.6">KEY BOX CODE</div><div style="font: 700 34px var(--mono); color: var(--lime); letter-spacing: 0.2em">••••</div><div style="font-size: 11px; opacity: 0.6">shown once, after you confirm your name</div></div>
+              <div style="margin: auto 14px 18px; font-size: 11px; opacity: 0.6; text-align: center">Marek (night phone) is listening in and can take over</div>
+            </div></div>
+          </div>
+        </div>
+        <div class="note m" style="left: 1260px; top: 120px"><b>Guest rule</b>Never “please wait” without a time. Every screen shows the next time they hear from us.</div>
+      </section>
+
+      <!-- =============================================================== 6. FIELD -->
+      <section class="screen" id="s-arbio" data-title="6 · Arbio reservation page">
+        <div class="sec-title"><h2>Inside Arbio’s reservation page</h2><span class="mut">Their page, their tokens, their components. Poppy adds one live section and removes the dead end. Violet tags mark what is new.</span></div>
+        <div style="display: grid; grid-template-columns: 860px 1fr; gap: 22px; align-items: start">
+          <div class="m browser">
+            <div class="chrome"><i></i><i></i><i></i><span>arbio.com/reservation/details/rsv-3eeb36b503f1</span></div>
+            <div class="ark" style="padding: 22px 34px 30px">
+              <div class="row" style="justify-content: space-between">
+                <div style="font: 400 24px var(--ark-display); letter-spacing: -0.05em">Arbio</div>
+                <div class="row">
+                  <span style="display: inline-flex; gap: 2px; background: #f3f3f3; border-radius: 99px; padding: 3px"><span style="background: #121212; color: #fff; border-radius: 99px; padding: 2px 8px; font: 500 10px var(--ark-mono)">EN</span><span style="padding: 2px 8px; font: 500 10px var(--ark-mono); color: #939393">DE</span></span>
+                  <span class="pbtn" style="min-height: 2.1rem">Business stays</span>
+                  <span style="width: 32px; height: 32px; border-radius: 50%; background: #ddf299; display: grid; place-items: center; font: 500 10px var(--ark-mono)">AZ</span>
+                </div>
+              </div>
+              <div class="row" style="justify-content: space-between; align-items: flex-end; margin-top: 34px">
+                <div><span class="eb">Your stay</span><h1 style="font-size: 72px; line-height: 0.95; margin-top: 12px">Your Trip</h1></div>
+                <div style="text-align: right"><div style="font-size: 19px; letter-spacing: -0.035em">Lindenhof Loft 31</div><div class="sub">Lindenhofer Str. 38, Berlin, Germany</div></div>
+              </div>
+              <div style="display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--ark-div); border-bottom: 1px solid var(--ark-div); margin-top: 22px">
+                <div style="padding: 16px 0"><div class="lbl">Check-in</div><div style="font-size: 20px; letter-spacing: -0.04em; margin-top: 4px">Thu, Nov 26</div><div class="lbl" style="margin-top: 4px">3pm</div></div>
+                <div style="padding: 16px 20px; border-left: 1px solid var(--ark-div)"><div class="lbl">Check-out</div><div style="font-size: 20px; letter-spacing: -0.04em; margin-top: 4px">Tue, Dec 1</div><div class="lbl" style="margin-top: 4px">11am</div></div>
+              </div>
+
+              <!-- NEW: live request section -->
+              <div class="sec" style="position: relative; margin-top: 22px; background: linear-gradient(180deg, #fbfdf0, #fff 60%); border-radius: 1.25rem; border: 1px solid #e9f3c4">
+                <span class="new-tag" style="top: -10px; right: 18px">New · Poppy</span>
+                <div class="row" style="justify-content: space-between; align-items: flex-start">
+                  <div><div class="lbl ldot">Your request</div><h3 style="font-size: 22px; margin-top: 6px">Heating & hot water</h3><div class="sub">We are on it. Next update from us by 18:30.</div></div>
+                  <div style="text-align: right"><div class="lbl">Fixed by</div><div style="font-size: 22px; letter-spacing: -0.04em">Mon, 08:00</div></div>
+                </div>
+                <div class="steps" style="margin-top: 16px"><i class="done"></i><i class="done"></i><i class="done"></i><i class="now"></i><i></i></div>
+                <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 7px">
+                  <div class="lbl" style="color: #121212">Received<br /><span style="color: #939393">Sat 10:21</span></div>
+                  <div class="lbl" style="color: #121212">2nd heater<br /><span style="color: #939393">12:18</span></div>
+                  <div class="lbl" style="color: #121212">Technician<br /><span style="color: #939393">16:00</span></div>
+                  <div class="lbl" style="color: #121212">Part ordered<br /><span style="color: #939393">arrives Mon</span></div>
+                  <div class="lbl">Fixed</div>
+                </div>
+                <div class="tile" style="margin-top: 16px; display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center">
+                  <div><div style="font-size: 16px; letter-spacing: -0.03em">A warm flat tonight?</div><div class="sub">Same building, ready now. Or we refund the cold nights.</div></div>
+                  <div class="row"><span class="pbtn">Move me</span><span class="pbtn out">Refund</span></div>
+                </div>
+                <div class="row" style="justify-content: space-between; margin-top: 12px"><span class="sub">Talk to us about it: voice or chat, any language</span><span class="pbtn brand" style="min-height: 2.1rem">Talk to us</span></div>
+              </div>
+
+              <div class="sec" style="margin-top: 14px">
+                <div class="lbl ldot">Access</div><div style="font-size: 17px; letter-spacing: -0.03em; margin-top: 4px">Access My Apartment</div><div class="sub">All the information you need to enter</div>
+                <div class="stack" style="margin-top: 14px; gap: 8px"><span class="pbtn">See how to get in</span><span class="pbtn out">Share access instructions via SMS or email</span></div>
+              </div>
+              <div class="sec">
+                <div class="row" style="justify-content: space-between"><div><div class="lbl ldot">Essentials</div><div style="font-size: 17px; letter-spacing: -0.03em; margin-top: 4px">Things To Know</div><div class="sub">Find WiFi details & other information</div></div><span class="sub">⌄</span></div>
+              </div>
+              <div class="sec" style="position: relative">
+                <span class="new-tag" style="top: 14px; right: 26px">Changed</span>
+                <div class="lbl ldot">Support</div><div style="font-size: 17px; letter-spacing: -0.03em; margin-top: 4px">Get Help With Your Stay</div><div class="sub">If you have any troubles, we are here to help</div>
+                <div class="stack" style="margin-top: 14px; gap: 8px">
+                  <div class="choice" style="padding: 14px 16px"><div><div>Talk to us now</div><div class="sub" style="font-weight: 400">Voice or chat, any language, day and night. We fix it or tell you exactly when.</div></div><span class="pbtn brand" style="min-height: 2.1rem">Start</span></div>
+                  <div class="choice" style="padding: 14px 16px"><div><div>Report an issue</div><div class="sub" style="font-weight: 400">Have an issue with your stay? Let us know</div></div><span class="sub">→</span></div>
+                  <div class="choice" style="padding: 14px 16px"><div><div>Frequent asked questions</div><div class="sub" style="font-weight: 400">Have a question? We’ve got you!</div></div><span class="sub">→</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stack" style="gap: 18px">
+            <div class="m card">
+              <div class="eyebrow">Their report flow, kept: category → issue → details</div>
+              <p style="margin-top: 6px; font-size: 13px; color: var(--ink2)">Same three steps and the same eight categories. Two changes: a “just tell us” voice entry on step 1, and every category now leads somewhere.</p>
+              <div class="ark" style="margin-top: 12px; border: 1px solid var(--line); border-radius: 18px; padding: 16px">
+                <h3 style="font-size: 24px">Report Issue</h3>
+                <p class="sub" style="margin: 6px 0 12px">Tell us in your own words, or pick the category that matches.</p>
+                <div class="pbtn" style="min-height: 2.8rem; justify-content: space-between"><span>Talk or type, any language</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ddf299" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg></div>
+                <div class="lbl" style="margin: 14px 0 8px">or select issue category</div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px">
+                  <div class="choice">Cleaning<span class="tag" style="background: #ddf299">case</span></div>
+                  <div class="choice on">Maintenance<span class="tag" style="background: #ddf299">case</span></div>
+                  <div class="choice">Access<span class="tag" style="background: #f1eafc; color: #6d3fc0">was dead end</span></div>
+                  <div class="choice">Noise & Environment<span class="tag" style="background: #f1eafc; color: #6d3fc0">was dead end</span></div>
+                  <div class="choice">Payment<span class="tag" style="background: #f1eafc; color: #6d3fc0">was dead end</span></div>
+                  <div class="choice">Safety & Security<span class="tag" style="background: #f1eafc; color: #6d3fc0">was dead end</span></div>
+                  <div class="choice">Miscellaneous Requests<span class="tag" style="background: #f1eafc; color: #6d3fc0">was dead end</span></div>
+                  <div class="choice">Amenities<span class="tag" style="background: #f3f3f3">partly</span></div>
+                </div>
+                <div class="row" style="margin-top: 14px"><span class="pbtn out" style="flex: 1">Cancel</span><span class="pbtn" style="flex: 1">Continue</span></div>
+              </div>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px">
+              <div class="m card" style="opacity: 0.85">
+                <div class="eyebrow" style="color: var(--red)">Today · after submit</div>
+                <div class="ark" style="margin-top: 10px; border-radius: 14px; border: 1px solid var(--line); padding: 14px">
+                  <h3 style="font-size: 17px">Thank you for reporting your issue!</h3>
+                  <p class="sub" style="margin-top: 6px">We kindly ask you to reach out to us directly. Please contact us via the platform you used to book your stay, or give us a call.</p>
+                </div>
+                <p class="mut" style="font-size: 12px; margin-top: 8px">Access, Noise, Payment, Safety, Requests: the guest is sent away.</p>
+              </div>
+              <div class="m card">
+                <div class="eyebrow" style="color: var(--green)">With Poppy · after submit</div>
+                <div class="ark" style="margin-top: 10px; border-radius: 14px; border: 1px solid var(--line); padding: 14px">
+                  <span class="eb">We’re on it</span>
+                  <h3 style="font-size: 17px; margin-top: 8px">A technician comes today at 16:00</h3>
+                  <div class="steps" style="margin-top: 10px; grid-template-columns: repeat(4, 1fr)"><i class="done"></i><i class="now"></i><i></i><i></i></div>
+                  <p class="sub" style="margin-top: 8px">Next update by 16:30. You can follow it on your reservation page.</p>
+                  <span class="pbtn" style="margin-top: 10px; min-height: 2.1rem">Back to my reservation</span>
+                </div>
+              </div>
+            </div>
+            <div class="m card">
+              <div class="eyebrow">Style rules taken from their page</div>
+              <ul style="margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--ink2)">
+                <li>Neue Haas Grotesk Display, light weight, tight tracking (−0.04em) at large sizes; ABC Monument Grotesk Mono in small caps for labels and buttons.</li>
+                <li>Lime <span class="mono">#DDF299</span> only for highlights: eyebrow pills, section dots, “now” step. Ink <span class="mono">#121212</span>, secondary <span class="mono">#F3F3F3</span>, muted <span class="mono">#939393</span>.</li>
+                <li>Full-width pill buttons, black primary, outline secondary. Cards radius 1.25rem, choices 0.75rem, hairline dividers.</li>
+                <li>Section pattern: lime dot + mono label, title, one muted line. Accordions with a chevron.</li>
+                <li>Light and dark themes, EN/DE switch. Short, friendly, second person.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =============================================================== FIELD -->
+      <section class="screen" id="s-field" data-title="7 · Field & owner">
+        <div class="sec-title"><h2>On the road and at home</h2><span class="mut">Technicians, cleaners, the night phone and owners get one card each: what, where, how to get in, by when, and the one decision.</span></div>
+        <div class="row" style="gap: 28px; align-items: flex-start">
+          <div class="m"><div class="eyebrow" style="margin-bottom: 8px">Technician · Kowalczyk</div>
+            <div class="phone"><div class="scr"><div class="notch"></div>
+              <div class="top"><span class="chip blue">New job · urgent</span><div style="font: 600 18px var(--display); margin-top: 8px">Gas boiler F.28<br />Lindenhof Loft 31</div><div style="font-size: 12px; color: #939393">Lindenhofer Str. 38 · Vorderhaus 3. OG</div></div>
+              <div style="padding: 0 14px; display: grid; gap: 8px; font-size: 12.5px">
+                <div style="background: #fff4e0; border-radius: 12px; padding: 10px"><b>History in this flat</b><div>10–14 Nov: ignition electrode dirty. Boiler 2009. You recommended replacing it.</div></div>
+                <div style="background: #f3f3f3; border-radius: 12px; padding: 10px"><b>Getting in</b><div>Gate + house door + flat: one code, valid 15:30–18:00, sent on accept.</div></div>
+                <div style="background: #f3f3f3; border-radius: 12px; padding: 10px"><b>Budget</b><div>Up to €400 without asking. Above: call Property Mgmt.</div></div>
+                <div style="font-size: 11.5px; color: #939393">Guests are home (child 2y). Please do not promise dates or money to guests.</div>
+              </div>
+              <div style="margin: auto 14px 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px"><span class="btn pri" style="text-align: center">Today 16:00</span><span class="btn" style="text-align: center">Mon 08:00</span></div>
+            </div></div>
+          </div>
+          <div class="m"><div class="eyebrow" style="margin-bottom: 8px">Cleaner · CleanCrew</div>
+            <div class="phone"><div class="scr"><div class="notch"></div>
+              <div class="top"><div style="font: 600 18px var(--display)">Today · 3 stops</div><div style="font-size: 12px; color: #939393">Route optimised · Lindenhof first</div></div>
+              <div style="padding: 0 14px; display: grid; gap: 8px; font-size: 12.5px">
+                <div style="border: 1.5px solid #121212; border-radius: 14px; padding: 10px"><div class="row" style="justify-content: space-between"><b>Loft 31 · bring heater</b><span class="chip red">by 12:30</span></div><div style="color: #6b6b6b">From storage room Hinterhaus. Guests home, ring first.</div></div>
+                <div style="border: 1px solid #e3e3e3; border-radius: 14px; padding: 10px"><div class="row" style="justify-content: space-between"><b>Studio 11 · lock batteries</b><span class="chip amber">by 15:00</span></div><div style="color: #6b6b6b">4× AA. Lock at 9%, guest arrives 23:40.</div></div>
+                <div style="border: 1px solid #e3e3e3; border-radius: 14px; padding: 10px"><div class="row" style="justify-content: space-between"><b>Kanalblick Loft · redo</b><span class="chip">by 17:00</span></div><div style="color: #6b6b6b">Marked finished, guest says not clean. Photos attached.</div></div>
+              </div>
+              <div style="margin: auto 14px 18px"><span class="btn pri" style="display: block; text-align: center">Done · add photo</span></div>
+            </div></div>
+          </div>
+          <div class="m"><div class="eyebrow" style="margin-bottom: 8px">Night phone · Marek</div>
+            <div class="phone"><div class="scr" style="background: #0e0e10; color: #fff"><div class="notch"></div>
+              <div class="top"><span class="chip red">Incoming · Daniel Okafor</span><div style="font: 600 20px var(--display); margin-top: 8px">Locked out<br />Studio 11, 23:47</div></div>
+              <div style="padding: 0 14px; display: grid; gap: 8px; font-size: 12.5px">
+                <div style="background: #1b1b20; border-radius: 12px; padding: 10px"><b style="color: var(--lime)">Do this now</b><div>Send key box code (bike room). Poppy already explained the way.</div></div>
+                <div style="background: #1b1b20; border-radius: 12px; padding: 10px"><b>Why</b><div>Keypad “lock not reachable” 23:46. Gate + house door worked. Phone 8%.</div></div>
+                <div style="background: #1b1b20; border-radius: 12px; padding: 10px"><b>Then</b><div>Job opens until the key is back. Heating notice for VH already sent at 19:00.</div></div>
+              </div>
+              <div style="margin: auto 14px 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px"><span class="btn lime" style="text-align: center">Send code</span><span class="btn" style="text-align: center; background: #1b1b20; color: #fff; border-color: #333">Take call</span></div>
+            </div></div>
+          </div>
+          <div class="m"><div class="eyebrow" style="margin-bottom: 8px">Owner · Frau Weiß</div>
+            <div class="phone"><div class="scr"><div class="notch"></div>
+              <div class="top"><div style="font-size: 12px; color: #939393">Lindenhof Grundbesitz · via Property Mgmt</div><div style="font: 600 20px var(--display); margin-top: 4px">One decision for you</div></div>
+              <div style="padding: 0 14px; display: grid; gap: 8px; font-size: 12.5px">
+                <div style="background: #f3f3f3; border-radius: 14px; padding: 12px"><b>Replace the boiler in Loft 31?</b><div style="margin-top: 4px">Second failure in 3 weeks. Built 2009. Offer: Vaillant ecoTEC, Haustechnik Kowalczyk.</div></div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px"><div style="background: #f3f3f3; border-radius: 12px; padding: 10px"><div style="color: #939393">Repair again</div><b>~€350</b><div style="font-size: 11px">may fail again</div></div><div style="background: var(--lime); border-radius: 12px; padding: 10px"><div style="color: #4a5a12">Replace</div><b>offer €…</b><div style="font-size: 11px">fixes for years</div></div></div>
+                <div style="font-size: 11.5px; color: #939393">Guests had 2 cold nights, refund €312. Your consent in writing is needed.</div>
+              </div>
+              <div style="margin: auto 14px 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px"><span class="btn pri" style="text-align: center">Approve</span><span class="btn" style="text-align: center">Call me first</span></div>
+            </div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =============================================================== 7. LENSES -->
+      <section class="screen" id="s-lens" data-title="8 · Lenses (who sees what)">
+        <div class="sec-title"><h2>One case, six lenses</h2><span class="mut">The same case as each party sees it. Hidden fields are never sent, not just hidden in the UI. This is the privacy story and the clarity story in one screen.</span></div>
+        <div class="m card" style="padding: 0; overflow: hidden">
+          <table class="lens">
+            <tr><th style="width: 150px">Field</th><th><span class="chip lime">Guest</span></th><th><span class="chip blue">Guest Comm</span></th><th><span class="chip">Property Mgmt</span></th><th><span class="chip">Technician</span></th><th><span class="chip">Owner</span></th><th><span class="chip" style="background: var(--ink); color: var(--card)">Judge / lead</span></th></tr>
+            <tr><td class="mut">Headline</td><td>Heating fixed by Mon 08:00</td><td>P1 heating, repeat, guest wants move/refund</td><td>Building case + owner consent pending</td><td>Gas boiler F.28, Loft 31</td><td>One decision: replace boiler?</td><td>Case with 9 steps, 7 by Poppy</td></tr>
+            <tr><td class="mut">Next move</td><td>Move tonight or refund (you choose)</td><td>Send offer · R</td><td>Call owner Monday</td><td>Mon 08:00, fit part</td><td>Approve / call me</td><td>Waiting on guest answer</td></tr>
+            <tr><td class="mut">Guest name</td><td>you</td><td>Anna Zielińska</td><td>Anna Z.</td><td>Guests home</td><td><span class="redact" style="width: 70px"></span></td><td>Anna Z.</td></tr>
+            <tr><td class="mut">Access code</td><td>in your check-in guide</td><td><span class="redact" style="width: 60px"></span> (on request, logged)</td><td><span class="redact" style="width: 60px"></span></td><td>own code, 15:30–18:00</td><td><span class="redact" style="width: 60px"></span></td><td><span class="redact" style="width: 60px"></span></td></tr>
+            <tr><td class="mut">Money</td><td>refund offer</td><td>refund €312 within limit</td><td>€180 call-out, budget left €320</td><td>cap €400</td><td>repair ~€350 vs offer</td><td>cost per case</td></tr>
+            <tr><td class="mut">Internal notes</td><td><span class="redact" style="width: 90px"></span></td><td>full thread + why</td><td>job notes, emails</td><td>flat history only</td><td><span class="redact" style="width: 90px"></span></td><td>full + trace</td></tr>
+            <tr><td class="mut">Language</td><td>German</td><td>EN + DE original</td><td>DE</td><td>DE</td><td>DE</td><td>EN</td></tr>
+          </table>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 16px">
+          <div class="m card"><div class="eyebrow">Lens switcher</div><p style="margin-top: 6px; font-size: 13px">A pill at the top of every case: <span class="chip">Lens: Property Mgmt ▾</span>. On stage, switching lenses live is the clearest way to show “one truth, everyone in sync”.</p></div>
+          <div class="m card"><div class="eyebrow">Leak filter, visible</div><p style="margin-top: 6px; font-size: 13px">When Poppy removes something from a guest message (a code, a phone number), show a small <span class="chip green">0 leaks</span> receipt to staff. Trust you can see.</p></div>
+          <div class="m card"><div class="eyebrow">Backend fit</div><p style="margin-top: 6px; font-size: 13px">Matches what the brain already does: guest-safe views, leak filter, owner only through Property Mgmt. Each lens = one projection of the event log.</p></div>
+        </div>
+      </section>
+
+      <!-- =============================================================== 8. PLAYBOOK -->
+      <section class="screen" id="s-play" data-title="9 · Playbook & learning">
+        <div class="sec-title"><h2>The knowledge that lives in people’s heads</h2><span class="mut">Arbio’s stated gap. Make it visible, editable, and growing from every human takeover.</span></div>
+        <div style="display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px">
+          <div class="m card">
+            <div class="row" style="justify-content: space-between"><div class="eyebrow">Playbook · 7 Something is broken</div><span class="chip">v12 · 3 open questions</span></div>
+            <svg viewBox="0 0 760 330" style="width: 100%; margin-top: 10px">
+              <g font-family="DM Sans" font-size="12">
+                <rect x="10" y="140" width="110" height="44" rx="10" fill="var(--card)" stroke="var(--line)" /><text x="26" y="167">Guest reports</text>
+                <rect x="160" y="140" width="130" height="44" rx="10" fill="var(--violet-soft)" stroke="var(--violet)" /><text x="174" y="167" fill="var(--violet)">Try remote fix</text>
+                <rect x="330" y="60" width="130" height="44" rx="10" fill="var(--green-soft)" stroke="var(--green)" /><text x="352" y="87" fill="var(--green)">Fixed, tell guest</text>
+                <rect x="330" y="140" width="130" height="44" rx="10" fill="var(--card)" stroke="var(--line)" /><text x="346" y="167">Create repair job</text>
+                <rect x="330" y="230" width="130" height="44" rx="10" fill="var(--red-soft)" stroke="var(--red)" /><text x="350" y="257" fill="var(--red)">Danger? 112 first</text>
+                <rect x="500" y="140" width="120" height="44" rx="10" fill="var(--amber-soft)" stroke="var(--amber)" /><text x="512" y="161" font-size="11">Over budget?</text><text x="512" y="176" font-size="11">Owner consent</text>
+                <rect x="650" y="140" width="100" height="44" rx="10" fill="var(--card)" stroke="var(--line)" /><text x="664" y="167">Verify + close</text>
+                <g stroke="var(--mut)" fill="none"><path d="M120 162 H160" /><path d="M290 162 C310 162 310 82 330 82" /><path d="M290 162 H330" /><path d="M290 162 C310 162 310 252 330 252" /><path d="M460 162 H500" /><path d="M620 162 H650" /></g>
+                <text x="296" y="128" font-size="10" fill="var(--mut)">works</text>
+                <rect x="500" y="230" width="250" height="56" rx="10" fill="none" stroke="var(--amber)" stroke-dasharray="5 5" /><text x="512" y="252" font-size="11" fill="var(--ink2)">Open question (Arbio pages disagree):</text><text x="512" y="270" font-size="11" fill="var(--ink2)">who assigns the technician? → ask a human</text>
+              </g>
+            </svg>
+          </div>
+          <div class="stack" style="gap: 16px">
+            <div class="m card" style="border-left: 3px solid var(--violet)">
+              <div class="row" style="justify-content: space-between"><span class="chip ai">Proposed from a takeover</span><span class="mono mut">Lena · Sat 17:20</span></div>
+              <p style="margin-top: 8px; font-weight: 600">“If heating is out more than 6 h and a child under 3 is in the flat, offer a move before a refund.”</p>
+              <p class="mut" style="margin-top: 4px; font-size: 12.5px">Seen 1× · would have changed 2 earlier cases · fits rule 10.2</p>
+              <div class="row" style="margin-top: 10px"><button class="btn ai">Approve</button><button class="btn">Edit</button><button class="btn">Reject</button></div>
+            </div>
+            <div class="m card" style="border-left: 3px solid var(--blue)">
+              <div class="row" style="justify-content: space-between"><span class="chip blue">From mentor interview</span><span class="mono mut">rec 00:14:32</span></div>
+              <p style="margin-top: 8px; font-weight: 600">“Nobody from Arbio touches central heating. Call the Hausverwaltung, then every 15 minutes.”</p>
+              <p class="mut" style="margin-top: 4px; font-size: 12.5px">Quote kept as source · rule 11.4</p>
+            </div>
+            <div class="m card" style="border-left: 3px solid var(--amber)">
+              <div class="row" style="justify-content: space-between"><span class="chip amber">Conflict in Arbio’s knowledge</span></div>
+              <p style="margin-top: 8px; font-weight: 600">Early check-in: free or paid?</p>
+              <p class="mut" style="margin-top: 4px; font-size: 12.5px">Two pages disagree. Poppy asks a human until someone decides here.</p>
+              <div class="row" style="margin-top: 10px"><button class="btn">Free</button><button class="btn">Paid</button><button class="btn">Depends…</button></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =============================================================== 9. DESIGN SYSTEM -->
+      <section class="screen" id="s-ds" data-title="10 · Design system">
+        <div class="sec-title"><h2>Design system</h2><span class="mut">Decide once, never change. Colour is meaning, not decoration.</span></div>
+        <div style="display: grid; grid-template-columns: repeat(8, 1fr); gap: 12px">
+          <div class="m"><div class="sw" style="background: var(--violet)"></div><b>Poppy violet</b><div class="mono mut">#6D3FC0 · AI acts</div></div>
+          <div class="m"><div class="sw" style="background: var(--red)"></div><b>Red</b><div class="mono mut">#E5484D · needs human</div></div>
+          <div class="m"><div class="sw" style="background: var(--amber)"></div><b>Amber</b><div class="mono mut">#E69A0E · waiting</div></div>
+          <div class="m"><div class="sw" style="background: var(--blue)"></div><b>Blue</b><div class="mono mut">#2F6FED · team working</div></div>
+          <div class="m"><div class="sw" style="background: var(--green)"></div><b>Green</b><div class="mono mut">#18A058 · done/prevented</div></div>
+          <div class="m"><div class="sw" style="background: var(--lime)"></div><b>Arbio lime</b><div class="mono mut">#DDF299 · guest world</div></div>
+          <div class="m"><div class="sw" style="background: #121212"></div><b>Ink</b><div class="mono mut">#121212</div></div>
+          <div class="m"><div class="sw" style="background: #f5f5f1"></div><b>Paper</b><div class="mono mut">#F5F5F1</div></div>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-top: 18px">
+          <div class="m card"><div class="eyebrow">Type</div><div style="font: 700 36px var(--display); margin-top: 8px">Space Grotesk</div><div class="mut">Display · numbers · names</div><div style="font: 500 18px var(--sans); margin-top: 10px">DM Sans for everything you read</div><div class="mono" style="margin-top: 10px">JetBrains Mono · ids, times, rules</div></div>
+          <div class="m card"><div class="eyebrow">Motion</div><p style="margin-top: 8px; font-size: 13px">150–240 ms, ease-out <span class="mono">cubic-bezier(.23,1,.32,1)</span>. New case fades in with a 5 px rise. Numbers count (NumberFlow). Halos pulse only on red. Reduced motion respected.</p></div>
+          <div class="m card"><div class="eyebrow">Stack (from our earlier projects)</div><p style="margin-top: 8px; font-size: 13px">shadcn base-maia (Zinc, Base UI), Tailwind v4, tw-animate-css keyframes, NumberFlow, Sonner, border-beam, custom ⌘K + type-anywhere palette, chat dock bottom-centre. Details in design/05_INSPIRATION.md.</p></div>
+        </div>
+        <div class="m card" style="margin-top: 16px">
+          <div class="eyebrow">Components</div>
+          <div class="row" style="flex-wrap: wrap; gap: 14px; margin-top: 12px">
+            <div class="ring" style="--p: 80; --c: var(--red)" data-t="P1"></div><div class="ring" style="--p: 45; --c: var(--amber)" data-t="2h"></div><div class="ring" style="--p: 20; --c: var(--green)" data-t="ok"></div>
+            <span class="scope">Reservation</span><span class="scope">Flat</span><span class="scope">Building</span>
+            <span class="why">why · rule 7.3</span><span class="chip ai"><span class="dot"></span>Poppy</span><span class="chip red">needs you</span><span class="chip amber">waiting · owner</span><span class="chip blue">on the way</span><span class="chip green">kept</span>
+            <span class="stamp">PREVENTED</span><button class="btn ai">Approve</button><button class="btn pri">Send</button><button class="btn lime">Move me</button>
+            <span class="row"><span class="av" style="background: var(--blue)">GC</span><span class="av" style="background: var(--violet)">P</span><span class="av" style="background: #8a6">CC</span></span>
+          </div>
+        </div>
+        <div class="m card ark" style="margin-top: 16px; padding: 20px">
+          <div class="lbl ldot">Guest world · Arbio tokens</div>
+          <div class="row" style="gap: 18px; margin-top: 12px; flex-wrap: wrap">
+            <h2 style="font-size: 44px">Your Trip</h2>
+            <span class="eb">Your stay</span><span class="lbl">Check-in</span>
+            <span class="pbtn">See how to get in</span><span class="pbtn out">Share access</span><span class="pbtn brand">Talk to us</span>
+            <div class="choice on" style="width: 200px">Maintenance<span class="tag" style="background: #ddf299">case</span></div>
+          </div>
+          <p class="sub" style="margin-top: 10px">#DDF299 brand · #121212 ink · #F3F3F3 secondary · #E2E2E2 soft · #939393 muted · radius 1.25rem / 0.75rem / 0.5rem · ease cubic-bezier(.4,0,.2,1). Fonts: Neue Haas Grotesk Display + ABC Monument Grotesk Mono (fallback Inter Tight + JetBrains Mono).</p>
+        </div>
+        <div class="m card" style="margin-top: 16px">
+          <div class="eyebrow">Words (use theirs)</div>
+          <p style="margin-top: 8px; font-size: 13px">Staff: <b>case</b>, <b>job</b>, team names exactly as Arbio writes them. Guest: “your request”, “we”, times instead of priorities. Never show “P1”, “SLA”, “escalated” to a guest.</p>
+        </div>
+      </section>
+
+      <!-- =============================================================== 10. DECIDE -->
+      <section class="screen" id="s-vote" data-title="11 · Decide & notes">
+        <div class="sec-title"><h2>Decide together</h2><span class="mut">Votes and notes are saved in this browser and baked into Download HTML.</span></div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px">
+          <div class="m card">
+            <div class="eyebrow">Hero ops layout</div>
+            <div class="row" style="flex-wrap: wrap; margin-top: 10px">
+              <button class="vote" data-v="A">A Mission Control <span>0</span></button>
+              <button class="vote" data-v="B">B Inbox + Copilot <span>0</span></button>
+              <button class="vote" data-v="C">C Case Story <span>0</span></button>
+              <button class="vote" data-v="AB">A for leads + B for desk <span>0</span></button>
+            </div>
+            <div class="eyebrow" style="margin-top: 18px">Stage theme</div>
+            <div class="row" style="flex-wrap: wrap; margin-top: 10px"><button class="vote" data-v="dark">Dark stage <span>0</span></button><button class="vote" data-v="light">Light stage <span>0</span></button></div>
+            <div class="eyebrow" style="margin-top: 18px">Twin</div>
+            <div class="row" style="flex-wrap: wrap; margin-top: 10px"><button class="vote" data-v="svg">Drawn elevation (safe) <span>0</span></button><button class="vote" data-v="3d">3D model (wow) <span>0</span></button></div>
+            <div class="eyebrow" style="margin-top: 18px">Guest sees Poppy’s live steps?</div>
+            <div class="row" style="flex-wrap: wrap; margin-top: 10px"><button class="vote" data-v="steps">Yes, “Poppy is on it” <span>0</span></button><button class="vote" data-v="tracker">Tracker only <span>0</span></button></div>
+          </div>
+          <div class="m card">
+            <div class="eyebrow">My recommendation</div>
+            <p style="margin-top: 8px; font-size: 13.5px"><b>Stage = screen 1</b> (dark, twin + guest phone + case thread + scrubber). <b>Product = B for Guest Comm</b>, with the twin from A as the “Buildings” page and C as the case detail tab. The guest sees live steps (it is the moment people remember). Twin as drawn SVG: it is data-driven, fast, and cannot break on stage.</p>
+            <div class="eyebrow" style="margin-top: 16px">Build order (to hand back to Claude)</div>
+            <ol style="margin: 8px 0 0; padding-left: 18px; font-size: 13px">
+              <li>Design tokens + components (tab 10); guest screens use Arbio’s tokens (tab 6).</li>
+              <li>Stage screen with replay scrubber on the event log.</li>
+              <li>Guest tracker + voice orb (uses /api/speech + /api/ask timings).</li>
+              <li>Copilot panel on the case page.</li>
+              <li>Lens switcher (projections already exist in the brain).</li>
+              <li>Field cards, owner card, playbook inbox.</li>
+            </ol>
+          </div>
+        </div>
+        <div class="note m" style="left: 40px; top: 470px"><b>Team note</b>Write here…</div>
+        <div class="note m pink" style="left: 260px; top: 470px"><b>Question</b>Write here…</div>
+        <div class="note m blue" style="left: 480px; top: 470px"><b>Decision</b>Write here…</div>
+      </section>
+    </main>
+
+    <script>
+      (() => {
+        const KEY = "poppy-ui-studio";
+        const root = document.documentElement;
+        const screens = [...document.querySelectorAll(".screen")];
+        const hint = document.getElementById("hint");
+        let mode = "view";
+        let sel = null;
+        let votes = {};
+
+        const toast = (t) => {
+          hint.textContent = t;
+          hint.classList.add("show");
+          clearTimeout(toast.t);
+          toast.t = setTimeout(() => hint.classList.remove("show"), 1600);
+        };
+
+        // ---------- tabs ----------
+        const tabs = document.getElementById("tabs");
+        screens.forEach((s, i) => {
+          const b = document.createElement("button");
+          b.textContent = s.dataset.title;
+          b.onclick = () => show(i);
+          tabs.appendChild(b);
+        });
+        function show(i) {
+          screens.forEach((s, j) => s.classList.toggle("on", i === j));
+          [...tabs.children].forEach((b, j) => b.classList.toggle("on", i === j));
+          try {
+            sessionStorage.setItem(KEY + ":tab", i);
+          } catch (e) {}
+          deselect();
+        }
+
+        // ---------- persistence ----------
+        function load() {
+          let st = null;
+          try {
+            st = JSON.parse(localStorage.getItem(KEY) || "null");
+          } catch (e) {}
+          if (!st || st.rev !== root.dataset.rev) return;
+          screens.forEach((s) => {
+            if (st.screens && st.screens[s.id]) s.innerHTML = st.screens[s.id];
+          });
+          votes = st.votes || {};
+          if (st.theme) root.dataset.theme = st.theme;
+        }
+        function save(quiet) {
+          deselectVisual();
+          const st = { rev: root.dataset.rev, screens: {}, votes, theme: root.dataset.theme };
+          screens.forEach((s) => (st.screens[s.id] = s.innerHTML));
+          try {
+            localStorage.setItem(KEY, JSON.stringify(st));
+            if (!quiet) toast("Saved in this browser");
+          } catch (e) {
+            toast("Could not save (storage blocked). Use Download HTML.");
+          }
+          if (sel) sel.classList.add("sel");
+        }
+        let saveTimer;
+        const autosave = () => {
+          clearTimeout(saveTimer);
+          saveTimer = setTimeout(() => save(true), 600);
+        };
+
+        // ---------- votes ----------
+        function paintVotes() {
+          document.querySelectorAll(".vote").forEach((b) => {
+            b.querySelector("span").textContent = votes[b.dataset.v] || 0;
+          });
+        }
+        document.addEventListener("click", (e) => {
+          const v = e.target.closest(".vote");
+          if (!v || mode !== "view") return;
+          votes[v.dataset.v] = (votes[v.dataset.v] || 0) + 1;
+          paintVotes();
+          autosave();
+          toast("Vote counted");
+        });
+
+        // ---------- modes ----------
+        document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+        function setMode(m) {
+          mode = m;
+          document.body.className = "mode-" + m;
+          document.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
+          screens.forEach((s) => (s.contentEditable = m === "edit" ? "true" : "false"));
+          document.querySelectorAll(".note").forEach((n) => (n.contentEditable = m === "edit" || m === "note" ? "true" : "false"));
+          if (m !== "move") deselect();
+          toast(
+            {
+              view: "View: click votes, look around",
+              edit: "Edit: click any text and type",
+              move: "Move: drag blocks · Del remove · D duplicate · arrows nudge",
+              note: "Note: click anywhere to drop a sticky",
+            }[m],
+          );
+        }
+        document.addEventListener("input", autosave);
+
+        // ---------- move ----------
+        const xy = (el) => [parseFloat(el.dataset.x || 0), parseFloat(el.dataset.y || 0)];
+        const place = (el, x, y) => {
+          el.dataset.x = x;
+          el.dataset.y = y;
+          const rot = el.classList.contains("note") ? " rotate(-1deg)" : "";
+          el.style.transform = `translate(${x}px, ${y}px)${rot}`;
+        };
+        function deselectVisual() {
+          document.querySelectorAll(".m.sel").forEach((n) => n.classList.remove("sel"));
+        }
+        function deselect() {
+          deselectVisual();
+          sel = null;
+        }
+        let drag = null;
+        document.addEventListener("pointerdown", (e) => {
+          if (mode !== "move") return;
+          const el = e.target.closest(".screen.on .m");
+          if (!el) return deselect();
+          e.preventDefault();
+          deselect();
+          sel = el;
+          el.classList.add("sel");
+          const [x, y] = xy(el);
+          drag = { el, sx: e.clientX, sy: e.clientY, x, y };
+          el.setPointerCapture(e.pointerId);
+        });
+        document.addEventListener("pointermove", (e) => {
+          if (!drag) return;
+          place(drag.el, drag.x + e.clientX - drag.sx, drag.y + e.clientY - drag.sy);
+        });
+        document.addEventListener("pointerup", () => {
+          if (drag) autosave();
+          drag = null;
+        });
+        document.addEventListener("keydown", (e) => {
+          const typing = document.activeElement && document.activeElement.isContentEditable;
+          if (!typing && !e.metaKey && !e.ctrlKey) {
+            const k = e.key.toLowerCase();
+            if ({ v: 1, e: 1, m: 1, n: 1 }[k] && !sel) {
+              setMode({ v: "view", e: "edit", m: "move", n: "note" }[k]);
+              return;
+            }
+          }
+          if (mode !== "move" || !sel || typing) return;
+          const [x, y] = xy(sel);
+          const step = e.shiftKey ? 10 : 1;
+          if (e.key === "Delete" || e.key === "Backspace") {
+            sel.remove();
+            sel = null;
+            autosave();
+            toast("Removed (Reset brings it back)");
+          } else if (e.key.toLowerCase() === "d") {
+            const c = sel.cloneNode(true);
+            sel.after(c);
+            const [cx, cy] = xy(sel);
+            place(c, cx + 20, cy + 20);
+            deselect();
+            sel = c;
+            c.classList.add("sel");
+            autosave();
+          } else if (e.key.startsWith("Arrow")) {
+            e.preventDefault();
+            const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+            place(sel, x + d[0], y + d[1]);
+            autosave();
+          } else if (e.key === "Escape") deselect();
+        });
+
+        // ---------- notes ----------
+        const colors = ["", "pink", "blue"];
+        let ci = 0;
+        document.addEventListener("click", (e) => {
+          if (mode !== "note") return;
+          const scr = e.target.closest(".screen.on");
+          if (!scr || e.target.closest(".note")) return;
+          const r = scr.getBoundingClientRect();
+          const n = document.createElement("div");
+          n.className = "note m " + colors[ci++ % 3];
+          n.style.left = e.clientX - r.left - 20 + "px";
+          n.style.top = e.clientY - r.top - 20 + "px";
+          n.innerHTML = "<b>Note</b>Type here…";
+          n.contentEditable = "true";
+          scr.appendChild(n);
+          n.focus();
+          autosave();
+        });
+
+        // ---------- toolbar ----------
+        document.getElementById("theme").onclick = () => {
+          root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+          autosave();
+        };
+        document.getElementById("save").onclick = () => save(false);
+        document.getElementById("reset").onclick = () => {
+          if (!confirm("Forget all local edits, notes and votes in this browser?")) return;
+          try {
+            localStorage.removeItem(KEY);
+          } catch (e) {}
+          location.reload();
+        };
+        document.getElementById("dl").onclick = () => {
+          const prev = mode;
+          setMode("view");
+          deselect();
+          root.dataset.rev = String(Date.now());
+          save(true);
+          screens.forEach((s) => s.removeAttribute("contenteditable"));
+          const clone = root.cloneNode(true);
+          clone.querySelectorAll(".screen").forEach((s) => s.classList.remove("on"));
+          clone.querySelector("#tabs").innerHTML = "";
+          clone.querySelector("body").className = "mode-view";
+          // keep vote counts visible in the file
+          const html = "<!doctype html>\n" + clone.outerHTML;
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+          a.download = "poppy-ui-studio.html";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+          setMode(prev);
+          toast("Downloaded with all edits. Send it back to Claude.");
+        };
+
+        // ---------- start ----------
+        // a downloaded file carries its vote counts in the markup; start from those
+        document.querySelectorAll(".vote").forEach((b) => {
+          const n = Number(b.querySelector("span").textContent) || 0;
+          if (n) votes[b.dataset.v] = n;
+        });
+        load();
+        paintVotes();
+        let tab = 0;
+        try {
+          tab = Number(sessionStorage.getItem(KEY + ":tab") || 0);
+        } catch (e) {}
+        const h = location.hash.match(/^#(\d+)$/);
+        if (h) tab = Number(h[1]);
+        show(Math.min(tab, screens.length - 1));
+        addEventListener("hashchange", () => {
+          const m = location.hash.match(/^#(\d+)$/);
+          if (m) show(Math.min(Number(m[1]), screens.length - 1));
+        });
+      })();
+    </script>
+  </body>
+</html>
