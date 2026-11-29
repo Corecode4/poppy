@@ -1,9 +1,16 @@
+import { propertyCode } from './poppy-dialogue.js';
+import { spokenVisit, workerOutcome } from './poppy-worker-turn.js';
+
 const $ = (id) => document.getElementById(id);
 const state = { user: null, authConfig: null, snapshot: { issues: [], routes: [], updates: [] }, status: null, transport: null, call: null, voiceBusy: false, lastReply: "", voiceEnabled: false, activeIssueId: null, seenUpdates: new Set() };
 const ROLE_NAMES = ["Heating & HVAC", "Plumbing", "Electrical", "Field operations"];
 let toastTimer;
 const alertedCalls = new Set();
 let askedForVisit = false;
+const recognition = $("voiceLanguage");
+try { recognition.value = localStorage.getItem("poppy_recognition") || "en"; } catch {}
+recognition.onchange = () => { try { localStorage.setItem("poppy_recognition", recognition.value); } catch {} };
+const recognitionLanguage = () => recognition.value || "en";
 function toast(message) { const el = $("toast"); el.textContent = message; el.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.hidden = true, 4400); }
 function safe(text) { return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
 async function api(path, body, method) {
@@ -116,7 +123,10 @@ function onCall(call) {
     askedForVisit = false;
   }
   state.call = call;
+  $("quickReply").hidden = call.direction !== "incoming" || call.status !== "accepted";
   if (!["ringing", "accepted"].includes(call.status)) {
+    window.GradiumVoice.stopSpeaking();
+    window.GradiumVoice.cancelListening();
     $("callState").textContent = call.status === "completed" ? "Worker replied" : `Call ${call.status}`;
     $("callContext").textContent = call.summary || "The call has ended.";
     $("acceptCall").hidden = $("declineCall").hidden = $("recordReply").hidden = $("sendReply").hidden = $("endCall").hidden = $("appointmentLabel").hidden = $("replyLabel").hidden = true;
@@ -150,10 +160,10 @@ async function callWorker(issue) {
 async function voiceTurn(text) {
   const prompt = String(text || "").trim(); if (!prompt) return;
   $("transcript").textContent = `You: ${prompt}`;
-  const code = prompt.toUpperCase().match(/\b[A-Z]{2,5}-\d{2,6}\b/)?.[0];
+  const code = propertyCode(prompt);
   const issue = code ? state.snapshot.issues.find((x) => x.propertyCode === code) : null;
   let reply;
-  if (/report|new issue|problem|broken|leak|heating|light/i.test(prompt)) {
+  if (/^(?:please )?(?:report|log|create|open)\b|new issue/i.test(prompt) || (!issue && !/\b(?:status|update|call|case|progress|schedule|when)\b/i.test(prompt) && /broken|leak|heating|light|problem/i.test(prompt))) {
     $("issueDialog").showModal();
     if (code) $("propertyCode").value = code;
     $("problem").value = prompt.replace(code || "", "").trim();
@@ -193,44 +203,82 @@ $("codeForm").onsubmit = async (event) => { event.preventDefault(); try { const 
 $("passwordForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/password", { email: $("loginEmail").value, password: $("loginPassword").value }); await bootSignedIn(result.user); } catch (error) { toast(error.message); } };
 $("setupForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/setup", { email: $("setupEmail").value, handle: $("setupHandle").value, password: $("setupPassword").value, setupToken: $("setupToken").value }); await bootSignedIn(result.user); } catch (error) { toast(error.message); } };
 $("registerForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/register", { email: $("registerEmail").value, handle: $("registerHandle").value, password: $("registerPassword").value, inviteCode: $("inviteCode").value }); await bootSignedIn(result.user); } catch (error) { toast(error.message); } };
-$("talkButton").onclick = async () => { if (state.voiceBusy) return; if (!state.voiceEnabled) return toast("Sign in and connect Gradium to use live voice."); state.voiceBusy = true; $("voiceTitle").textContent = "Listening with Gradium…"; document.querySelector(".voice-card").classList.add("listening"); $("stopVoice").hidden = false; try { const text = await window.GradiumVoice.listen({ language: "en", onPartial: (partial) => $("transcript").textContent = partial }); if (text) await voiceTurn(text); else $("voiceTitle").textContent = "I didn’t catch that. Try again."; } catch (error) { toast(error.message); $("voiceTitle").textContent = "Tap to try again"; } finally { state.voiceBusy = false; $("stopVoice").hidden = true; document.querySelector(".voice-card").classList.remove("listening"); } };
+$("talkButton").onclick = async () => { if (state.voiceBusy) return; if (!state.voiceEnabled) return toast("Sign in and connect Gradium to use live voice."); state.voiceBusy = true; $("voiceTitle").textContent = "Listening with Gradium…"; document.querySelector(".voice-card").classList.add("listening"); $("stopVoice").hidden = false; try { const text = await window.GradiumVoice.listen({ language: recognitionLanguage(), onPartial: (partial) => $("transcript").textContent = partial }); if (text) await voiceTurn(text); else $("voiceTitle").textContent = "I didn’t catch that. Try again."; } catch (error) { toast(error.message); $("voiceTitle").textContent = "Tap to try again"; } finally { state.voiceBusy = false; $("stopVoice").hidden = true; document.querySelector(".voice-card").classList.remove("listening"); } };
 $("stopVoice").onclick = () => window.GradiumVoice.stopListening();
 $("speakReply").onclick = () => { if (state.lastReply) void window.GradiumVoice.speak(state.lastReply, { language: "en" }); };
 $("askForm").onsubmit = async (event) => { event.preventDefault(); const text = $("askInput").value.trim(); $("askInput").value = ""; await voiceTurn(text); };
-$("voiceInfo").onclick = () => toast("Gradium handles live speech recognition and Poppy’s spoken reply. Task actions use Poppy’s server records.");
 $("accountButton").onclick = () => toast(state.user ? `Signed in as @${state.user.handle}` : "Sign in to continue.");
 $("acceptCall").onclick = () => void sendSignal({ type: "accept", callId: state.call?.id }).catch((error) => toast(error.message));
 $("declineCall").onclick = () => void sendSignal({ type: "decline", callId: state.call?.id }).catch((error) => toast(error.message));
 $("endCall").onclick = () => void sendSignal({ type: "end", callId: state.call?.id }).catch((error) => toast(error.message));
 $("closeCall").onclick = () => { if (state.call && ["ringing", "accepted"].includes(state.call.status)) return toast("End or decline the call first."); $("callDialog").close(); };
-$("recordReply").onclick = async () => { try { $("callTranscript").textContent = "Listening…"; const reply = await window.GradiumVoice.listen({ language: state.call?.language || "en", onPartial: (text) => $("callTranscript").textContent = text }); if (reply) $("callReply").value = reply; } catch (error) { toast(error.message); } };
-$("sendReply").onclick = async () => {
+function askOnCall(question, focus) {
+  $("callTranscript").textContent = question;
+  focus?.focus();
+  if (state.voiceEnabled) void window.GradiumVoice.speak(question).catch(() => {});
+}
+async function submitWorkerReply({ spoken = false } = {}) {
   const call = state.call;
   const reply = $("callReply").value.trim();
-  if (!call || call.status !== "accepted") return;
+  if (!call || call.status !== "accepted" || $("sendReply").disabled) return;
   if (!reply) return toast("Speak or type your response first.");
   const selected = $("callAppointment").value;
-  const mentioned = reply.match(/\b(20\d{2}-\d{2}-\d{2})[ T](\d{2}:\d{2})\b/);
-  const date = selected || (mentioned ? mentioned[1] + "T" + mentioned[2] : "");
-  const timestamp = date ? new Date(date).getTime() : null;
-  if (date && (!Number.isFinite(timestamp) || timestamp <= Date.now())) return toast("Choose a future visit time.");
-  const needsVisitTime = /\b(accept|can (?:come|take|attend|visit|be there)|i.ll (?:come|take|attend|visit))\b/i.test(reply)
-    && !/\b(can't|cannot|decline|finished|resolved|completed)\b/i.test(reply);
-  if (!date && needsVisitTime && !askedForVisit) {
+  const visit = selected ? new Date(selected) : spokenVisit(reply);
+  const outcome = workerOutcome(reply);
+  if (selected && (!Number.isFinite(visit.getTime()) || visit <= new Date())) return toast("Choose a future visit time.");
+  if (!visit && !outcome && !askedForVisit) {
     askedForVisit = true;
-    const question = "When can you visit? Choose a date and time, or send your reply again if the time is still unknown.";
-    $("callTranscript").textContent = question;
-    $("callAppointment").focus();
-    if (state.voiceEnabled) void window.GradiumVoice.speak(question, { language: call.language || "en" }).catch(() => {});
+    askOnCall("Is the issue fixed, still in progress, or do you need to schedule a visit?", $("recordReply"));
+    return;
+  }
+  if (spoken && !visit && !outcome) {
+    askOnCall("Choose Fixed, Set visit time, or Still working. You can also review the transcript and send it.", $("callReply"));
     return;
   }
   $("sendReply").disabled = true;
   try {
-    await sendSignal({ type: "ai-reply", callId: call.id, reply, appointmentAt: timestamp ? new Date(timestamp).toISOString() : undefined });
-    $("callState").textContent = "Your update was saved";
+    await sendSignal({ type: "ai-reply", callId: call.id, reply, appointmentAt: visit?.toISOString() });
+    if (state.call?.id !== call.id) return;
+    $("callState").textContent = "Update saved";
     $("callReply").value = "";
     $("callAppointment").value = "";
   } catch (error) { toast(error.message); }
   finally { $("sendReply").disabled = false; }
+}
+$("quickReply").onclick = event => {
+  const action = event.target.closest("[data-call-reply]")?.dataset.callReply;
+  if (action === "visit") {
+    askOnCall("When can you visit? Say a day and time, or choose one below.", $("callAppointment"));
+  } else if (action) {
+    $("callReply").value = action === "resolved" ? "The repairs are completed and verified." : "Work is still in progress.";
+    void submitWorkerReply();
+  }
 };
+$("recordReply").onclick = async () => {
+  if ($("recordReply").dataset.listening === "true") return window.GradiumVoice.stopListening();
+  if (!state.voiceEnabled) return toast("Voice is unavailable. Type your update instead.");
+  const id = state.call?.id;
+  $("recordReply").dataset.listening = "true";
+  $("recordReply").textContent = "Finish speaking";
+  try {
+    const reply = await window.GradiumVoice.listen({ language: recognitionLanguage(), onPartial: text => $("callTranscript").textContent = text });
+    if (state.call?.id !== id || state.call.status !== "accepted") return;
+    if (!reply.trim()) return toast("No speech detected. Try again or type your reply.");
+    const previous = $("callReply").value.trim();
+    $("callReply").value = (askedForVisit && previous ? previous + " " + reply : reply).slice(0,1000);
+    $("callTranscript").textContent = reply;
+    await submitWorkerReply({ spoken: true });
+  } catch (error) { toast(error.message); }
+  finally {
+    $("recordReply").dataset.listening = "false";
+    $("recordReply").textContent = "Speak reply";
+  }
+};
+$("sendReply").onclick = () => void submitWorkerReply();
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    window.GradiumVoice.cancelListening();
+    window.GradiumVoice.stopSpeaking();
+  }
+});
 void init();

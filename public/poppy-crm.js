@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let snapshot = { issues: [], routes: [], updates: [], jobs: [] }, filter = 'all', activeIssue = null, toastTimer;
+let snapshot = { issues: [], routes: [], updates: [], jobs: [] }, filter = 'all', activeIssue = null, editedRole = null, updateIssueId = null, toastTimer;
 const roles = ['Heating & HVAC','Plumbing','Electrical','Field operations'];
 function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4500); }
 async function api(path, body) { const res = await fetch('/api/poppy' + path, { method: body === undefined ? 'GET' : 'POST', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); const data = await res.json(); if (!res.ok) throw new Error(data.error || 'Could not update Poppy.'); return data; }
@@ -19,24 +19,36 @@ function render() {
   $('liveOps').innerHTML = issues.slice(0,5).map(service).join('') || '<div class="empty">No service records yet. Public reports will appear here.</div>';
   $('overviewServices').innerHTML = issues.slice(0,4).map(service).join('') || '<div class="empty">No requests yet.</div>';
   const groups = [...new Map(issues.map((i) => [i.propertyCode,i])).values()];
+  $('metricProperties').textContent = groups.length;
   $('propertyPulse').innerHTML = groups.slice(0,3).map((i) => `<div class="service"><div class="service-icon">⌂</div><div><div class="service-title">${esc(i.propertyCode)}</div><div class="service-meta">${esc(i.problem)}</div></div>${tag(i)}</div>`).join('') || '<div class="empty">No properties with open records.</div>';
   $('activityFeed').innerHTML = snapshot.updates.slice(0,5).map((u) => `<div class="activity-item"><div class="timeline-mark">✳</div><div><strong>${esc(u.kind.replaceAll('_',' '))}</strong><p>${esc(u.body)}</p><time>${new Date(u.createdAt).toLocaleString()}</time></div></div>`).join('') || '<div class="empty">Activity appears when cases move.</div>';
   const byId = new Map(issues.map((issue) => [issue.id, issue]));
-  $('automationRows').innerHTML = (snapshot.jobs || []).filter((job) => job.state !== 'done').map((job) => {
+  const reasons = {
+    no_worker_route: 'Worker route missing', not_opted_in: 'Calls disabled by worker', offline: 'Worker offline',
+    no_answer: 'No answer', no_feedback: 'No response after answering', push_failed: 'Device did not accept the alert',
+    worker_declined: 'Worker unavailable', system_error: 'Temporary service error'
+  };
+  $('automationRows').innerHTML = (snapshot.jobs || []).filter(job => job.state !== 'done').map(job => {
     const issue = byId.get(job.issue_id);
-    if (!issue) return '';
-    const jobTone = job.state === 'needs_attention' ? 'urgent' : job.state === 'waiting' ? 'progress' : 'waiting';
-    const next = job.state === 'needs_attention' ? 'Office action required' : job.state === 'waiting' ? 'Waiting for worker reply' : `Next attempt ${new Date(job.run_at).toLocaleString()}`;
-    const retry = job.state === 'needs_attention' && issue.workerHandle ? `<button class="mini-btn" data-retry="${esc(issue.id)}">Retry call</button>` : '';
-    return `<div class="service"><div class="service-icon">✳</div><div><div class="service-title">${esc(issue.propertyCode)} · ${esc(job.kind)} · ${issue.workerHandle ? '@' + esc(issue.workerHandle) : 'Worker needed'}</div><div class="service-meta">${esc(next)} · ${Number(job.attempts)} attempt(s)${job.last_result ? ' · ' + esc(job.last_result) : ''}</div></div><span class="status ${jobTone}">${esc(job.state.replaceAll('_',' '))}</span>${retry}</div>`;
-  }).join('') || '<div class="empty">No active call or follow-up jobs.</div>';
+    if (!issue || issue.state === 'done') return '';
+    const attempts = Number(job.attempts);
+    const blocked = !issue.workerHandle || job.last_result === 'not_opted_in';
+    const awaiting = ['waiting','running'].includes(job.state);
+    const jobTone = blocked || attempts >= 3 ? 'urgent' : awaiting ? 'progress' : 'waiting';
+    const title = job.kind === 'followup' ? 'Follow-up' : 'Assignment';
+    const date = new Date(Number(job.run_at)).toLocaleString(undefined, { dateStyle:'medium', timeStyle:'short' });
+    const next = job.state === 'needs_attention' ? 'Waiting for scheduler' : awaiting ? 'Waiting for worker' : 'Next call '+date;
+    const label = blocked ? 'Needs route' : awaiting ? 'Calling' : attempts > 0 ? 'Retry scheduled' : 'Scheduled';
+    const detail = reasons[job.last_result] || (attempts ? attempts + ' previous attempts' : '');
+    return `<div class="queue-row"><div class="queue-case"><strong>${esc(issue.propertyCode)} · ${title}</strong><span class="service-meta">${esc(issue.problem)} · ${issue.workerHandle ? '@'+esc(issue.workerHandle) : 'Worker needed'}</span></div><div class="queue-next">${esc(next)}${detail ? '<br>'+esc(detail) : ''}</div><div class="queue-actions"><span class="status ${jobTone}">${label}</span><button class="mini-btn" data-open-issue="${esc(issue.id)}">Open case</button></div></div>`;
+  }).join('') || '<div class="empty">No active worker calls or follow-ups.</div>';
   const propertySearch = $('propertySearch').value.toLowerCase();
   $('propertyGrid').innerHTML = groups.filter((i) => i.propertyCode.toLowerCase().includes(propertySearch)).map((i) => `<div class="property-card"><div class="property-graphic">⌂</div><strong>${esc(i.propertyCode)}</strong><small>${esc(i.problem)}</small>${tag(i)}</div>`).join('') || '<div class="empty">No matching property.</div>';
   const search = $('requestSearch').value.toLowerCase();
   const visible = issues.filter((i) => (filter === 'all' || tone(i) === filter || i.state === filter) && `${i.propertyCode} ${i.problem} ${i.guestName} ${i.role} ${i.workerHandle}`.toLowerCase().includes(search));
   $('requestRows').innerHTML = visible.map((i) => `<tr><td><strong>${esc(i.problem)}</strong><small>${esc(i.guestName)}</small></td><td><strong>${esc(i.propertyCode)}</strong></td><td><strong>${esc(i.role || 'Review needed')}</strong><small>${i.workerHandle ? '@' + esc(i.workerHandle) : 'Unassigned'}</small></td><td>${tag(i)}</td><td><button class="mini-btn" data-update="${esc(i.id)}">Update guest</button> <button class="mini-btn" data-follow="${esc(i.id)}">Follow-up</button>${i.hasImage ? ` <a class="mini-btn" href="/api/poppy/issues/${esc(i.id)}/image" target="_blank" rel="noopener">Photo</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No matching records.</td></tr>';
   window.PoppyCalendar?.renderIssues(issues);
-  $('workerGrid').innerHTML = roles.map((role) => { const route = snapshot.routes.find((r) => r.role === role); return `<div class="worker"><div class="avatar">✳</div><div><strong>${esc(role)}</strong><small>${route ? '@' + esc(route.handle) + (route.backupHandle ? ' · backup @' + esc(route.backupHandle) : ' · no backup') : 'No username assigned'}</small></div><button class="mini-btn" data-route="${esc(role)}">Set primary</button>${route ? `<button class="mini-btn" data-backup="${esc(role)}">Set backup</button>` : ''}</div>`; }).join('');
+  $('workerGrid').innerHTML = roles.map((role) => { const route = snapshot.routes.find((r) => r.role === role); return `<div class="worker"><div class="avatar">✳</div><div><strong>${esc(role)}</strong><small>${route ? '@' + esc(route.handle) + (route.backupHandle ? ' · backup @' + esc(route.backupHandle) : ' · no backup') : 'No username assigned'}</small></div><button class="mini-btn" data-route="${esc(role)}">Edit routing</button></div>`; }).join('');
 }
 async function refresh() { snapshot = await api('/snapshot'); render(); }
 function openView(name) { document.querySelectorAll('.section-view').forEach((v) => v.classList.toggle('active',v.id === 'view-' + name)); document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('active',b.dataset.view === name)); $('crumbName').textContent = name === 'schedule' ? 'Calendar' : name[0].toUpperCase() + name.slice(1); $('pageTitle').textContent = ({overview:'Property operations',properties:'Properties',requests:'Guest issues',calls:'Username calls',workers:'Worker roles',schedule:'Operations calendar'})[name]; window.scrollTo({top:0,behavior:'smooth'}); }
@@ -45,8 +57,57 @@ document.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => $(b.d
 $('newRequest').onclick = () => $('requestDialog').showModal();
 $('issueTitle').oninput = () => { const role = roleFor($('issueTitle').value); $('issueRole').value = role; $('routeHint').textContent = role === 'Review needed' ? 'Office review required before routing.' : `Poppy suggests ${role}.`; };
 $('requestForm').onsubmit = async (event) => { event.preventDefault(); const f = new FormData(event.target); try { await api('/issues', { propertyCode:f.get('property'), guestName:f.get('guest'), problem:`${f.get('title')}. ${f.get('notes') || ''}`.trim(), role:f.get('role'), urgency:f.get('priority') === 'Urgent' ? 'urgent':'normal' }); $('requestDialog').close(); event.target.reset(); await refresh(); openView('requests'); toast('Issue saved in the Poppy CRM.'); } catch (error) { toast(error.message); } };
-document.addEventListener('click', async (event) => { const retry = event.target.closest('[data-retry]'); if (retry) { try { await api(`/issues/${retry.dataset.retry}/retry`, {}); await refresh(); toast('Poppy will retry this worker call.'); } catch (error) { toast(error.message); } return; } const open = event.target.closest('[data-open-issue]'); if (open) { const issue = snapshot.issues.find((i) => i.id === open.dataset.openIssue); if (issue) { $('requestSearch').value = issue.propertyCode; openView('requests'); render(); } return; } const follow = event.target.closest('[data-follow]'); if (follow) { activeIssue = follow.dataset.follow; const issue = snapshot.issues.find((i) => i.id === activeIssue); $('followIssue').textContent = `${issue.propertyCode} · ${issue.problem}`; $('followWhen').value = localInput(issue.nextFollowupAt); $('followDialog').showModal(); return; } const task = event.target.closest('[data-task]'); if (task) { activeIssue = task.dataset.task; const issue = snapshot.issues.find((i) => i.id === activeIssue); $('taskIssue').textContent = `${issue.propertyCode} · ${issue.problem}`; $('taskWhen').value = localInput(issue.taskScheduledAt); $('taskDialog').showModal(); return; } const update = event.target.closest('[data-update]'); if (update) { const message = prompt('Customer update for this case:'); if (message?.trim()) try { await api(`/issues/${update.dataset.update}/update`, { body: message.trim() }); await refresh(); toast('Guest update saved.'); } catch (error) { toast(error.message); } return; } const route = event.target.closest('[data-route]'); if (route) { const handle = prompt(`Poppy username for ${route.dataset.route}:`); if (handle?.trim()) try { await api('/routes', { role: route.dataset.route, handle }); await refresh(); toast('Worker route saved.'); } catch (error) { toast(error.message); } } });
-document.addEventListener('click', async (event) => { const button = event.target.closest('[data-backup]'); if (!button) return; const route = snapshot.routes.find((item) => item.role === button.dataset.backup); if (!route) return; const backupHandle = prompt(`Backup Poppy username for ${route.role}:`, route.backupHandle || ''); if (backupHandle === null) return; try { await api('/routes', { role: route.role, handle: route.handle, backupHandle }); await refresh(); toast('Backup worker saved.'); } catch (error) { toast(error.message); } });
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-open-issue],[data-follow],[data-task],[data-update],[data-route]');
+  if (!button) return;
+  if (button.dataset.route) {
+    editedRole = button.dataset.route;
+    const route = snapshot.routes.find(item => item.role === editedRole);
+    $('routeTitle').textContent = editedRole + ' routing';
+    $('primaryWorker').value = route?.handle || '';
+    $('backupWorker').value = route?.backupHandle || '';
+    $('routeDialog').showModal();
+    return;
+  }
+  const id = button.dataset.openIssue || button.dataset.follow || button.dataset.task || button.dataset.update;
+  const issue = snapshot.issues.find(item => item.id === id);
+  if (!issue) return;
+  if (button.dataset.openIssue) {
+    $('requestSearch').value = issue.propertyCode;
+    filter = 'all';
+    document.querySelectorAll('.filter').forEach(item => item.classList.toggle('active', item.dataset.filter === 'all'));
+    openView('requests'); render();
+    return;
+  }
+  if (button.dataset.update) {
+    updateIssueId = id;
+    $('guestUpdateCase').textContent = issue.propertyCode + ' · ' + issue.problem;
+    $('guestUpdateText').value = '';
+    $('guestUpdateDialog').showModal();
+    return;
+  }
+  activeIssue = id;
+  const field = button.dataset.follow ? 'follow' : 'task';
+  $(field + 'Issue').textContent = issue.propertyCode + ' · ' + issue.problem;
+  $(field + 'When').value = localInput(field === 'follow' ? issue.nextFollowupAt : issue.taskScheduledAt);
+  $(field + 'Dialog').showModal();
+});
+$('routeEditor').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    await api('/routes', {role:editedRole, handle:$('primaryWorker').value, backupHandle:$('backupWorker').value});
+    $('routeDialog').close(); await refresh(); toast('Worker routing saved.');
+  } catch (error) { toast(error.message); }
+};
+$('guestUpdateForm').onsubmit = async event => {
+  event.preventDefault();
+  const body = $('guestUpdateText').value.trim();
+  if (!body) return;
+  try {
+    await api(`/issues/${updateIssueId}/update`, {body});
+    $('guestUpdateDialog').close(); await refresh(); toast('Guest update saved.');
+  } catch (error) { toast(error.message); }
+};
 $('followForm').onsubmit = async (event) => { event.preventDefault(); try { await api(`/issues/${activeIssue}/followup`, { when: new Date($('followWhen').value).toISOString() }); $('followDialog').close(); await refresh(); toast('Follow-up rescheduled.'); } catch (error) { toast(error.message); } };
 $('taskForm').onsubmit = async (event) => { event.preventDefault(); try { await api(`/issues/${activeIssue}/schedule`, { when: new Date($('taskWhen').value).toISOString() }); $('taskDialog').close(); await refresh(); toast('Work task added to the calendar.'); } catch (error) { toast(error.message); } };
 $('filters').onclick = (event) => { const button = event.target.closest('[data-filter]'); if (!button) return; filter = button.dataset.filter; document.querySelectorAll('.filter').forEach((b) => b.classList.toggle('active',b === button)); render(); };
@@ -55,6 +116,5 @@ $('chatForm').onsubmit = (event) => { event.preventDefault(); const input = $('c
 document.querySelectorAll('[data-prompt]').forEach((b) => b.onclick = () => { $('chatInput').value = b.dataset.prompt; $('chatForm').requestSubmit(); });
 $('imageUpload').onchange = () => toast('Attach case photos from the public Poppy conversation or the staff app.'); $('removeAttachment').onclick = () => { $('imageUpload').value = ''; };
 $('notifyBtn').onclick = () => toast(`${snapshot.updates.filter((u) => u.kind === 'followup_due').length} follow-up reminders in the CRM.`);
-document.querySelectorAll('[data-demo]').forEach((button) => button.onclick = () => { if (button.textContent.includes('call')) window.location.href = '/poppy-staff.html'; else toast(button.dataset.demo); });
 $('today').textContent = new Date().toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
 void refresh().catch((error) => toast(error.message)); setInterval(() => { if (!document.hidden) void refresh().catch(() => {}); },20000);

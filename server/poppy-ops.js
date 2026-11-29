@@ -7,10 +7,12 @@ const HANDLE = /^[a-z0-9_]{3,24}$/;
 
 export function suggestPoppyRole(input) {
   const text = String(input || "").toLowerCase();
-  if (/heat|radiator|boiler|air.?con|hvac|heizung/.test(text)) return ROLES[0];
-  if (/leak|water|tap|sink|toilet|pipe|drain|plumb/.test(text)) return ROLES[1];
-  if (/light|power|socket|electric|wiring|lamp/.test(text)) return ROLES[2];
-  if (/key|lock|door|clean|handover|access/.test(text)) return ROLES[3];
+  if (/\b(?:gas leak|gasgeruch|gasleck)\b/i.test(text)) return ROLES[0];
+  if (/\b(?:drain|plumb\w*|toilet|sewer|rohrbruch|abfluss|toilette|wasserhahn)\b/i.test(text)) return ROLES[1];
+  if (/heat|radiator|boiler|air.?con|hvac|heizung|klimaanlage|heizkörper/.test(text)) return ROLES[0];
+  if (/leak|water|tap|sink|pipe|waschbecken|wasser|tropft|undicht|verstopft/.test(text)) return ROLES[1];
+  if (/light|power|socket|electric|wiring|lamp|strom|steckdose|licht|sicherung/.test(text)) return ROLES[2];
+  if (/key|lock|door|clean|handover|access|noise|schlüssel|tür|schloss|reinigung|lärm/.test(text)) return ROLES[3];
   return null;
 }
 

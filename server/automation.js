@@ -1,14 +1,23 @@
 import { randomUUID } from 'node:crypto';
+import { workerOutcome } from '../public/poppy-worker-turn.js';
 
 const RETRIES = [60_000, 5 * 60_000, 15 * 60_000];
-const MAX_ATTEMPTS = 3;
+const ESCALATE_AT = 3;
+const MINUTE = 60_000;
+
+function retryDelay(attempts, urgency, reason) {
+  if (reason === 'no_worker_route' || reason === 'not_opted_in') return 30 * MINUTE;
+  if (attempts <= RETRIES.length) return RETRIES[attempts - 1];
+  const ceiling = urgency === 'urgent' ? 30 : 120;
+  return Math.min(ceiling, 15 * 2 ** Math.min(attempts - RETRIES.length, 4)) * MINUTE;
+}
 const NOTE = (text) => String(text || '').trim().slice(0, 1000);
 
 export function parseWorkerFeedback(text, now = Date.now()) {
   const note = NOTE(text);
-  const lower = note.toLowerCase();
-  const declined = /\b(can(?:not|'t)|unable|not available|decline|reject|no time)\b/.test(lower);
-  const done = /\b(completed|finished|fixed|resolved|work is done|job is done)\b/.test(lower) && !/\b(not|isn't|haven't|hasn't)\s+(?:completed|finished|fixed|resolved|done)\b/.test(lower);
+  const outcome = workerOutcome(note);
+  const declined = outcome === 'unavailable';
+  const done = outcome === 'resolved';
   let appointment = null;
   const explicit = note.match(/\b(20\d\d)-(\d\d)-(\d\d)[ T](\d\d):(\d\d)(?:\s*(Z|[+-]\d\d:?\d\d))?/);
   if (explicit) {
@@ -46,21 +55,27 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
   }
   async function retry(job, reason) {
     const attempts = Number(job.attempts) + 1;
-    const issue = await one('SELECT property_code,owner_id,role,worker_handle FROM poppy_issues WHERE id=?', job.issue_id);
-    if (attempts === 1 && issue?.role) {
-      const route = await one('SELECT backup_handle FROM poppy_worker_routes WHERE owner_id=? AND role=?', issue.owner_id, issue.role);
-      if (route?.backup_handle && route.backup_handle !== issue.worker_handle) {
-        await run('UPDATE poppy_issues SET worker_handle=?,updated_at=? WHERE id=?', route.backup_handle, clock(), job.issue_id);
-        await update(job.issue_id, 'office', 'backup_worker', `Poppy is calling backup @${route.backup_handle} for ${issue.property_code} after ${reason}.`);
+    const issue = await one('SELECT property_code,owner_id,role,worker_handle,urgency,state FROM poppy_issues WHERE id=?', job.issue_id);
+    if (!issue || issue.state === 'done') return finish(job, 'closed');
+    let switchedWorker = false;
+    const canReassign = job.kind === 'dispatch' || reason === 'worker_declined' || reason === 'declined';
+    if (issue.role && attempts % 3 === 1 && canReassign && !['system_error','no_worker_route'].includes(reason)) {
+      const route = await one('SELECT handle,backup_handle FROM poppy_worker_routes WHERE owner_id=? AND role=?', issue.owner_id, issue.role);
+      const alternate = issue.worker_handle === route?.backup_handle ? route?.handle : route?.backup_handle;
+      if (alternate && alternate !== issue.worker_handle) {
+        await run('UPDATE poppy_issues SET worker_handle=?,updated_at=? WHERE id=? AND state<>?', alternate, clock(), job.issue_id, 'done');
+        switchedWorker = true;
+        await update(job.issue_id, 'office', 'backup_worker', `Poppy switched the ${issue.role} call for ${issue.property_code} to @${alternate}.`);
       }
     }
-    if (attempts >= MAX_ATTEMPTS) {
-      await run("UPDATE poppy_automation_jobs SET state='needs_attention',attempts=?,call_id=NULL,last_result=?,updated_at=? WHERE job_key=?", attempts, reason, clock(), job.job_key);
-      if (issue) await update(job.issue_id, 'office', 'escalation', `Poppy could not reach the assigned worker for ${issue.property_code} after ${attempts} attempts (${reason}). Assign another worker or retry.`);
-      return;
+    const next = clock() + (switchedWorker ? MINUTE : retryDelay(attempts, issue.urgency, reason));
+    await run("UPDATE poppy_automation_jobs SET state='pending',attempts=?,run_at=?,call_id=NULL,last_result=?,updated_at=? WHERE job_key=?", attempts, next, reason, clock(), job.job_key);
+    await run("UPDATE poppy_issues SET next_followup_at=?,reminded_at=NULL WHERE id=? AND state<>'done'", next, job.issue_id);
+    if (attempts === ESCALATE_AT) {
+      await update(job.issue_id, 'office', 'escalation', `Poppy has not reached a worker for ${issue.property_code}. Automatic retries continue.`);
+    } else if (attempts < ESCALATE_AT) {
+      await update(job.issue_id, 'office', 'retry', `Poppy scheduled the next ${job.kind} attempt for ${issue.property_code}.`);
     }
-    await run("UPDATE poppy_automation_jobs SET state='pending',attempts=?,run_at=?,call_id=NULL,last_result=?,updated_at=? WHERE job_key=?", attempts, clock() + RETRIES[Math.min(attempts - 1, RETRIES.length - 1)], reason, clock(), job.job_key);
-    if (issue) await update(job.issue_id, 'office', 'retry', `Poppy will retry the ${job.kind} call for ${issue.property_code}; reason: ${reason}.`);
   }
   async function process(job) {
     const issue = await one('SELECT * FROM poppy_issues WHERE id=?', job.issue_id);
@@ -71,12 +86,33 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
       if (call?.status === 'ringing' || call?.status === 'accepted') await calls.expire(job.call_id);
       return retry(job, call?.status === 'accepted' ? 'no_feedback' : 'no_answer');
     }
+    if (job.kind === 'followup' && issue.state === 'waiting') {
+      const dispatch = await one("SELECT state,run_at FROM poppy_automation_jobs WHERE issue_id=? AND kind='dispatch'", issue.id);
+      if (dispatch && dispatch.state !== 'done') {
+        await run("UPDATE poppy_automation_jobs SET run_at=?,state='pending',updated_at=? WHERE job_key=?", Math.max(clock()+MINUTE, Number(dispatch.run_at)+MINUTE), clock(), job.job_key);
+        return;
+      }
+    }
     if (job.kind === 'followup' && Number(issue.next_followup_at || 0) > clock()) {
       await run("UPDATE poppy_automation_jobs SET run_at=?,state='pending',updated_at=? WHERE job_key=?", issue.next_followup_at, clock(), job.job_key);
       return;
     }
+    if (!issue.worker_handle) {
+      const role = issue.role || 'Field operations';
+      const route = await one('SELECT handle FROM poppy_worker_routes WHERE owner_id=? AND role=?', issue.owner_id, role);
+      if (route?.handle) {
+        const assigned = await run("UPDATE poppy_issues SET worker_handle=?,role=?,updated_at=? WHERE id=? AND worker_handle IS NULL AND state<>'done'", route.handle, role, clock(), issue.id);
+        if (!assigned.changes) return retry(job, 'assignment_changed');
+        issue.worker_handle = route.handle;
+        issue.role = role;
+      }
+    }
     if (!issue.worker_handle) return retry(job, 'no_worker_route');
     const result = await calls.dial(issue, job.kind);
+    if (result.state === 'busy_issue') {
+      await run("UPDATE poppy_automation_jobs SET state='pending',run_at=?,updated_at=? WHERE job_key=?", clock() + MINUTE, clock(), job.job_key);
+      return;
+    }
     if (result.state === 'ringing' || result.state === 'already_calling') {
       const timeout = result.call.status === 'accepted' ? 180000 : 120000;
       await run("UPDATE poppy_automation_jobs SET state='waiting',call_id=?,run_at=?,last_result=?,updated_at=? WHERE job_key=?", result.call.id, clock() + timeout, result.state, clock(), job.job_key);
@@ -91,10 +127,11 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
     busy = true;
     try {
       const now = clock();
-      await run("UPDATE poppy_automation_jobs SET state='pending' WHERE state='running' AND updated_at<?", now - 120000);
+      await run("UPDATE poppy_automation_jobs SET state=CASE WHEN call_id IS NULL THEN 'pending' ELSE 'waiting' END WHERE state='running' AND updated_at<?", now - 120000);
+      await run("UPDATE poppy_automation_jobs SET state='pending',run_at=?,updated_at=? WHERE state='needs_attention' AND issue_id IN (SELECT id FROM poppy_issues WHERE state<>'done')", now, now);
       const due = await all("SELECT * FROM poppy_automation_jobs WHERE state IN ('pending','waiting') AND run_at<=? ORDER BY run_at LIMIT 30", now);
       for (const job of due) {
-        const claimed = await run("UPDATE poppy_automation_jobs SET state='running',updated_at=? WHERE job_key=? AND state=?", clock(), job.job_key, job.state);
+        const claimed = await run("UPDATE poppy_automation_jobs SET state='running',updated_at=? WHERE job_key=? AND state=? AND run_at<=?", clock(), job.job_key, job.state, now);
         if (!claimed.changes) continue;
         try { await process(job); }
         catch (error) {
@@ -105,41 +142,46 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
     } finally { busy = false; }
   }
   async function onCallResult(call) {
-    const job = await one("SELECT * FROM poppy_automation_jobs WHERE call_id=? AND state IN ('waiting','running')", call.id);
-    if (!job) return;
-    if (call.status === 'declined' || call.status === 'ended') return retry(job, call.status);
-    if (call.status === 'accepted') {
-      await run("UPDATE poppy_automation_jobs SET run_at=?,updated_at=? WHERE job_key=?", clock() + 180000, clock(), job.job_key);
-      return;
-    }
-    if (call.status !== 'completed') return;
-    const feedback = parseWorkerFeedback(call.summary, clock());
-    if (call.appointment_at && Number(call.appointment_at) > clock()) feedback.appointment = Number(call.appointment_at);
-    const issue = await one('SELECT * FROM poppy_issues WHERE id=?', call.issue_id);
-    if (!issue) return finish(job, 'issue_removed');
-    if (issue.state === 'done') return finish(job, 'already_complete');
-    await update(issue.id, 'office', 'worker_feedback', `@${call.to_handle}: ${feedback.note}`);
-    if (feedback.declined) return retry(job, 'worker_declined');
-    if (feedback.done && call.purpose === 'followup') {
-      await run("UPDATE poppy_issues SET state='done',next_followup_at=NULL,updated_at=? WHERE id=?", clock(), issue.id);
-      await update(issue.id, 'guest', 'completed', `The worker confirmed that the ${issue.property_code} task is complete.`);
-      await finish(job, 'completed');
-      return;
-    }
-    await run("UPDATE poppy_issues SET state='progress',updated_at=? WHERE id=?", clock(), issue.id);
-    if (feedback.appointment) {
-      await run(`INSERT INTO poppy_task_schedule VALUES (?,?,?) ON CONFLICT(issue_id)
-        DO UPDATE SET scheduled_at=excluded.scheduled_at,updated_at=excluded.updated_at`, issue.id, feedback.appointment, clock());
-      await update(issue.id, 'guest', 'scheduled', `The worker accepted the ${issue.property_code} task. Visit scheduled for ${new Date(feedback.appointment).toISOString()}.`);
-    } else {
-      await update(issue.id, 'guest', 'accepted', `The worker accepted the ${issue.property_code} task. The office is confirming the visit time.`);
-      await update(issue.id, 'office', 'schedule_needed', `@${call.to_handle} accepted ${issue.property_code}, but no unambiguous visit time was recorded.`);
-    }
-    const baseline = clock() + (issue.urgency === 'urgent' ? 30 : 120) * 60000;
-    const next = feedback.appointment ? Math.max(baseline, feedback.appointment + 30 * 60000) : baseline;
-    await run('UPDATE poppy_issues SET next_followup_at=?,reminded_at=NULL WHERE id=?', next, issue.id);
-    await finish(job, 'accepted');
-    await enqueue(issue.id, 'followup', next);
+    return db.transaction(async () => {
+      const job = await one("SELECT * FROM poppy_automation_jobs WHERE call_id=? AND state IN ('waiting','running')", call.id);
+      if (!job) return;
+      if (call.status === 'declined' || call.status === 'ended') return retry(job, call.status);
+      if (call.status === 'accepted') {
+        await run("UPDATE poppy_automation_jobs SET run_at=?,updated_at=? WHERE job_key=?", clock() + 180000, clock(), job.job_key);
+        return;
+      }
+      if (call.status !== 'completed') return;
+      const feedback = parseWorkerFeedback(call.summary, clock());
+      if (call.appointment_at && Number(call.appointment_at) > clock()) feedback.appointment = Number(call.appointment_at);
+      const issue = await one('SELECT * FROM poppy_issues WHERE id=?', call.issue_id);
+      if (!issue) return finish(job, 'issue_removed');
+      if (issue.state === 'done') return finish(job, 'already_complete');
+      await update(issue.id, 'office', 'worker_feedback', `@${call.to_handle}: ${feedback.note}`);
+      if (feedback.declined) return retry(job, 'worker_declined');
+      if (feedback.done) {
+        await run("UPDATE poppy_issues SET state='done',next_followup_at=NULL,updated_at=? WHERE id=?", clock(), issue.id);
+        await update(issue.id, 'guest', 'completed', `The worker confirmed that the ${issue.property_code} task is complete.`);
+        await run("UPDATE poppy_automation_jobs SET state='done',last_result='completed',updated_at=? WHERE issue_id=? AND state<>'done'", clock(), issue.id);
+        return;
+      }
+      await run("UPDATE poppy_issues SET state='progress',updated_at=? WHERE id=?", clock(), issue.id);
+      if (feedback.appointment) {
+        await run(`INSERT INTO poppy_task_schedule VALUES (?,?,?) ON CONFLICT(issue_id)
+          DO UPDATE SET scheduled_at=excluded.scheduled_at,updated_at=excluded.updated_at`, issue.id, feedback.appointment, clock());
+        await update(issue.id, 'guest', 'scheduled', `The worker accepted the ${issue.property_code} task. Visit scheduled for ${new Date(feedback.appointment).toISOString()}.`);
+      } else if (call.purpose === 'followup') {
+        await update(issue.id, 'guest', 'progress', `The ${issue.property_code} task is still in progress. Poppy will check again.`);
+      } else {
+        await update(issue.id, 'guest', 'accepted', `The worker accepted the ${issue.property_code} task. Poppy will check again for a visit time.`);
+        await update(issue.id, 'office', 'schedule_needed', `@${call.to_handle} accepted ${issue.property_code}, but no unambiguous visit time was recorded.`);
+      }
+      const baseline = clock() + (issue.urgency === 'urgent' ? 30 : 120) * MINUTE;
+      const storedVisit = feedback.appointment || Number((await one('SELECT scheduled_at FROM poppy_task_schedule WHERE issue_id=?', issue.id))?.scheduled_at || 0);
+      const next = Math.max(baseline, storedVisit ? storedVisit + 30 * MINUTE : 0);
+      await run('UPDATE poppy_issues SET next_followup_at=?,reminded_at=NULL WHERE id=?', next, issue.id);
+      await finish(job, 'accepted');
+      await enqueue(issue.id, 'followup', next);
+    });
   }
   async function attachManualCall(call) {
     const now = clock();

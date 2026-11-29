@@ -55,13 +55,14 @@ adb('shell','am','start','-a','android.intent.action.VIEW','-d',origin+'/poppy-s
 const target=await page();
 const device=await connect(target);
 await device.command('Browser.grantPermissions',{origin,permissions:['notifications']});
-await until('worker application loaded',()=>device.evaluate('typeof enableClosedAppCalls === "function"'));
-await device.evaluate('api("/auth/password",'+JSON.stringify({email:worker.email,password:worker.password})+').then(r=>Boolean(r.user))');
-await device.evaluate('api("/settings",{allowAI:true},"PATCH").then(r=>r.allowAI)');
-await device.evaluate('navigator.serviceWorker.register("/poppy-sw.js").then(()=>navigator.serviceWorker.ready).then(()=>true)');
-await device.evaluate('enableClosedAppCalls().then(()=>true)');
-console.log('Cloud Android registered a real push subscription.');
+await until('worker sign-in is visible', () => device.evaluate('document.getElementById("passwordForm")?.hidden === false'));
+await device.evaluate(`document.getElementById("loginEmail").value = ${JSON.stringify(worker.email)}; document.getElementById("loginPassword").value = ${JSON.stringify(worker.password)}; document.getElementById("passwordForm").requestSubmit(); true`);
+await until('staff workspace loaded', () => device.evaluate('document.getElementById("workspace")?.hidden === false'));
 const dispatcherCookie=(await api('/auth/password',owner)).cookie;
+await device.evaluate(`fetch('/api/settings',{method:'PATCH',headers:{'Content-Type':'application/json'},body:'{"allowAI":true}'}).then(r=>r.ok)`);
+await device.evaluate('document.getElementById("enablePush").click(); true');
+await until('Android registered a push subscription', async () => (await api('/lookup',{handle:worker.handle},dispatcherCookie)).body.user?.closedAppCalls);
+console.log('Cloud Android registered a real push subscription.');
 const cleanupCookie=(await api('/auth/password',worker)).cookie;
 const blank=await device.command('Target.createTarget',{url:'about:blank'});
 assert.ok(blank.targetId);
@@ -91,11 +92,12 @@ try {
     adb('shell','input','tap',String((+pos[1]+ +pos[3])>>1),String((+pos[2]+ +pos[4])>>1));return true;
   },90);
   const reopened=await connect(await page());
-  await until('worker can answer the actual incoming call',()=>reopened.evaluate('typeof state!=="undefined" && state.call?.id==='+JSON.stringify(callId)+' && !document.getElementById("acceptCall").hidden'));
+  await until('worker can answer the actual incoming call',()=>reopened.evaluate(`new URL(location.href).searchParams.get('call') === ${JSON.stringify(callId)} && !document.getElementById("acceptCall")?.hidden`));
   console.log('Android displayed the closed-app notification and reopened the exact assigned call.');
   await reopened.evaluate('document.getElementById("acceptCall").click()');
-  await until('worker received assignment details after answering',()=>reopened.evaluate('state.call?.status==="accepted" && state.call.instructions.includes('+JSON.stringify(code)+')'));
-  await reopened.evaluate('api("/signal",{type:"ai-reply",callId:'+JSON.stringify(callId)+',reply:"I accept this cloud test assignment."}).then(r=>r.status)');
+  await until('worker received assignment details after answering',()=>reopened.evaluate(`document.getElementById("callContext").textContent.includes(${JSON.stringify(code)})`));
+  await reopened.evaluate('document.querySelector("[data-call-reply=progress]").click()');
+  await until('worker saved feedback',()=>reopened.evaluate('document.getElementById("callState").textContent === "Update saved" || document.getElementById("callState").textContent === "Worker replied"'));
   reopened.close();
   console.log('Worker opened the notification, answered, received the property instructions and submitted feedback.');
 } finally {

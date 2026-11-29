@@ -50,8 +50,9 @@ export async function createCalls(db, auth, push = null) {
     if (!workerOnline && !(await push?.hasSubscription(issue.worker_handle))) return { state: 'offline' };
     const office = await one('SELECT handle FROM users WHERE id=?', issue.owner_id);
     if (!office) return { state: 'office_unavailable' };
-    const existing = await one("SELECT * FROM poppy_calls WHERE issue_id=? AND purpose=? AND status IN ('ringing','accepted') ORDER BY created_at DESC LIMIT 1", issue.id, purpose);
-    if (existing) return { state: 'already_calling', call: existing };
+    const activeCall = () => one("SELECT * FROM poppy_calls WHERE issue_id=? AND status IN ('ringing','accepted') ORDER BY created_at DESC LIMIT 1", issue.id);
+    const existing = await activeCall();
+    if (existing) return { state: existing.purpose === purpose ? 'already_calling' : 'busy_issue', call: existing };
     const instructions = purpose === 'followup'
       ? `Poppy follow-up for property ${issue.property_code}. Task: ${issue.problem}. Please report what has been done, what remains, and the next visit time if needed.`
       : `Poppy task for property ${issue.property_code}. Guest problem: ${issue.problem}. Your assigned role is ${issue.role || 'maintenance'}. Please say whether you accept and when you can attend. Confirm completion only after the work is done.`;
@@ -59,7 +60,15 @@ export async function createCalls(db, auth, push = null) {
     const spokenInstructions = latestMessage ? `${instructions} Latest guest message: ${latestMessage.body.slice(0, 1000)}` : instructions;
     const now = Date.now();
     const call = { id: randomUUID(), issue_id: issue.id, from_handle: office.handle, to_handle: issue.worker_handle, purpose, status: 'ringing', instructions: spokenInstructions, summary: null, created_at: now, updated_at: now, appointment_at: null };
-    await run('INSERT INTO poppy_calls VALUES (?,?,?,?,?,?,?,?,?,?,?)', call.id, call.issue_id, call.from_handle, call.to_handle, call.purpose, call.status, call.instructions, call.summary, now, now, null);
+    const inserted = await run(`INSERT INTO poppy_calls SELECT ?,?,?,?,?,?,?,?,?,?,?
+      WHERE EXISTS (SELECT 1 FROM poppy_issues WHERE id=? AND state<>'done' AND worker_handle=?)
+      AND NOT EXISTS (SELECT 1 FROM poppy_calls WHERE issue_id=? AND status IN ('ringing','accepted'))`,
+      call.id, call.issue_id, call.from_handle, call.to_handle, call.purpose, call.status,
+      call.instructions, call.summary, now, now, null, issue.id, call.to_handle, issue.id);
+    if (!inserted.changes) {
+      const active = await activeCall();
+      return { state: active?.purpose === purpose ? 'already_calling' : 'busy_issue', call: active };
+    }
     await announce(call);
     if (push) {
       const delivered = await push.send(issue.worker_handle, call);
@@ -134,7 +143,8 @@ export async function createCalls(db, auth, push = null) {
         nextStatus = 'completed';
       } else if (type === 'end' && call.status === 'accepted') nextStatus = 'ended';
       else return res.status(409).json({ error: 'This call action is unavailable.' });
-      await run('UPDATE poppy_calls SET status=?,summary=?,appointment_at=?,updated_at=? WHERE id=?', nextStatus, summary, appointmentAt, Date.now(), call.id);
+      const changed = await run('UPDATE poppy_calls SET status=?,summary=?,appointment_at=?,updated_at=? WHERE id=? AND status=?', nextStatus, summary, appointmentAt, Date.now(), call.id, call.status);
+      if (!changed.changes) return res.status(409).json({ error: 'The call changed. Check its latest status.' });
       call.status = nextStatus; call.summary = summary; call.appointment_at = appointmentAt;
       await announce(call);
       if (automation) await automation.onCallResult(call);

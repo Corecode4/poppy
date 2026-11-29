@@ -122,7 +122,9 @@ async function startRecording(epoch = voiceEpoch) {
   try {
     stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
     if (!handsFree || epoch!==voiceEpoch) {stream.getTracks().forEach(t=>t.stop());return;}
-    context=new AudioContext(); await context.resume();
+    try { context = new AudioContext({ sampleRate: 16000 }); }
+    catch { context = new AudioContext(); }
+    await context.resume();
     if (!handsFree || epoch!==voiceEpoch) {stream.getTracks().forEach(t=>t.stop());await context.close();return;}
     const source=context.createMediaStreamSource(stream), processor=context.createScriptProcessor(4096,1,1);
     const r={stream,context,source,processor,chunks:[],heard:false,lastSound:0,epoch};
@@ -131,7 +133,7 @@ async function startRecording(epoch = voiceEpoch) {
       const data=event.inputBuffer.getChannelData(0); r.chunks.push(new Float32Array(data));
       let energy=0; for(let i=0;i<data.length;i+=4) energy+=data[i]*data[i];
       if(Math.sqrt(4*energy/data.length)>0.014){r.heard=true;r.lastSound=performance.now();}
-      if(r.heard && performance.now()-r.lastSound>1400) void stopRecording();
+      if(r.heard && performance.now()-r.lastSound>950) void stopRecording();
     };
     source.connect(processor); processor.connect(context.destination);
     r.timer=setTimeout(()=>void stopRecording(),16000);

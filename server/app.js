@@ -37,12 +37,12 @@ const gradium = {
     if (!response.ok) throw Object.assign(new Error('Voice reply is unavailable.'), { status: 502 });
     return { buffer: Buffer.from(await response.arrayBuffer()), contentType: 'audio/wav' };
   },
-  async transcribeAudioBuffer({ audioBase64 }) {
+  async transcribeAudioBuffer({ audioBase64, language = 'en' }) {
     const audio = Buffer.from(audioBase64, 'base64');
     if (!audio.length || audio.length > 4 * 1024 * 1024) throw Object.assign(new Error('Recording is empty or too large.'), { status: 400 });
     const url = new URL(`${apiBase}/speech/asr`);
     url.searchParams.set('model', 'default'); url.searchParams.set('input_format', 'wav');
-    url.searchParams.set('json_config', JSON.stringify({ language: 'en' }));
+    if (language !== 'auto') url.searchParams.set('json_config', JSON.stringify({ language }));
     const response = await fetch(url, { method: 'POST', headers: { 'x-api-key': key, 'Content-Type': 'audio/wav' }, body: audio, signal: AbortSignal.timeout(20000) });
     if (!response.ok) throw Object.assign(new Error('Voice transcription is unavailable.'), { status: 502 });
     const parts = [];

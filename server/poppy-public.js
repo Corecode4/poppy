@@ -2,6 +2,7 @@ import { Router } from "express";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { suggestPoppyRole } from "./poppy-ops.js";
 
+const LANGUAGES = new Set(["en","de","fr","es","pt","auto"]);
 const CODE = /^[A-Z]{2,5}-\d{2,6}$/;
 const tokenHash = (token) => createHash("sha256").update(token).digest("hex");
 const buckets = new Map();
@@ -30,7 +31,8 @@ export async function createPoppyPublic(db, gradium, env, automation = {}, push 
     try {
       const audio = String(req.body?.audio || "");
       if (!audio || audio.length > 5600000) return res.status(400).json({ error: "Recording is empty or too long." });
-      const result = await gradium.transcribeAudioBuffer({ audioBase64: audio, inputFormat: "wav", language: "en" });
+      const language = LANGUAGES.has(req.body?.language) ? req.body.language : "en";
+      const result = await gradium.transcribeAudioBuffer({ audioBase64: audio, inputFormat: "wav", language });
       res.json(result);
     } catch (error) { next(error); }
   });
