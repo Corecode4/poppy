@@ -12,6 +12,8 @@ import { createNativeWorkers } from './native-workers.js';
 import { createNativePush } from './native-push.js';
 import { finalizeWav } from './gradium-wav.js';
 import { createPlatformFoundation } from '../src/adapters/registry.ts';
+import { createPgPoolExecutor } from '../src/db/client.ts';
+import { checkMigrationStatus, loadMigrationFiles } from '../src/db/migrator.ts';
 
 const root = resolve(process.cwd());
 export async function createApp(env = process.env, { serverless = false, openDatabase } = {}) {
@@ -66,6 +68,39 @@ app.get('/api/platform/readiness', auth.requireUser, (req, res) => {
     return res.status(403).json({ error: 'Office access required.' });
   }
   return res.set('Cache-Control', 'no-store').json(foundation.getReadinessReport());
+});
+app.get('/api/platform/sync-health', auth.requireUser, async (req, res, next) => {
+  try {
+    const officeEmail = String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase();
+    if (!officeEmail || req.user.email !== officeEmail) {
+      return res.status(403).json({ error: 'Office access required.' });
+    }
+    const migrationFiles = loadMigrationFiles().map((m) => m.id);
+    const databaseUrl = String(env.DATABASE_URL || '').trim();
+    if (!databaseUrl) {
+      return res.set('Cache-Control', 'no-store').json({
+        configured: false,
+        mode: 'unconfigured',
+        migrationsOnDisk: migrationFiles,
+        blocker: 'DATABASE_URL / Supabase Postgres staging credentials are not configured yet.'
+      });
+    }
+    const pg = createPgPoolExecutor(databaseUrl);
+    try {
+      const migrations = await checkMigrationStatus(pg);
+      const health = await pg.query('SELECT * FROM public.v_data_sync_health ORDER BY organization_slug ASC');
+      return res.set('Cache-Control', 'no-store').json({
+        configured: true,
+        mode: 'live',
+        migrations,
+        syncHealth: health.rows
+      });
+    } finally {
+      await pg.close();
+    }
+  } catch (error) {
+    next(error);
+  }
 });
 app.use('/api/native-workers', nativeWorkers);
 app.use('/api/native-workers', nativePush.router);

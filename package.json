@@ -8,25 +8,32 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env server/index.js",
-    "lint": "eslint src server api netlify tests",
+    "lint": "eslint src server api netlify scripts tests",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "tsc -p tsconfig.json",
+    "db:migrate:check": "node --env-file-if-exists=.env scripts/db-migrate.mjs --check",
+    "db:migrate:dry-run": "node --env-file-if-exists=.env scripts/db-migrate.mjs --target=staging --dry-run",
+    "db:migrate:staging": "node --env-file-if-exists=.env scripts/db-migrate.mjs --target=staging --apply",
     "test": "node --test tests/*.test.js",
     "verify": "npm run lint && npm run typecheck && npm run build && npm test"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
     "@simplewebauthn/server": "14.1.0",
+    "@supabase/supabase-js": "2.119.2",
     "@vercel/queue": "0.11.0",
     "express": "^5.1.0",
     "helmet": "^8.1.0",
+    "pg": "8.23.1",
     "serverless-http": "^4.0.0",
     "web-push": "^3.6.7",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
     "@eslint/js": "10.0.1",
     "@types/node": "26.6.11",
+    "@types/pg": "8.23.1",
     "eslint": "10.16.0",
     "globals": "17.14.0",
     "typescript": "6.0.3",

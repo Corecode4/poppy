@@ -18,7 +18,7 @@ export default [
   },
   js.configs.recommended,
   {
-    files: ['server/**/*.js', 'api/**/*.js', 'netlify/**/*.mjs', 'tests/**/*.{js,mjs}'],
+    files: ['server/**/*.js', 'api/**/*.js', 'netlify/**/*.mjs', 'scripts/**/*.mjs', 'tests/**/*.{js,mjs}'],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: 'module',

@@ -266,6 +266,18 @@ test('office-protected /api/platform/readiness returns secret-free platform stat
     assert.equal(parsed.customerAccessEnabled, false);
     assert.equal(parsed.financeModuleDeferred, true);
     assert.equal(parsed.providers.length, 5);
+
+    // Sync-health endpoint enforces auth and honestly reports unconfigured Postgres without faking live status
+    const unauthSync = await fetch(`${base}/api/platform/sync-health`);
+    assert.equal(unauthSync.status, 401);
+    const syncRes = await fetch(`${base}/api/platform/sync-health`, {
+      headers: { cookie: officeCookie }
+    });
+    assert.equal(syncRes.status, 200);
+    const syncData = await syncRes.json();
+    assert.equal(syncData.configured, false);
+    assert.equal(syncData.mode, 'unconfigured');
+    assert.equal(syncData.migrationsOnDisk.length, 4);
   } finally {
     automation?.stop();
     if (server) await new Promise((resolve) => server.close(resolve));

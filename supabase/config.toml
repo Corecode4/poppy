@@ -1,0 +1,21 @@
+# Supabase project configuration for Poppy (local CLI & staging/production migration structure)
+project_id = "poppy-maintenance"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+extra_search_path = ["public"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 16
+
+[db.migrations]
+enabled = true
+schema_paths = []
+
+[storage]
+enabled = true
+file_size_limit = "10MiB"
