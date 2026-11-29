@@ -1,0 +1,10 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="guest" android:enabled="true" android:icon="@drawable/ic_poppy"
+        android:shortcutShortLabel="@string/guest_shortcut">
+        <intent android:action="app.poppy.ops.OPEN_GUEST" android:targetPackage="app.poppy.ops" android:targetClass="app.poppy.ops.Home"/>
+    </shortcut>
+    <shortcut android:shortcutId="worker" android:enabled="true" android:icon="@drawable/ic_poppy"
+        android:shortcutShortLabel="@string/work_shortcut">
+        <intent android:action="app.poppy.ops.OPEN_WORKER" android:targetPackage="app.poppy.ops" android:targetClass="app.poppy.ops.Home"/>
+    </shortcut>
+</shortcuts>

@@ -4,11 +4,13 @@ class PoppyTransport {
     if (this.closed) return;
     try {
       const response = await fetch(`/api/events?after=${this.cursor}`);
+      if (response.status === 401) { this.close(); this.onclose?.(); return; }
       if (!response.ok) throw new Error('Connection lost');
       const data = await response.json();
+      if (this.readyState !== 1) { this.readyState = 1; this.onopen?.(); }
       this.cursor = data.cursor;
       for (const event of data.events) this.onmessage?.({ data: JSON.stringify(event) });
-    } catch { this.readyState = 0; this.onclose?.(); return; }
+    } catch { if (this.readyState !== 0) { this.readyState = 0; this.onclose?.(); } this.timer = setTimeout(() => this.poll(), 5000); return; }
     this.timer = setTimeout(() => this.poll(), 2000);
   }
   async send(message) {

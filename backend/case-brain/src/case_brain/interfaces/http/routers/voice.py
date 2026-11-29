@@ -17,6 +17,7 @@ import logging
 import time
 import wave
 
+import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.responses import Response
 
@@ -39,7 +40,13 @@ from case_brain.infrastructure.speech.gradium import (
     synthesize_bytes,
     transcribe,
 )
-from case_brain.interfaces.http.channels import ChannelAdapter, ChannelError, build_registry, pick_dialer
+from case_brain.interfaces.http.channels import (
+    ChannelAdapter,
+    ChannelError,
+    PoppyChannel,
+    build_registry,
+    pick_dialer,
+)
 from case_brain.interfaces.http.schemas import BrowserSession, Outbound, Speak, TextIn
 
 log = logging.getLogger("case_brain.voice")
@@ -161,6 +168,47 @@ def browser_session(body: BrowserSession, request: Request) -> dict:
     return {"call_id": g.call_id, "grant": grant, "ws_path": "/api/channels/browser/ws", "format": "pcm_16000"}
 
 
+# ---------------- Poppy app: username calls ----------------
+
+
+def _poppy(request: Request) -> PoppyChannel:
+    adapter = request.app.state.channels.get("poppy")
+    if not isinstance(adapter, PoppyChannel) or not adapter.ready():
+        raise HTTPException(404, "poppy channel not configured: set POPPY_API_URL and POPPY_BRAIN_TOKEN")
+    return adapter
+
+
+@router.post("/api/channels/poppy/session")
+def poppy_session(body: BrowserSession, request: Request) -> dict:
+    """The guest calls in from the Poppy app. Only the Poppy API may ask (shared token); it vouches for the user."""
+    adapter = _poppy(request)
+    if not adapter.authorized(request):
+        raise HTTPException(401, "poppy token required")
+    if not request.app.state.speech_enabled:
+        raise HTTPException(503, "speech is off: set GRADIUM_API_KEY")
+    if not body.reservation_id or not pack().reservation_view(body.reservation_id):
+        raise HTTPException(404, "reservation not found")
+    grant, g = new_grant("poppy", body.reservation_id, "inbound")
+    _event("poppy", "voice.app_call", call_id=g.call_id, reservation_id=body.reservation_id)
+    return {"call_id": g.call_id, "grant": grant, "ws_url": adapter.ws_url, "format": "pcm_16000"}
+
+
+@router.post("/api/channels/poppy/invite")
+async def poppy_invite(body: BrowserSession, request: Request) -> dict:
+    """A one-use link for the guest to join the Poppy app with a username (no phone number, no e-mail)."""
+    _admin(request)
+    adapter = _poppy(request)
+    res = pack().reservation_view(body.reservation_id or "")
+    if not res:
+        raise HTTPException(404, "reservation not found")
+    try:
+        out = await adapter.invite(body.reservation_id or "", res.get("guestFirstName") or "")
+    except (ChannelError, httpx.HTTPError) as exc:
+        raise HTTPException(502, f"Poppy refused the invitation: {str(exc)[:120]}") from exc
+    _event("poppy", "voice.invite", reservation_id=body.reservation_id)
+    return {"link": out.get("link"), "expires_at": out.get("expiresAt"), "joined": out.get("joined", False)}
+
+
 # ---------------- text channels ----------------
 
 
@@ -192,8 +240,6 @@ async def outbound(body: Outbound, request: Request) -> dict:
     voice: VoiceSettings = request.app.state.voice
     if not request.app.state.speech_enabled:
         raise HTTPException(503, "speech is off: set GRADIUM_API_KEY")
-    if not voice.public_url:
-        raise HTTPException(503, "VOICE_PUBLIC_URL is not set")
     res = pack().reservation_view(body.reservation_id)
     if not res:
         raise HTTPException(404, "reservation not found")
@@ -203,16 +249,28 @@ async def outbound(body: Outbound, request: Request) -> dict:
         adapter = pick_dialer(request.app.state.channels, body.channel, voice.default_channel)
     except ChannelError as exc:
         raise HTTPException(503, str(exc)) from exc
-    to = destination_for(body.reservation_id, voice)
-    if not to:
-        raise HTTPException(409, "no destination: set VOICE_DEMO_TO_NUMBER or VOICE_DIAL_GUESTS=1")
+    if isinstance(adapter, PoppyChannel):
+        to = body.reservation_id  # the Poppy API maps it to the guest's username; no number anywhere
+    else:
+        if not voice.public_url:
+            raise HTTPException(503, "VOICE_PUBLIC_URL is not set")
+        to = destination_for(body.reservation_id, voice)
+        if not to:
+            raise HTTPException(409, "no destination: set VOICE_DEMO_TO_NUMBER or VOICE_DIAL_GUESTS=1")
     lang = speech_language(res.get("language"))
     opening = phrase(lang, "outbound", name=res.get("guestFirstName") or "") + (
         f" {body.message}" if body.message else ""
     )
     grant, g = new_grant(adapter.name, body.reservation_id, "outbound", opening)
     try:
-        call_ref = await adapter.dial(to, grant, g.call_id)
+        if isinstance(adapter, PoppyChannel):
+            call_ref = await adapter.dial(to, grant, g.call_id, opening)
+        else:
+            call_ref = await adapter.dial(to, grant, g.call_id)
+    except ChannelError as exc:  # Poppy says why (no username yet, nobody reachable); never a number or a key
+        GRANTS.redeem(grant, adapter.name)
+        _event(adapter.name, "voice.dial_failed", call_id=g.call_id, error="refused")
+        raise HTTPException(409 if isinstance(adapter, PoppyChannel) else 502, str(exc)[:160]) from exc
     except Exception as exc:  # provider errors must not leak numbers or keys back to the caller
         GRANTS.redeem(grant, adapter.name)
         _event(adapter.name, "voice.dial_failed", call_id=g.call_id, error=type(exc).__name__)

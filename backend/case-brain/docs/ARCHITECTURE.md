@@ -100,7 +100,7 @@ backend/case-brain/
       app.py                  create_app(): lifespan, CORS, request log, routers
       schemas.py              request bodies and id patterns
       routers/                messages, photos, metrics, cases, events, graph, scenarios, evals, versions, system, pages
-  tests/                      89 tests: domain rules, pipeline end to end, API, layer rules
+  tests/                      92 tests: domain rules, pipeline end to end, API, layer rules
 
 frontend/brain-dashboard/     index.html (scenarios, chat, decision tree, graph), tickets.html, trace.html, common.*
 deploy/local/compose.yaml     neo4j, phoenix, seed, mcp-data, mcp-tools, brain, poppy-api

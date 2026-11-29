@@ -37,6 +37,10 @@ class VoiceSettings:
     browser_enabled: bool
     barge_in: bool
     default_channel: str
+    # Poppy app: calls by username over the internet, no phone number on either side
+    poppy_api_url: str = ""  # server to server, e.g. http://poppy-api:3100
+    poppy_token: str = ""  # shared secret, also set as POPPY_BRAIN_TOKEN in the Poppy API
+    poppy_media_url: str = ""  # where the guest's browser reaches this API, e.g. ws://localhost:8000
 
     def wss(self, path: str) -> str:
         base = self.public_url.rstrip("/")
@@ -56,6 +60,9 @@ def load_voice_settings() -> VoiceSettings:
         browser_enabled=_flag("VOICE_BROWSER_ENABLED", "1"),
         barge_in=_flag("VOICE_BARGE_IN", "1"),
         default_channel=os.environ.get("VOICE_CHANNEL", ""),
+        poppy_api_url=os.environ.get("POPPY_API_URL", "").rstrip("/"),
+        poppy_token=os.environ.get("POPPY_BRAIN_TOKEN", ""),
+        poppy_media_url=os.environ.get("POPPY_MEDIA_URL", "ws://localhost:8000").rstrip("/"),
     )
 
 

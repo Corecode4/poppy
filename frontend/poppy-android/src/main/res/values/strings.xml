@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Poppy</string>
+    <string name="work_shortcut">Worker calls</string>
+    <string name="guest_shortcut">Guest support</string>
+</resources>

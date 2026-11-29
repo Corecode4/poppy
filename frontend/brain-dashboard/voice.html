@@ -143,6 +143,19 @@
         </p>
         <div class="chan mut" id="chan"></div>
       </div>
+      <div class="card" id="poppyCard" hidden>
+        <b>Guest app (username calls, no phone number)</b>
+        <p class="mut">
+          Invite the selected guest to the Poppy app, then call them there. The brain only sends the reservation;
+          the Poppy app knows the username and rings the guest's phone over the internet.
+        </p>
+        <div class="row">
+          <button id="invite">Invite guest to the app</button>
+          <button id="ring" class="call">Call guest in the app</button>
+        </div>
+        <p id="poppyState" class="mut"></p>
+        <p><a id="inviteLink" target="_blank" rel="noopener" hidden></a></p>
+      </div>
       <div class="card"><div id="log"></div></div>
     </main>
     <script src="/static/common.js"></script>
@@ -181,6 +194,7 @@
           o.textContent = `${r.guestFirstName} · ${r.unitName} · ${r.state} (${r.language})`;
           $("rsv").appendChild(o);
         }
+        $("poppyCard").hidden = !chans.channels.poppy?.ready;
         $("chan").innerHTML =
           `speech: ${esc(chans.speech)} · ` +
           Object.entries(chans.channels)
@@ -283,6 +297,35 @@
         $("go").className = "call";
         state(msg || "Idle.");
       }
+
+      async function poppyAction(path, body, busy) {
+        const rid = $("rsv").value;
+        if (!rid) return ($("poppyState").textContent = "Pick a guest first.");
+        $("poppyState").textContent = busy;
+        const r = await fetch(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ reservation_id: rid, ...body }),
+        });
+        const out = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(out.detail || r.status);
+        return out;
+      }
+      $("invite").onclick = () =>
+        poppyAction("/api/channels/poppy/invite", {}, "Creating a one-use link…")
+          .then((out) => {
+            $("inviteLink").href = out.link;
+            $("inviteLink").textContent = out.link;
+            $("inviteLink").hidden = false;
+            $("poppyState").textContent = out.joined
+              ? "The guest already has a username; this link signs in another device."
+              : "Open this link on the guest's phone (or the emulator). It works once, for 7 days.";
+          })
+          .catch((e) => ($("poppyState").textContent = "Invite failed: " + e.message));
+      $("ring").onclick = () =>
+        poppyAction("/api/calls/outbound", { channel: "poppy" }, "Ringing the guest's app…")
+          .then((out) => ($("poppyState").textContent = "Ringing the guest. Answer on their phone; the case and events update live."))
+          .catch((e) => ($("poppyState").textContent = "Call failed: " + e.message));
 
       $("go").onclick = () =>
         ws ? stop("Hung up.") : start().catch((e) => stop("Error: " + e.message));

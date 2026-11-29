@@ -1,8 +1,6 @@
-import { createClient } from '@libsql/client';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-export function openDatabase(env) {
-  const client = createClient({ url: `file:${env.DB_PATH || 'data/poppy.sqlite'}` });
+export function adaptDatabase(client) {
   const active = new AsyncLocalStorage();
   const execute = (sql, args) => (active.getStore() || client).execute({ sql, args });
   return {

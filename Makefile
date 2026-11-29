@@ -21,7 +21,7 @@ export NEO4J_BOLT_PORT ?= 7687
 export PHOENIX_PORT ?= 6006
 PORT_VARS := POPPY_PORT BRAIN_PORT MCP_DATA_PORT MCP_TOOLS_PORT NEO4J_HTTP_PORT NEO4J_BOLT_PORT PHOENIX_PORT
 
-.PHONY: help setup env build test lint run run-api run-brain ports up down logs ps seed open clean
+.PHONY: help setup env build test lint run run-api run-brain ports up down logs ps seed open clean phone-setup phone guest-reset
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -34,6 +34,7 @@ setup: env ## install dependencies for both backends (npm, uv)
 env: ## create the .env files from their examples (all keys optional)
 	@test -f $(API)/.env || (cp $(API)/.env.example $(API)/.env && echo "created $(API)/.env")
 	@$(MAKE) -s -C $(BRAIN) env
+	@deploy/local/link-env.sh
 
 test: ## run the tests of both backends
 	cd $(API) && npm test
@@ -41,7 +42,7 @@ test: ## run the tests of both backends
 
 lint: ## lint the case brain (ruff) and check the Node sources parse
 	$(MAKE) -C $(BRAIN) lint
-	cd $(API) && for f in src/*.js; do node --check $$f || exit 1; done
+	cd $(API) && for f in server/*.js ../../frontend/poppy-web/*.js; do node --check $$f || exit 1; done
 
 run-api: ## run the Poppy API and web app on :3100
 	cd $(API) && npm start
@@ -96,3 +97,13 @@ clean: ## stop the stack, delete its volumes and local state
 	-$(COMPOSE) down -v
 	$(MAKE) -C $(BRAIN) clean
 	rm -rf $(API)/data
+
+# ---------------- demo phone and guest app ----------------
+phone-setup: ## Android emulator for the demo: download the image (~1.5 GB, once) and create the AVD
+	deploy/local/android-phone.sh setup
+
+phone: ## boot the emulator, forward :3100 and :8000 to the laptop, open the guest app (LINK= an invite link)
+	deploy/local/android-phone.sh start $(LINK)
+
+guest-reset: ## forget every guest username, guest call and invite link in the running Poppy API
+	docker exec -w /app poppy-poppy-api-1 node server/reset-guests.js

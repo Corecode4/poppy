@@ -2,19 +2,20 @@ import express from 'express';
 import helmet from 'helmet';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { openDatabase } from './database.js';
 import { createAuth } from './auth.js';
 import { createCalls } from './calls.js';
+import { createAutomation } from './automation.js';
+import { createBrainBridge } from './brain-bridge.js';
+import { createPush } from './push.js';
 import { createPoppyOps } from './poppy-ops.js';
 import { createPoppyPublic } from './poppy-public.js';
 
-const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const env = process.env;
-// The web pages live in frontend/poppy-web; containers set FRONTEND_DIR to where they copied them.
-const frontend = resolve(env.FRONTEND_DIR || resolve(root, '../../frontend/poppy-web'));
-if (env.NODE_ENV === 'production') throw new Error('Production sign-in and abuse controls must be configured before launch.');
-mkdirSync(resolve(root, 'data'), { recursive: true });
+const root = resolve(process.cwd());
+export async function createApp(env = process.env, { serverless = false, openDatabase } = {}) {
+if (!openDatabase) throw new Error('Poppy database adapter is missing.');
+if (env.NODE_ENV === 'production' && (!env.POPPY_OFFICE_EMAIL || !env.POPPY_SETUP_TOKEN || !env.PUSH_PUBLIC_KEY || !env.PUSH_PRIVATE_KEY || !env.GRADIUM_API_KEY)) throw new Error('Poppy production credentials are incomplete.');
+if (env.NODE_ENV === 'production' && serverless && (!env.TURSO_DATABASE_URL || !env.TURSO_AUTH_TOKEN)) throw new Error('Poppy hosted database credentials are incomplete.');
+if (!serverless) mkdirSync(resolve(root, 'data'), { recursive: true });
 const db = openDatabase(env);
 const app = express();
 app.disable('x-powered-by');
@@ -22,6 +23,8 @@ app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: '6mb' }));
 
 const auth = await createAuth(db, env);
+const hooks = {};
+const ops = await createPoppyOps(db, auth, env, hooks);
 const apiBase = String(env.GRADIUM_API_BASE || 'https://api.gradium.ai/api').replace(/\/+$/, '');
 const key = String(env.GRADIUM_API_KEY || '').trim();
 const gradium = {
@@ -35,12 +38,12 @@ const gradium = {
     if (!response.ok) throw Object.assign(new Error('Voice reply is unavailable.'), { status: 502 });
     return { buffer: Buffer.from(await response.arrayBuffer()), contentType: 'audio/wav' };
   },
-  async transcribeAudioBuffer({ audioBase64 }) {
+  async transcribeAudioBuffer({ audioBase64, language = 'en' }) {
     const audio = Buffer.from(audioBase64, 'base64');
     if (!audio.length || audio.length > 4 * 1024 * 1024) throw Object.assign(new Error('Recording is empty or too large.'), { status: 400 });
     const url = new URL(`${apiBase}/speech/asr`);
     url.searchParams.set('model', 'default'); url.searchParams.set('input_format', 'wav');
-    url.searchParams.set('json_config', JSON.stringify({ language: 'en' }));
+    if (language !== 'auto') url.searchParams.set('json_config', JSON.stringify({ language }));
     const response = await fetch(url, { method: 'POST', headers: { 'x-api-key': key, 'Content-Type': 'audio/wav' }, body: audio, signal: AbortSignal.timeout(20000) });
     if (!response.ok) throw Object.assign(new Error('Voice transcription is unavailable.'), { status: 502 });
     const parts = [];
@@ -52,22 +55,41 @@ const gradium = {
   }
 };
 
+const push = await createPush(db, auth, env);
+const publicAgent = await createPoppyPublic(db, gradium, env, hooks, push);
+const calls = await createCalls(db, auth, push);
+const automation = await createAutomation(db, calls, { intervalMs: serverless ? 0 : 10000 });
+calls.setAutomation(automation);
+const bridge = await createBrainBridge(db, auth, calls, push, env);
+Object.assign(hooks, { enqueue: async (...args) => {
+  const key = await automation.enqueue(...args);
+  if (serverless && args[1] === 'dispatch') await automation.tick();
+  return key;
+}, jobs: automation.jobs });
+
 app.use('/api/auth', auth.router);
-app.use('/api', createCalls(auth));
+app.use('/api', push.router);
+app.use('/api', calls.router);
+app.use('/api', bridge.router);
+app.get('/api/health', async (_req, res, next) => {
+  try { await db.prepare('SELECT 1 AS ok').get(); res.json({ ok: true }); }
+  catch (error) { next(error); }
+});
 app.get('/api/status', (_req, res) => res.json({ gradium: { enabled: gradium.enabled } }));
-app.use('/api/poppy', await createPoppyOps(db, auth, env));
-app.use('/api/poppy-public', await createPoppyPublic(db, gradium, env));
-app.get('/', (_req, res) => res.sendFile(resolve(frontend, 'poppy-app.html')));
-app.get('/poppy-staff.html', (_req, res) => res.sendFile(resolve(frontend, 'poppy-staff.html')));
+app.use('/api/poppy', ops);
+app.use('/api/poppy-public', publicAgent);
+app.get('/', (_req, res) => res.sendFile(resolve(root, 'public/poppy-app.html')));
+app.get('/poppy-staff.html', (_req, res) => res.sendFile(resolve(root, 'public/poppy-staff.html')));
+app.get('/poppy-guest.html', (_req, res) => res.sendFile(resolve(root, 'public/poppy-guest.html')));
 app.get('/poppy.html', auth.requireUser, (req, res) => {
   if (!env.POPPY_OFFICE_EMAIL || req.user.email !== env.POPPY_OFFICE_EMAIL.trim().toLowerCase()) return res.status(403).send('Office access is limited to the configured account.');
-  res.sendFile(resolve(frontend, 'poppy.html'));
+  res.sendFile(resolve(root, 'public/poppy.html'));
 });
-app.use(express.static(frontend, { index: false }));
+app.use(express.static(resolve(root, 'public'), { index: false }));
 app.use((error, _req, res, _next) => {
   console.error('Poppy request failed:', error.message);
   res.status(error.status || 500).json({ error: error.status ? error.message : 'Poppy could not complete this request.' });
 });
 
-const port = Number(env.PORT || 3100);
-app.listen(port, env.HOST || '127.0.0.1', () => console.log(`Poppy listening at http://localhost:${port}`));
+return { app, automation, db };
+}

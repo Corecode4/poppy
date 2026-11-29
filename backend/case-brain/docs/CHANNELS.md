@@ -45,6 +45,37 @@ destination is never taken from the request: it is `VOICE_DEMO_TO_NUMBER`, or th
 `VOICE_DIAL_GUESTS=1`. The message may not contain contact data or codes. The call opens with a greeting in the
 guest's language plus the message, then continues as a normal conversation.
 
+## The Poppy app channel: calls by username
+
+`poppy` needs no phone network, no number and no SIM card on either side. It is meant for guests who only have
+internet, and it keeps contact data out of the brain entirely.
+
+```
+brain                         Poppy API (backend/poppy-api)           guest's phone (poppy-guest.html)
+POST /api/channels/poppy/invite ─► POST /api/brain/passes ─► one-use link (#pass=…, 7 days)
+                                                              guest picks a username ◄─ opens link
+POST /api/calls/outbound {channel: "poppy"}
+  grant + ws URL + opening ──► POST /api/brain/calls ──► rings @username: event feed, or Web Push
+                                                              when the app is closed
+                                                       ◄──── accept (POST /api/signal)
+                                  GET /api/tenant/calls/:id/media ─► {wsUrl, grant}, once
+/api/channels/poppy/ws ◄─────────────────────────────────── open media protocol (16 kHz PCM), live
+```
+
+- The brain dials a **reservation**; only the Poppy API maps it to a username. Responses to the brain never contain
+  the username, and the phone only sees "Poppy".
+- Brain and Poppy API trust each other through `POPPY_BRAIN_TOKEN` (at least 32 characters, the same in both
+  `.env` files; `make env` generates it). Without it the channel reports not ready and its endpoints answer 404.
+- Guests call in from the app: the Poppy API asks `POST /api/channels/poppy/session` (token) for a grant for the
+  guest's reservation and hands the browser the WebSocket URL. The call starts with the usual greeting.
+- A ring lasts 45 s, then the call is marked missed. A guest can be on one Poppy call at a time. The media grant is
+  handed out once, only after accepting, and expires after 3 minutes like every grant.
+- `POPPY_MEDIA_URL` is the brain's address as the guest's browser sees it (`ws://localhost:8000` locally; behind
+  HTTPS use `wss://`). Browsers allow the microphone and Web Push only on HTTPS or `localhost`; the demo
+  emulator uses `adb reverse` for that (`docs/DEMO.md` at the repository root).
+- Guest accounts are users of the Poppy API with a username and no password, email or phone. The staff schema needs
+  an email, so guests get an internal placeholder that is never shown or mailed. `make guest-reset` forgets them.
+
 ## The self-hosted channel protocol (v1)
 
 For our own infrastructure: an Asterisk/FreeSWITCH bridge (AudioSocket, `mod_audio_stream`), a SIP gateway, or a

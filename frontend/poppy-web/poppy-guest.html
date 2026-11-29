@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#30194f">
+  <meta name="description" content="Call your property support by username: no phone number, only internet.">
+  <link rel="manifest" href="/poppy-guest.webmanifest">
+  <link rel="icon" href="/poppy-icon.svg">
+  <title>Poppy · Guest calls</title>
+  <style>
+    :root { --ink: #231630; --muted: #62566f; --purple: #613698; --deep: #30194f; --bg: #faf7ff; --line: #e6dff0; --green: #1f8a4c; --red: #c0392b; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); min-height: 100dvh; }
+    .shell { max-width: 440px; margin: 0 auto; padding: max(18px, env(safe-area-inset-top)) 20px 28px; display: flex; flex-direction: column; min-height: 100dvh; }
+    header { display: flex; align-items: center; justify-content: space-between; }
+    .brand { font-weight: 800; font-size: 26px; letter-spacing: -0.02em; }
+    .brand span { color: var(--purple); }
+    .who { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #b9b0c4; }
+    .dot.on { background: var(--green); }
+    main { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 18px; }
+    h1 { font-size: 26px; line-height: 1.2; margin: 0; letter-spacing: -0.01em; }
+    p { margin: 0; color: var(--muted); }
+    .card { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 18px; display: grid; gap: 12px; }
+    label { display: grid; gap: 6px; font-weight: 600; font-size: 14px; }
+    input { font: inherit; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: #fff; }
+    button { font: inherit; font-weight: 650; border-radius: 999px; border: 0; padding: 13px 18px; cursor: pointer; }
+    .solid { background: var(--purple); color: #fff; }
+    .soft { background: #efe8f8; color: var(--deep); }
+    .big { width: 100%; padding: 18px; font-size: 18px; }
+    .round { width: 76px; height: 76px; border-radius: 50%; font-size: 30px; padding: 0; display: grid; place-items: center; }
+    .accept { background: var(--green); color: #fff; }
+    .hang { background: var(--red); color: #fff; }
+    .note { font-size: 13px; }
+    .call { text-align: center; display: grid; gap: 14px; justify-items: center; }
+    .avatar { width: 112px; height: 112px; border-radius: 50%; background: var(--deep); color: #fff; display: grid; place-items: center; font-size: 46px; font-weight: 800; }
+    .ringing .avatar { animation: pulse 1.2s ease-out infinite; }
+    @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(97, 54, 152, .55); } 100% { box-shadow: 0 0 0 26px rgba(97, 54, 152, 0); } }
+    .timer { font-variant-numeric: tabular-nums; color: var(--muted); }
+    .controls { display: flex; gap: 28px; justify-content: center; }
+    .log { width: 100%; max-height: 34dvh; overflow: auto; text-align: left; display: grid; gap: 8px; }
+    .line { padding: 9px 12px; border-radius: 14px; font-size: 15px; max-width: 88%; }
+    .line.agent { background: #fff; border: 1px solid var(--line); justify-self: start; }
+    .line.guest { background: #e4f7c9; justify-self: end; }
+    .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 90vw; }
+    [hidden] { display: none !important; }
+  </style>
+  <script src="/poppy-transport.js" defer></script>
+  <script type="module" src="/poppy-guest.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <header><div class="brand">poppy<span>.</span></div><div class="who" id="who" hidden><i class="dot" id="online"></i><span id="handleLabel"></span></div></header>
+    <main>
+      <section id="loading"><p>Opening Poppy…</p></section>
+
+      <section id="join" hidden>
+        <h1 id="joinTitle">Talk to your property team by username.</h1>
+        <p>No phone number and no SIM card: Poppy calls you over the internet. Pick a username only you and Poppy know.</p>
+        <form id="joinForm" class="card">
+          <label>Your Poppy username<input id="handle" autocomplete="username" placeholder="e.g. sunny_guest" minlength="3" maxlength="24" pattern="[a-zA-Z0-9_]{3,24}" required></label>
+          <button class="solid" type="submit">Continue</button>
+          <p class="note">We never ask for your phone number or e-mail here.</p>
+        </form>
+      </section>
+
+      <section id="nolink" hidden>
+        <h1>Open your invitation link.</h1>
+        <p>Your host sends you a Poppy link for your stay. Open it on this phone to set up calls.</p>
+      </section>
+
+      <section id="home" hidden>
+        <h1>Hi <span id="hiName">there</span>.</h1>
+        <p>Poppy can call you here about your stay, and you can call Poppy at any time.</p>
+        <button class="solid big" id="callPoppy">Call Poppy</button>
+        <div class="card">
+          <b>Calls when the app is closed</b>
+          <p class="note" id="pushStatus">Turn on notifications so Poppy can ring this phone.</p>
+          <button class="soft" id="enablePush">Turn on call notifications</button>
+        </div>
+      </section>
+
+      <section id="call" class="call" hidden>
+        <div class="avatar">P</div>
+        <h1 id="callTitle">Poppy</h1>
+        <p id="callState">Connecting…</p>
+        <p class="timer" id="timer"></p>
+        <div class="log" id="log" aria-live="polite"></div>
+        <div class="controls">
+          <button class="round hang" id="decline" aria-label="Decline" hidden>✕</button>
+          <button class="round accept" id="accept" aria-label="Accept" hidden>✆</button>
+          <button class="round hang" id="hangup" aria-label="Hang up" hidden>✕</button>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

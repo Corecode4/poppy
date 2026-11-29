@@ -1,0 +1,24 @@
+{
+  "id": "/poppy-staff",
+  "name": "Poppy · Worker calls",
+  "short_name": "Poppy Work",
+  "start_url": "/poppy-staff.html",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#30194f",
+  "background_color": "#faf8fd",
+  "icons": [
+    {
+      "src": "/poppy-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/poppy-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

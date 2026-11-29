@@ -101,6 +101,9 @@ services:
       PHOENIX_COLLECTOR_ENDPOINT: http://phoenix:6006/v1/traces
       PHOENIX_API_KEY: ${PHOENIX_ADMIN_SECRET}
       CORS_ORIGINS: http://localhost:3100
+      # username calls through the Poppy app; the media URL is what the guest's browser opens
+      POPPY_API_URL: http://poppy-api:3100
+      POPPY_MEDIA_URL: ws://localhost:${BRAIN_PORT:-8000}
 
   poppy-api:
     build:
@@ -111,7 +114,8 @@ services:
       - path: ../../backend/poppy-api/.env
         required: false
     environment:
-      ORIGIN: http://localhost:3100
+      ORIGIN: http://localhost:${POPPY_PORT:-3100}
+      BRAIN_URL: http://brain:8000
       HOST: 0.0.0.0
       PORT: "3100"
       DB_PATH: /data/poppy.sqlite
