@@ -1,5 +1,16 @@
 # Poppy Build State Ledger (`BUILD_STATE.md`)
 
+## Integrated zero-cost pilot, 29 November 2026
+
+The integration branch is `release/arbio-launch-integration`. The checklist below describes the original Antigravity checkpoint.
+
+- A manager created an invitation in Chromium. An invited contractor redeemed it in a separate session. New contractors require approval, trades, a service area and availability before assignment.
+- In local case `P-EB02AF29`, the minute scheduler dispatched the plumbing offer. The worker accepted, the tenant confirmed the appointment, the worker submitted the repair, the tenant verified it, and the manager closed it. The operator API returned the closed record.
+- Gradium synthesized and transcribed DE and EN samples. A separate live audio turn through the local gateway created `P-9FD0BD4C`, returned a spoken reply, and persisted the ended session. These were synthesized test utterances.
+- The local load test completed 20 concurrent synthetic lifecycles with zero double bookings and zero duplicate closures. The 95th-percentile lifecycle time was 1.23 seconds. Backup restoration verified 33 tables and 45 rows.
+- The Android worker API uses the same organization work orders as the contractor portal. Tests exercise offers, worker responses and callbacks with an in-process notification sender. The public APKs target the existing hosted pilot. Closed-app delivery on a physical handset, hosted signup email, and a hosted end-to-end exercise remain open.
+- Customer access stays closed on the integrated build. Staging, provider and privacy approvals, the remaining Inngest dependency advisory, and physical-device verification are outstanding. Finance is deferred.
+
 **Last updated:** 2026-11-29  
 **Current Playbook Step:** **Prompt 10 — Release candidate, deployment & handover (LOCAL RELEASE CANDIDATE VERIFIED / LIVE STAGING DEPLOY & PRODUCTION CUSTOMER LAUNCH HONESTLY BLOCKED ON CREDENTIALS, COMMERCIAL HOSTING, LEGAL/DPO REVIEW, AND UPSTREAM TRANSITIVE `zod` ADVISORY)**  
 **Safe Working Branch:** `build/platform-foundation` (branched off `poppy` baseline `3bc2efe`, incorporating `3c805a0` WAV finalization; `poppy` remains untouched as rollback point)  

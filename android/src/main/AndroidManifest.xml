@@ -1,7 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+  <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <application android:label="${poppyName}" android:icon="@drawable/ic_poppy"
       android:theme="@android:style/Theme.Material.Light.NoActionBar"
       android:allowBackup="false" android:usesCleartextTraffic="false">
@@ -15,6 +19,8 @@
     <service android:name=".NativeCallAlerts" android:exported="false" android:enabled="${poppyWorkerEnabled}">
       <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter>
     </service>
+    <service android:name=".UpdateJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
+    <receiver android:name=".UpdateResult" android:exported="false"/>
     <meta-data android:name="asset_statements" android:resource="@string/asset_statements"/>
   </application>
 </manifest>

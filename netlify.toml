@@ -7,6 +7,18 @@
   included_files = ["!data/**", "!.env", "!.env.*", "!poppy-private-archive/**", "!test-results/**"]
 
 [[redirects]]
+  from = "/poppy.html"
+  to = "https://poppy-property-ops.vercel.app/poppy.html"
+  status = 302
+  force = true
+
+[[redirects]]
+  from = "/poppy-staff.html"
+  to = "https://poppy-property-ops.vercel.app/worker"
+  status = 302
+  force = true
+
+[[redirects]]
   from = "/"
   to = "/poppy-app.html"
   status = 200

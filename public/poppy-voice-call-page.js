@@ -1,6 +1,11 @@
 import { PoppyVoiceCallController, VOICE_COPY } from '/poppy-voice-client.js';
 
 const $ = (id) => document.getElementById(id);
+let replyAudio, listening = false;
+function stopAudio() {
+  window.GradiumVoice.cancelListening();
+  replyAudio?.pause();
+}
 const addLog = (who, text) => {
   const div = document.createElement('div');
   div.textContent = `${who}: ${text}`;
@@ -11,6 +16,9 @@ const addLog = (who, text) => {
 const controller = new PoppyVoiceCallController({
   language: 'de',
   onEvent(ev) {
+    const connected = ev.state === 'active' || ev.state === 'text_fallback';
+    $('speakBtn').disabled = !connected || !window.GradiumVoice?.isEnabled();
+    $('textFallbackInput').disabled = !connected;
     $('callStatusBadge').textContent = VOICE_COPY[ev.language].states[ev.state] || ev.state;
     $('aiDisclosureBox').textContent = VOICE_COPY[ev.language].aiDisclosure;
     if (ev.type === 'mic_denied' || ev.type === 'disconnected') addLog('System', ev.message);
@@ -18,6 +26,12 @@ const controller = new PoppyVoiceCallController({
       const p = ev.payload;
       if (p.type === 'transcript.final') addLog('You', p.text);
       if (p.type === 'assistant.reply') addLog('Poppy', p.text);
+      if (p.type === 'error') addLog('Poppy', p.message);
+      if (p.type === 'assistant.reply' && p.audioWavBase64) {
+        replyAudio?.pause();
+        replyAudio = new Audio('data:audio/wav;base64,' + p.audioWavBase64);
+        void replyAudio.play().catch(() => addLog('Poppy', 'See the reply above.'));
+      }
       if (p.type === 'fallback.text_only') addLog('Fallback', p.message);
       if (p.type === 'telemetry.metrics') {
         $('telemetryLine').textContent = `Latency: ${p.endToEndLatencyMs} ms (STT ${p.sttLatencyMs} ms, TTS ${p.ttsLatencyMs} ms) · Est. Gradium credits: ${p.totalSessionEstimatedCredits}`;
@@ -32,9 +46,21 @@ $('langSelect').onchange = () => {
   controller.setLanguage($('langSelect').value);
 };
 $('recordingOptIn').onchange = () => controller.setRecordingOptIn($('recordingOptIn').checked);
-$('interruptBtn').onclick = () => controller.interrupt();
-$('cancelBtn').onclick = () => controller.cancel();
-$('endCallBtn').onclick = () => controller.endCall();
+$('interruptBtn').onclick = () => { stopAudio(); controller.interrupt(); };
+$('cancelBtn').onclick = () => { stopAudio(); controller.cancel(); };
+$('endCallBtn').onclick = () => { stopAudio(); controller.endCall(); $('startCallBtn').disabled = false; };
+$('speakBtn').onclick = async () => {
+  if (listening) return window.GradiumVoice.stopListening();
+  replyAudio?.pause();
+  listening = true;
+  $('speakBtn').textContent = 'Finish / Fertig';
+  try {
+    const turn = await window.GradiumVoice.listen({captureOnly:true,language:controller.language});
+    if (turn && controller.ws?.readyState === 1) controller.commitAudio(turn.audio, turn.durationSeconds, crypto.randomUUID());
+  } catch { addLog('Poppy', 'Microphone unavailable. You can type your message below.'); }
+  finally { listening = false; $('speakBtn').textContent = 'Speak / Sprechen'; }
+};
+window.addEventListener('pagehide', () => { stopAudio(); controller.endCall(); });
 $('textFallbackForm').onsubmit = (e) => {
   e.preventDefault();
   const text = $('textFallbackInput').value.trim();
@@ -43,7 +69,18 @@ $('textFallbackForm').onsubmit = (e) => {
   controller.sendTextFallback(text);
 };
 $('startCallBtn').onclick = async () => {
-  await controller.requestMicrophonePermission();
+  $('startCallBtn').disabled = true;
+  try {
+  const target = $('targetUsername').value.trim().toLowerCase().replace(/^@/,'');
+  if (target !== 'poppy_ai') {
+    const sent=await fetch('/api/portal/manager/worker-call',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({organizationId:$('orgIdInput').value.trim(),username:target})});
+    const result=await sent.json();
+    if (!sent.ok) throw new Error(result.error || 'Worker call unavailable.');
+    addLog('Poppy','Task call alert sent to @'+target+'.');
+    $('startCallBtn').disabled=false;
+    return;
+  }
   const res = await fetch('/api/voice/sessions', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -54,7 +91,7 @@ $('startCallBtn').onclick = async () => {
     })
   });
   const data = await res.json();
-  if (!res.ok) return addLog('Error', data.error || 'Could not start call.');
+  if (!res.ok) throw new Error(data.error || 'Could not start call.');
   if (data.gateway?.url && data.gateway?.ticket) {
     controller.connectGateway({
       sessionId: data.session.id,
@@ -62,7 +99,14 @@ $('startCallBtn').onclick = async () => {
       ticket: data.gateway.ticket
     });
   } else {
-    addLog('System', 'Call session created; Audio Gateway URL not configured — using text fallback.');
+    throw new Error('Audio gateway unavailable. Open the portal to send a case message.');
   }
+  } catch (error) { $('startCallBtn').disabled = false; addLog('Poppy', error.message); }
 };
-void controller.restoreActiveSession().catch(() => {});
+$('textFallbackInput').disabled = true;
+void Promise.all([
+  fetch('/api/status').then(r => r.json()).then(status => window.GradiumVoice.init(status)),
+  fetch('/api/portal/session').then(r => r.ok ? r.json() : null).then(session => {
+    if (session?.organization?.id) $('orgIdInput').value = session.organization.id;
+  })
+]).catch(() => addLog('Poppy', 'Sign in through your portal to start a call.'));

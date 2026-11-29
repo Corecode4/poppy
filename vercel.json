@@ -56,8 +56,16 @@
       "dest": "/api/office"
     },
     {
+      "src": "/operator-login/?",
+      "dest": "/poppy-office-login.html"
+    },
+    {
       "src": "/",
       "dest": "/poppy-app.html"
+    },
+    {
+      "src": "/worker/?",
+      "dest": "/poppy-staff.html"
     },
     {
       "handle": "filesystem"

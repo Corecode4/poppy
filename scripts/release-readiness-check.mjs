@@ -99,12 +99,12 @@ const openProductionBlockers = [
     ? ['GRADIUM_QUOTA_VERIFIED is false (verify remaining balance, conversion, EU residency & commercial terms).']
     : []),
   'Qualified GDPR/legal & DPA sign-off required before customer launch (no self-certification).',
-  'Upstream transitive zod@3.25.76 advisory (GHSA-mrhx-c7xc-m3w5 in inngest@4.27.0 & legacy @vercel/queue@0.11.0) tracked.'
+  'Upstream transitive zod@3.25.76 advisory (GHSA-mrhx-c7xc-m3w5 in inngest@4.27.0) tracked.'
 ];
 
 const localCandidateReady =
   unpinned.length === 0 &&
-  migrations.length === 9 &&
+  migrations.length === 10 &&
   secretScan.ok &&
   Object.values(templateChecks).every(Boolean) &&
   configCheck.ok &&

@@ -74,6 +74,7 @@ const OrgBodySchema = z.object({ organizationId: z.string().uuid() }).strict();
 export function createPoppyInngestServeMiddleware(deps: {
   readonly foundation: PlatformFoundation;
   readonly rawEnv?: Readonly<Record<string, string | undefined>>;
+  readonly dispatchPhones?: (executor: PostgresExecutor) => Promise<void>;
   readonly getExecutor: () => Promise<{ readonly executor: PostgresExecutor; readonly release: () => Promise<void> } | null>;
 }) {
   const { client } = createPoppyInngestClient(
@@ -84,8 +85,11 @@ export function createPoppyInngestServeMiddleware(deps: {
     inngestClient: client,
     foundation: deps.foundation,
     getExecutor: deps.getExecutor,
-    reconcileOutbox: (executor, workerId, limit) =>
-      reconcileOutboxToInngest(executor, deps.foundation.adapters.inngest, { workerId, limit })
+    reconcileOutbox: async (executor, workerId, limit) => {
+      const report = await reconcileOutboxToInngest(executor, deps.foundation.adapters.inngest, { workerId, limit });
+      await deps.dispatchPhones?.(executor);
+      return report;
+    }
   });
 
   const middleware = serve({

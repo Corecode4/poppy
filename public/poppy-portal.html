@@ -30,7 +30,7 @@
       </div>
       <p id="authSub" class="card-sub" style="margin-bottom:16px"></p>
       <div id="authError" class="error-state" role="alert" hidden></div>
-      <form id="authStartForm" class="form-grid">
+      <form id="authStartForm" method="post" class="form-grid">
         <label class="form-label">
           <span id="authEmailLbl">E-Mail-Adresse</span>
           <input id="authEmail" class="field-input" type="email" required autocomplete="email" placeholder="name@example.test">
@@ -41,7 +41,11 @@
         </label>
         <button id="authStartBtn" class="btn-primary" type="submit">Anmeldecode anfordern</button>
       </form>
-      <form id="authVerifyForm" class="form-grid" style="margin-top:12px" hidden>
+      <form id="authVerifyForm" method="post" class="form-grid" style="margin-top:12px" hidden>
+        <label id="newHandleField" class="form-label" hidden>
+          <span>Benutzername / Username</span>
+          <input id="newHandle" class="field-input" autocomplete="username" autocapitalize="none" pattern="[a-z0-9_]{3,24}" maxlength="24">
+        </label>
         <label class="form-label">
           <span id="authCodeLbl">Einmalcode (Dev/Staging)</span>
           <input id="authCode" class="field-input" type="text" required autocomplete="one-time-code" placeholder="123456">

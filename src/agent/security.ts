@@ -178,6 +178,8 @@ export function collectRuntimeSecretsFromEnv(
   const secretKeys = [
     'GEMINI_API_KEY',
     'GRADIUM_API_KEY',
+    'RESEND_API_KEY',
+    'VOICE_GATEWAY_SIGNING_SECRET',
     'SUPABASE_SERVICE_ROLE_KEY',
     'SUPABASE_ANON_KEY',
     'DATABASE_URL',

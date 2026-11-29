@@ -11,6 +11,7 @@ export function createInngestAdapter(
   const eventKey = String(rawEnv.INNGEST_EVENT_KEY || '').trim() || undefined;
   const baseUrl = config.inngest.baseUrl ?? undefined;
   const isDev = config.appEnv === 'local' && !eventKey;
+  const loopbackDev = isDev && baseUrl === 'http://127.0.0.1:8288' && config.featureFlags.inngestWorkflowsEnabled;
 
   const client = new Inngest({
     id: config.inngest.appId,
@@ -72,7 +73,7 @@ export function createInngestAdapter(
         };
       }
 
-      const configured = config.inngest.eventKeyConfigured && config.inngest.signingKeyConfigured;
+      const configured = loopbackDev || (config.inngest.eventKeyConfigured && config.inngest.signingKeyConfigured);
       return {
         provider: 'inngest-workflows',
         plane: 'durable_jobs',
@@ -109,7 +110,7 @@ export function createInngestAdapter(
         };
       }
 
-      if (!config.inngest.eventKeyConfigured || !eventKey) {
+      if (!loopbackDev && (!config.inngest.eventKeyConfigured || !eventKey)) {
         return {
           accepted: false,
           mode: 'unconfigured',

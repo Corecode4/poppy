@@ -892,7 +892,7 @@ export function createPoppyInngestFunctions(deps: {
     {
       id: 'poppy-outbox-reconciler',
       name: 'Poppy Transactional Outbox Reconciler',
-      triggers: [cron('*/2 * * * *'), outboxReconcileRequestedEvent],
+      triggers: [cron('* * * * *'), outboxReconcileRequestedEvent],
       concurrency: [{ scope: 'fn', limit: 1 }],
       retries: 3
     },

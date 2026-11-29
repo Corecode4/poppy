@@ -16,3 +16,4 @@ poppy-private-archive/
 
 .wrangler/
 .dev.vars*
+.inngest/

@@ -21,6 +21,7 @@ export interface VoiceGatewayOptions {
   readonly gradium: GradiumAdapter;
   readonly maxTurnDurationMs?: number;
   readonly maxAudioBytes?: number;
+  readonly onSessionOpened?: (session: VoiceGatewaySessionClaims) => Promise<void>;
   readonly onTurnTranscript?: (input: {
     readonly session: VoiceGatewaySessionClaims;
     readonly turnId: string;
@@ -34,7 +35,7 @@ export interface VoiceGatewayOptions {
   ) => Promise<void>;
   readonly onSessionClosed?: (
     session: VoiceGatewaySessionClaims,
-    metrics: { readonly totalEstimatedCredits: number; readonly turnsCompleted: number }
+    metrics: { readonly totalEstimatedCredits: number; readonly turnsCompleted: number; readonly endedByUser: boolean }
   ) => Promise<void>;
 }
 
@@ -91,7 +92,7 @@ export async function startAudioGatewayServer(
     res.end(JSON.stringify({ error: 'Not found' }));
   });
 
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: Math.ceil(maxAudioBytes / 3) * 4 + 4096 });
 
   const activeSockets = new Set<WebSocket>();
 
@@ -142,7 +143,9 @@ export async function startAudioGatewayServer(
       }
     };
 
-    // Initial handshake events: clear AI disclosure + call active state
+    const connected = Promise.resolve().then(async () => {
+    await options.onSessionOpened?.(claims);
+    // Announce the connection after the database has acknowledged it.
     send({
       type: 'ai.disclosure',
       language: state.language,
@@ -156,6 +159,18 @@ export async function startAudioGatewayServer(
       language: state.language,
       transport: state.textOnlyFallback ? 'text_fallback' : 'websocket_audio',
       epoch: state.epoch
+    });
+    return true;
+    }).catch(() => {
+      send({ type: 'error', code: 'SESSION_UNAVAILABLE', message: 'This voice session could not connect.' });
+      ws.close(1008, 'Session unavailable');
+      return false;
+    });
+    let finishing: Promise<void> | undefined;
+    const finish = (endedByUser: boolean) => finishing ??= connected.then(async opened => {
+      if (opened) await options.onSessionClosed?.(claims, {
+        totalEstimatedCredits: state.totalEstimatedCredits, turnsCompleted: state.turnsCompleted, endedByUser
+      });
     });
 
     const handleFinalTurn = async (params: {
@@ -193,13 +208,17 @@ export async function startAudioGatewayServer(
             : `Understood: "${params.text}". How else can I assist?`
       };
       if (options.onTurnTranscript) {
-        turnReply = await options.onTurnTranscript({
+        try { turnReply = await options.onTurnTranscript({
           session: claims,
           turnId: params.turnId,
           text: params.text,
           language: state.language,
           viaFallbackText: params.viaFallbackText
-        });
+        }); } catch {
+          state.processedTurnIds.delete(params.turnId);
+          send({ type: 'error', code: 'TURN_UNAVAILABLE', message: 'Could not confirm that turn. Check the case before retrying.' });
+          return;
+        }
       }
       const agentLatencyMs = Math.round(performance.now() - agentStart);
 
@@ -278,6 +297,7 @@ export async function startAudioGatewayServer(
     };
 
     ws.on('message', async (raw) => {
+      if (!await connected || state.closed) return;
       let msg: ClientMessage;
       try {
         msg = JSON.parse(String(raw)) as ClientMessage;
@@ -286,6 +306,7 @@ export async function startAudioGatewayServer(
         return;
       }
 
+      if (!msg || typeof msg !== 'object') return;
       switch (msg.type) {
         case 'language.select': {
           if (msg.language === 'de' || msg.language === 'en') {
@@ -301,10 +322,9 @@ export async function startAudioGatewayServer(
 
         case 'recording.opt_in': {
           const optIn = msg.enabled === true;
+          try { await options.onRecordingOptInChanged?.(claims, optIn); }
+          catch { send({ type: 'error', code: 'CONSENT_UNAVAILABLE', message: 'Recording preference could not be saved.' }); return; }
           state.recordingOptIn = optIn;
-          if (options.onRecordingOptInChanged) {
-            await options.onRecordingOptInChanged(claims, optIn);
-          }
           send({ type: 'recording.opt_in.updated', enabled: optIn });
           break;
         }
@@ -345,7 +365,7 @@ export async function startAudioGatewayServer(
         case 'audio.commit': {
           const turnId = String(msg.turnId || '').trim();
           const audioBase64 = String(msg.audioBase64 || '');
-          if (!turnId || !audioBase64) {
+          if (!turnId || turnId.length > 160 || !audioBase64 || audioBase64.length > Math.ceil(maxAudioBytes / 3) * 4) {
             send({ type: 'error', code: 'INVALID_COMMIT', message: 'turnId and audioBase64 are required.' });
             return;
           }
@@ -437,6 +457,8 @@ export async function startAudioGatewayServer(
 
         case 'session.end': {
           state.closed = true;
+          try { await finish(true); }
+          catch { ws.close(1011, 'Could not save call status'); return; }
           send({
             type: 'call.state',
             sessionId: claims.sessionId,
@@ -453,14 +475,7 @@ export async function startAudioGatewayServer(
     ws.on('close', () => {
       state.closed = true;
       activeSockets.delete(ws);
-      if (options.onSessionClosed) {
-        void options
-          .onSessionClosed(claims, {
-            totalEstimatedCredits: state.totalEstimatedCredits,
-            turnsCompleted: state.turnsCompleted
-          })
-          .catch(() => {});
-      }
+      void finish(false).catch(() => console.error('Could not save voice disconnect status.'));
     });
   });
 

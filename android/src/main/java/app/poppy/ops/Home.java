@@ -12,18 +12,29 @@ import android.view.WindowInsets;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.view.Gravity;
 
-public class Home extends Activity {
+public final class Home extends Activity {
     private static final int MICROPHONE = 41;
     private static final int PHOTO = 42;
     private WebView guest;
     private PermissionRequest microphone;
     private ValueCallback<Uri[]> photo;
     private AndroidUpdates updates;
+    private LinearLayout loading;
+    private ProgressBar spinner;
+    private TextView loadingStatus;
+    private Button retry;
+    private boolean failed;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -35,9 +46,40 @@ public class Home extends Activity {
         updates = new AndroidUpdates(this);
         guest = new WebView(this);
         FrameLayout content = new FrameLayout(this);
-        content.setBackgroundColor(0xfff6f2f8);
+        content.setBackgroundColor(0xfff7f5fb);
+        guest.setBackgroundColor(0xfff7f5fb);
         content.setOnApplyWindowInsetsListener(this::addInsets);
         content.addView(guest, new FrameLayout.LayoutParams(-1, -1));
+        loading = new LinearLayout(this);
+        loading.setOrientation(LinearLayout.VERTICAL);
+        loading.setGravity(Gravity.CENTER);
+        loading.setPadding(dp(20), 0, dp(20), 0);
+        loading.setBackgroundColor(0xfff7f5fb);
+        TextView mark = new TextView(this);
+        mark.setText("poppy.");
+        mark.setTextColor(0xff6336c8);
+        mark.setTextSize(41);
+        mark.setTypeface(android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.NORMAL));
+        mark.setLetterSpacing(-.07f);
+        loading.addView(mark);
+        spinner = new ProgressBar(this);
+        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xff6336c8));
+        LinearLayout.LayoutParams spinnerLayout = new LinearLayout.LayoutParams(dp(28), dp(28));
+        spinnerLayout.topMargin = dp(14);
+        loading.addView(spinner, spinnerLayout);
+        loadingStatus = new TextView(this);
+        loadingStatus.setTextSize(15);
+        loadingStatus.setTextColor(0xff625574);
+        loadingStatus.setGravity(Gravity.CENTER);
+        loadingStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        loadingStatus.setPadding(0, dp(12), 0, dp(6));
+        loading.addView(loadingStatus);
+        retry = new Button(this);
+        retry.setAllCaps(false);
+        retry.setText("Try again");
+        retry.setOnClickListener(view -> loadGuest());
+        loading.addView(retry);
+        content.addView(loading, new FrameLayout.LayoutParams(-1, -1));
         setContentView(content);
         content.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         guest.getSettings().setJavaScriptEnabled(true);
@@ -45,6 +87,18 @@ public class Home extends Activity {
         guest.getSettings().setAllowFileAccess(false);
         guest.getSettings().setMediaPlaybackRequiresUserGesture(false);
         guest.setWebViewClient(new WebViewClient() {
+            @Override public void onPageCommitVisible(WebView view, String url) {
+                if (!failed && poppyOrigin(Uri.parse(url))) loading.setVisibility(View.GONE);
+            }
+
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) showOffline();
+            }
+
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, android.webkit.WebResourceResponse error) {
+                if (request.isForMainFrame() && error.getStatusCode() >= 400) showOffline();
+            }
+
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri url = request.getUrl();
                 return !poppyOrigin(url) || !("/".equals(url.getPath()) || "/poppy-app.html".equals(url.getPath()));
@@ -87,7 +141,33 @@ public class Home extends Activity {
                 return true;
             }
         });
-        if (state == null || guest.restoreState(state) == null) guest.loadUrl(BuildConfig.ORIGIN + "/?surface=android");
+        showLoading();
+        if (state == null || guest.restoreState(state) == null) loadGuest();
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void showLoading() {
+        failed = false;
+        loading.setVisibility(View.VISIBLE);
+        spinner.setVisibility(View.VISIBLE);
+        loadingStatus.setText("Opening guest support…");
+        retry.setVisibility(View.GONE);
+    }
+
+    private void loadGuest() {
+        showLoading();
+        guest.loadUrl(BuildConfig.ORIGIN + "/?surface=android");
+    }
+
+    private void showOffline() {
+        failed = true;
+        loading.setVisibility(View.VISIBLE);
+        spinner.setVisibility(View.GONE);
+        loadingStatus.setText("Poppy couldn’t connect. Check your connection and try again.");
+        retry.setVisibility(View.VISIBLE);
     }
 
     private boolean poppyOrigin(Uri url) {

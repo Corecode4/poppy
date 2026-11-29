@@ -15,6 +15,7 @@ interface AuthenticatedRequest extends Request {
 }
 
 export interface PrivacyRouterDependencies {
+  readonly allowDemoFixtures?: boolean;
   readonly requireUser: (req: Request, res: Response, next: NextFunction) => unknown;
   readonly getExecutor: () => Promise<{
     readonly executor: PostgresExecutor;
@@ -57,7 +58,7 @@ export function createPrivacyRouter(deps: PrivacyRouterDependencies): Router {
     try {
       const email = req.user?.email ?? '';
       const session = await resolvePortalSessionByEmail(handle.executor, email, {
-        allowDemoFixtures: true
+        allowDemoFixtures: deps.allowDemoFixtures ?? false, authenticatedUserId: req.user!.id
       });
       if (!session) {
         res.status(403).json({ error: 'Forbidden: no active organization membership for account.' });

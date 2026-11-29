@@ -83,20 +83,20 @@ test('release candidate pins 100% of dependencies to exact versions and preserve
   assert.equal(serialized.includes(syntheticSecret), false);
 });
 
-test('all 9 versioned migrations (0001..0009) pass fresh apply, checksum verification, and idempotent re-run', async () => {
+test('all versioned migrations pass fresh apply, checksum verification, and idempotent re-run', async () => {
   const files = loadMigrationFiles();
-  assert.equal(files.length, 9, `Expected 9 versioned migrations on disk, found ${files.length}`);
+  assert.equal(files.length, 10);
 
   const executor = createPgliteExecutor(new PGlite());
   try {
     const first = await applyMigrations(executor, { targetEnv: 'local' });
-    assert.equal(first.applied.length, 9);
-    assert.equal(first.ledger.length, 9);
+    assert.equal(first.applied.length, files.length);
+    assert.equal(first.ledger.length, files.length);
 
     // Re-running must be a strict no-op with 0 checksum mismatches
     const second = await applyMigrations(executor, { targetEnv: 'local' });
     assert.equal(second.applied.length, 0);
-    assert.equal(second.skippedAlreadyApplied.length, 9);
+    assert.equal(second.skippedAlreadyApplied.length, files.length);
 
     const status = await checkMigrationStatus(executor);
     assert.equal(status.healthy, true);

@@ -1,5 +1,5 @@
 class PoppyTransport {
-  constructor() { this.readyState = 1; this.cursor = 0; this.closed = false; this.poll(); }
+  constructor(cursor = 0) { this.readyState = 1; this.cursor = cursor; this.closed = false; this.poll(); }
   async poll() {
     if (this.closed) return;
     try {
@@ -7,6 +7,7 @@ class PoppyTransport {
       if (response.status === 401) { this.close(); this.onclose?.(); return; }
       if (!response.ok) throw new Error('Connection lost');
       const data = await response.json();
+      if (this.closed) return;
       if (this.readyState !== 1) { this.readyState = 1; this.onopen?.(); }
       this.cursor = data.cursor;
       for (const event of data.events) this.onmessage?.({ data: JSON.stringify(event) });

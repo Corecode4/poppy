@@ -38,11 +38,7 @@ public final class NativeCallAlerts extends FirebaseMessagingService {
         }
         String callId = message.getData().get("callId");
         if (!"call".equals(type) || callId == null || !callId.matches("[a-f0-9-]{36}")) return;
-        NotificationChannel channel = new NotificationChannel(CHANNEL, "Poppy incoming calls", NotificationManager.IMPORTANCE_HIGH);
-        channel.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
-                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build());
-        channel.enableVibration(true);
-        manager.createNotificationChannel(channel);
+        createCallChannel(manager);
 
         PendingIntent open = action(callId, "open", 0);
         PendingIntent answer = action(callId, "accept", 1);
@@ -57,9 +53,34 @@ public final class NativeCallAlerts extends FirebaseMessagingService {
                 .setAutoCancel(true)
                 .setTimeoutAfter(110_000);
 
-        alert.addAction(new Notification.Action.Builder(null, "Decline", decline).build());
-        alert.addAction(new Notification.Action.Builder(null, "Answer", answer).build());
+        if (Build.VERSION.SDK_INT >= 31 && (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent())) {
+            android.app.Person caller = new android.app.Person.Builder().setName("Poppy").setImportant(true).build();
+            alert.setFullScreenIntent(open, true);
+            alert.setStyle(Notification.CallStyle.forIncomingCall(caller, decline, answer));
+        } else {
+            alert.addAction(new Notification.Action.Builder(null, "Decline", decline).build());
+            alert.addAction(new Notification.Action.Builder(null, "Answer", answer).build());
+        }
         manager.notify(callId, 1, alert.build());
+    }
+
+    static void openSettings(android.app.Activity activity) {
+        NotificationManager manager = activity.getSystemService(NotificationManager.class);
+        createCallChannel(manager);
+        boolean enabled = manager.areNotificationsEnabled();
+        Intent settings = new Intent(enabled ? android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
+                : android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+        settings.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.getPackageName());
+        if (enabled) settings.putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, CHANNEL);
+        activity.startActivity(settings);
+    }
+
+    private static void createCallChannel(NotificationManager manager) {
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "Poppy incoming calls", NotificationManager.IMPORTANCE_HIGH);
+        channel.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build());
+        channel.enableVibration(true);
+        manager.createNotificationChannel(channel);
     }
 
     private void showMessage(NotificationManager manager, String issueId) {

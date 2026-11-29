@@ -31,6 +31,9 @@ async function setupDispatchPostgres() {
   const executor = createPgliteExecutor(new PGlite());
   await applyMigrations(executor, { targetEnv: 'local' });
   await seedDualOrganizationFixtures(executor);
+  await executor.query(`UPDATE public.contractor_availability SET
+    starts_at=starts_at + (now()-timestamptz '2026-11-29T10:00:00Z'),
+    ends_at=ends_at + (now()-timestamptz '2026-11-29T10:00:00Z')`);
   return executor;
 }
 
@@ -146,9 +149,9 @@ test('approved contractor selection enforces vendor list, trade, postal area, in
     await executor.query(
       `INSERT INTO public.contractor_availability (organization_id, contractor_id, starts_at, ends_at, status)
        VALUES
-         ($1, $2, '2026-12-03T08:00:00Z', '2026-12-03T10:00:00Z', 'available'),
-         ($1, $3, '2026-12-03T08:00:00Z', '2026-12-03T10:00:00Z', 'available'),
-         ($1, $4, '2026-12-03T08:00:00Z', '2026-12-03T10:00:00Z', 'available')`,
+         ($1, $2, (now() + interval '94 hours'), (now() + interval '96 hours'), 'available'),
+         ($1, $3, (now() + interval '94 hours'), (now() + interval '96 hours'), 'available'),
+         ($1, $4, (now() + interval '94 hours'), (now() + interval '96 hours'), 'available')`,
       [a.id, unapprovedCid, outOfAreaCid, expiredInsCid]
     );
 
@@ -157,7 +160,7 @@ test('approved contractor selection enforces vendor list, trade, postal area, in
       complaintId: intake.complaintId,
       trade: 'plumbing',
       requestedPreauthorizedCents: 0,
-      now: new Date('2026-11-29T10:00:00Z')
+      now: new Date()
     });
 
     // Strictly ONE approved contractor matches (Brandt Sanitär GmbH from seed)
@@ -178,7 +181,7 @@ test('approved contractor selection enforces vendor list, trade, postal area, in
       complaintId: intake.complaintId,
       trade: 'plumbing',
       requestedPreauthorizedCents: 25000,
-      now: new Date('2026-11-29T10:00:00Z')
+      now: new Date()
     });
     assert.equal(overBudget.budgetExceeded, true);
     assert.equal(overBudget.candidates.length, 0);
@@ -203,7 +206,7 @@ test('end-to-end durable offer -> accept -> reschedule -> confirm -> least-privi
     // Add a second verified slot for Contractor 1 so we can test rescheduling cleanly
     const secondSlotRes = await executor.query(
       `INSERT INTO public.contractor_availability (organization_id, contractor_id, starts_at, ends_at, status)
-       VALUES ($1::uuid, $2::uuid, '2026-12-04T10:00:00Z', '2026-12-04T12:00:00Z', 'available')
+       VALUES ($1::uuid, $2::uuid, (now() + interval '120 hours'), (now() + interval '122 hours'), 'available')
        RETURNING id`,
       [a.id, a.contractor1Id]
     );
@@ -357,7 +360,7 @@ test('end-to-end durable offer -> accept -> reschedule -> confirm -> least-privi
         idempotencyKey: 'wf-e2e-1',
         correlationId: 'corr-wf-e2e-1',
         externalRunId: 'inngest:run:e2e-1',
-        now: () => new Date('2026-11-29T10:00:00Z')
+        now: () => new Date()
       },
       driver
     );
@@ -487,7 +490,7 @@ test('forced timeout & decline fallback escalate to Manager Exception Queue with
     );
     await executor.query(
       `INSERT INTO public.contractor_availability (organization_id, contractor_id, starts_at, ends_at, status)
-       VALUES ($1, $2, '2026-12-01T13:00:00Z', '2026-12-01T15:00:00Z', 'available')`,
+       VALUES ($1, $2, (now() + interval '51 hours'), (now() + interval '53 hours'), 'available')`,
       [a.id, backupCid]
     );
 
@@ -515,7 +518,7 @@ test('forced timeout & decline fallback escalate to Manager Exception Queue with
         externalRunId: 'inngest:run:timeout-1',
         offerTimeout: '15m',
         maxOfferAttempts: 3,
-        now: () => new Date('2026-11-29T10:00:00Z')
+        now: () => new Date()
       },
       {
         async run(_id, fn) {
@@ -750,7 +753,7 @@ test('restart resumes interrupted durable workflow from checkpoint, dead-letter 
             idempotencyKey: 'wf-restart-1',
             correlationId: 'corr-restart-1',
             externalRunId: 'inngest:run:restart-1',
-            now: () => new Date('2026-11-29T10:00:00Z')
+            now: () => new Date()
           },
           {
             async run(_id, fn) {
@@ -799,7 +802,7 @@ test('restart resumes interrupted durable workflow from checkpoint, dead-letter 
           return null;
         }
       }),
-      { organizationId: a.id, now: () => new Date('2026-11-29T10:05:00Z') }
+      { organizationId: a.id, now: () => new Date(Date.now() + 300000) }
     );
     assert.equal(recovery.scannedCount, 1);
     assert.equal(recovery.resumedCount, 1);

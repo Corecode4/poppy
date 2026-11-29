@@ -42,6 +42,10 @@
     turn.onPartial?.('Transcribing…');
     try {
       const audio = encodeWav(turn.chunks, turn.context.sampleRate);
+      if (turn.captureOnly) {
+        turn.resolve({ audio, durationSeconds: turn.chunks.reduce((n, chunk) => n + chunk.length, 0) / turn.context.sampleRate });
+        return;
+      }
       const response = await fetch('/api/poppy-public/voice/stt', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ audio, language: turn.language }),
@@ -53,7 +57,7 @@
     } catch (error) { turn.reject(error); }
   }
 
-  async function listen({ language = 'en', onPartial } = {}) {
+  async function listen({ language = 'en', onPartial, captureOnly = false } = {}) {
     if (!enabled) throw new Error('Voice is unavailable.');
     if (recording || pending) throw new Error('The microphone is already open.');
     pending = true;
@@ -70,7 +74,7 @@
       processor.connect(context.destination);
       return new Promise((resolve, reject) => {
         const turn = { stream, context, source, processor, chunks: [], resolve, reject, onPartial,
-          language: languages.has(language) ? language : 'en', lastSpeech: 0, heard: false };
+          language: languages.has(language) ? language : 'en', captureOnly, lastSpeech: 0, heard: false };
         recording = turn;
         processor.onaudioprocess = event => {
           const samples = event.inputBuffer.getChannelData(0);

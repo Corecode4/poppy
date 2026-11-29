@@ -61,7 +61,7 @@ cp .env.example .env
 1. **No Live Staging Deployment Executed Yet:** Authorized staging credentials/targets for Supabase, Gemini API, Inngest Cloud, commercial web hosting, and hosted persistent Audio Gateway have not been supplied; therefore live staging URL smoke tests remain open blockers.
 2. **In-Memory Rate Limiter & SSE Hub:** Current `createRateLimiter` and `PortalRealtimeHub` are single-node in-memory implementations; multi-instance production deployments should use Supabase Realtime channels + edge WAF / Redis-backed rate limits.
 3. **Legacy Poppy SQLite Compatibility:** Legacy Poppy routes (`/api/poppy/*`, `/api/auth/*`, `server/minute-queue.js`) are preserved intact so all 13 baseline tests pass; full production cutover should retire legacy SQLite/Turso & `@vercel/queue` in favor of Supabase Auth + Inngest.
-4. **Upstream Transitive `zod@3.25.76` Advisory (`GHSA-mrhx-c7xc-m3w5`):** `inngest@4.27.0` and legacy `@vercel/queue@0.11.0` bundle `zod@3.25.76` (`npm audit --omit=dev` reports 4 high paths, 0 critical, 0 moderate). Mitigated on enabled routes via direct `zod@4.6.7`, HMAC-SHA256 signature auth on `/api/inngest`, and 6 MB JSON cap, but tracked for upstream upgrade before production launch.
+4. **Dependency audit.** The Vercel helper now uses the patched application copy of Zod. The production dependency audit reports two high findings in the Inngest dependency chain and zero critical findings. Inngest still installs Zod 3.25.76. Track the [upstream advisory](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) before customer launch.
 5. **Local Gitignored Archive Hygiene:** An initial pre-filter secret scan flagged `poppy-private-archive/tests/gradium.test.js:9` (gitignored, never committed, never read or printed); owner should inspect/scrub locally.
 
 ---
@@ -91,7 +91,7 @@ cp .env.example .env
 | **G3** | Automated PostgreSQL backup & clean-instance restore drill + 20-concurrency synthetic pilot benchmark pass | **PASS (Local PG 19)** | No (local) |
 | **G4** | Live staging Supabase (`eu-central-1`), Gemini Paid Tier, Inngest Cloud, commercial web host, and hosted EU Audio Gateway deployed & smoke-tested on verified preview/staging URL | **FAIL / BLOCKED** | **YES — HARD BLOCK** |
 | **G5** | Gradium Studio remaining credit balance, conversion rate, EU residency, and commercial terms verified | **FAIL / BLOCKED** | **YES — HARD BLOCK** |
-| **G6** | Zero unresolved high/critical `npm audit --omit=dev` advisories (resolve upstream `zod@3.25.76` in `inngest` / retire legacy `@vercel/queue`) | **OPEN (4 high upstream transitive)** | **YES — HARD BLOCK** |
+| **G6** | Zero unresolved high or critical production dependency findings | **OPEN (two high findings along the Inngest dependency chain)** | **YES** |
 | **G7** | Commercial hosting verified (`COMMERCIAL_HOSTING_VERIFIED=true`; zero onboarding on Vercel Hobby) | **FAIL / BLOCKED** | **YES — HARD BLOCK** |
 | **G8** | Qualified legal / DPO sign-off on GDPR DPAs, Controller/Processor AVVs, DE/EN Privacy Notice, statutory retention schedules, and EU AI Act Art. 50 disclosure | **PENDING LEGAL REVIEW** | **YES — HARD BLOCK** |
 | **G9** | Explicit owner authorization for target production rollout & feature flags (`FEATURE_CUSTOMER_ACCESS` stays `false` until G1–G9 are ALL `PASS`) | **PENDING** | **YES — HARD BLOCK** |

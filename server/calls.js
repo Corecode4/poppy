@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { assessWorkerFeedback } from './agent-brain.js';
 
-export async function createCalls(db, auth, push = null, { timezone } = {}) {
+export async function createCalls(db, auth, push = null, { timezone, interpretWorker, portal } = {}) {
   await db.exec(`
     CREATE TABLE IF NOT EXISTS poppy_presence (handle TEXT PRIMARY KEY, seen_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS poppy_call_events (id INTEGER PRIMARY KEY AUTOINCREMENT, handle TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL);
@@ -29,6 +29,11 @@ export async function createCalls(db, auth, push = null, { timezone } = {}) {
     const row = await one('SELECT seen_at FROM poppy_presence WHERE handle=?', handle);
     return Boolean(row && Date.now() - Number(row.seen_at) < 15000);
   };
+  async function recordPresence(handle) {
+    const now = Date.now();
+    await run(`INSERT INTO poppy_presence VALUES (?,?) ON CONFLICT(handle) DO UPDATE SET seen_at=excluded.seen_at
+      WHERE poppy_presence.seen_at<=excluded.seen_at-6000`, handle, now);
+  }
   async function emit(handle, payload) {
     await run('INSERT INTO poppy_call_events(handle,payload,created_at) VALUES (?,?,?)', handle, JSON.stringify(payload), Date.now());
   }
@@ -40,7 +45,8 @@ export async function createCalls(db, auth, push = null, { timezone } = {}) {
       handle: outgoing ? call.to_handle : call.from_handle,
       direction: outgoing ? 'outgoing' : 'incoming', status: call.status,
       instructions: outgoing || accepted ? call.instructions : null,
-      language: 'en', summary: call.summary || null
+      language: 'en', summary: call.summary || null,
+      question: outgoing || !accepted ? null : call.question || null
     };
   }
   async function announce(call) {
@@ -62,7 +68,13 @@ export async function createCalls(db, auth, push = null, { timezone } = {}) {
       ? `Poppy follow-up for property ${issue.property_code}. Task: ${issue.problem}. Please report what has been done, what remains, and the next visit time if needed.`
       : `Poppy task for property ${issue.property_code}. Guest problem: ${issue.problem}. Your assigned role is ${issue.role || 'maintenance'}. Please say whether you accept and when you can attend. Confirm completion only after the work is done.`;
     const latestMessage = await one("SELECT body FROM poppy_updates WHERE issue_id=? AND audience='worker' AND kind='guest_message' ORDER BY created_at DESC LIMIT 1", issue.id);
-    const spokenInstructions = latestMessage ? `${instructions} Latest guest message: ${latestMessage.body.slice(0, 1000)}` : instructions;
+    const previous = purpose === 'followup' ? await one(`SELECT COALESCE(d.notes, c.summary) AS notes FROM poppy_calls c
+      LEFT JOIN poppy_call_dialogue d ON d.call_id=c.id WHERE c.issue_id=? AND c.to_handle=? AND c.status='completed'
+      ORDER BY c.created_at DESC LIMIT 1`, issue.id, issue.worker_handle) : null;
+    const spokenInstructions = [instructions,
+      previous?.notes && `Your last update: ${previous.notes.slice(-450)}`,
+      latestMessage?.body && `Latest guest message: ${latestMessage.body.slice(0, 550)}`
+    ].filter(Boolean).join(' ');
     const now = Date.now();
     const call = { id: randomUUID(), issue_id: issue.id, from_handle: office.handle, to_handle: issue.worker_handle, purpose, status: 'ringing', instructions: spokenInstructions, summary: null, created_at: now, updated_at: now, appointment_at: null };
     const inserted = await run(`INSERT INTO poppy_calls SELECT ?,?,?,?,?,?,?,?,?,?,?
@@ -81,19 +93,23 @@ export async function createCalls(db, auth, push = null, { timezone } = {}) {
     }
     return { state: 'ringing', call };
   }
-  async function expire(callId) {
-    const call = await one('SELECT * FROM poppy_calls WHERE id=?', callId);
+  async function expire(callId, observedCall) {
+    const call = observedCall || await one('SELECT * FROM poppy_calls WHERE id=?', callId);
     if (!call || !['ringing','accepted'].includes(call.status)) return false;
     const next = call.status === 'ringing' ? 'missed' : 'no_feedback';
-    const changed = await run('UPDATE poppy_calls SET status=?,updated_at=? WHERE id=? AND status=?', next, Date.now(), call.id, call.status);
+    const changed = await run('UPDATE poppy_calls SET status=?,updated_at=? WHERE id=? AND status=? AND updated_at=?', next, Date.now(), call.id, call.status, call.updated_at);
     if (!changed.changes) return false;
     call.status = next; await announce(call);
     return true;
   }
   router.get('/events', auth.requireUser, async (req, res, next) => {
     try {
-      const now = Date.now();
-      await run('INSERT INTO poppy_presence VALUES (?,?) ON CONFLICT(handle) DO UPDATE SET seen_at=excluded.seen_at', req.user.handle, now);
+      await recordPresence(req.user.handle);
+      res.set('Cache-Control', 'private, no-store');
+      if (req.query.latest === '1') {
+        const row = await one('SELECT MAX(id) AS id FROM poppy_call_events WHERE handle=?', req.user.handle);
+        return res.json({ cursor: Number(row?.id || 0), events: [] });
+      }
       const after = Math.max(0, Number(req.query.after) || 0);
       const events = await all('SELECT id,payload FROM poppy_call_events WHERE handle=? AND id>? ORDER BY id LIMIT 100', req.user.handle, after);
       const cursor = events.length ? Number(events.at(-1).id) : after;
@@ -102,8 +118,19 @@ export async function createCalls(db, auth, push = null, { timezone } = {}) {
   });
   router.get('/calls/incoming', auth.requireUser, async (req, res, next) => {
     try {
-      const calls = await all("SELECT * FROM poppy_calls WHERE to_handle=? AND status IN ('ringing','accepted') ORDER BY created_at DESC LIMIT 5", req.user.handle);
-      res.json({ calls: calls.map((call) => view(call, req.user.handle)) });
+      if (req.query.presence === '1') await recordPresence(req.user.handle);
+      res.set('Cache-Control', 'private, no-store');
+      const calls = await all(`SELECT c.*, d.question FROM poppy_calls c LEFT JOIN poppy_call_dialogue d ON c.id=d.call_id
+        WHERE c.to_handle=? AND c.status IN ('ringing','accepted') ORDER BY c.created_at DESC LIMIT 5`, req.user.handle);
+      const incoming = calls.map(call => view(call, req.user.handle));
+      if (portal && req.user.portal_verified && await portal.calls.paired(req.user.id)) {
+        const pg = await portal.getDatabase();
+        if (pg) {
+          try { incoming.push(...await portal.calls.incoming(pg.executor,req.user)); }
+          finally { await pg.release(); }
+        }
+      }
+      res.json({ calls:incoming, presence: req.query.presence === '1' });
     } catch (error) { next(error); }
   });
   router.post('/lookup', auth.requireUser, async (req, res, next) => {
@@ -127,6 +154,7 @@ export async function createCalls(db, auth, push = null, { timezone } = {}) {
       const type = String(req.body?.type || '');
       const actor = req.user.handle;
       if (type === 'dial') {
+        if (!auth.isOffice(req.user)) return res.status(403).json({ error: 'Office access required.' });
         const issue = await one('SELECT * FROM poppy_issues WHERE id=? AND owner_id=?', String(req.body?.issueId || ''), req.user.id);
         if (!issue) return res.status(404).json({ error: 'Task not found.' });
         if (issue.worker_handle !== String(req.body?.handle || '').trim().toLowerCase()) return res.status(403).json({ error: 'This username is not assigned to the task.' });
@@ -136,6 +164,15 @@ export async function createCalls(db, auth, push = null, { timezone } = {}) {
         return res.json({ callId: result.call.id, status: result.state });
       }
       const call = await one('SELECT * FROM poppy_calls WHERE id=?', String(req.body?.callId || ''));
+      if (!call && portal && req.user.portal_verified) {
+        const ring = await portal.calls.find(String(req.body?.callId || ''));
+        if (ring && ring.user_id===req.user.id) {
+          const pg = await portal.getDatabase();
+          if (!pg) return res.status(503).json({error:'Organization database unavailable.'});
+          try { return res.json(await portal.calls.signal(pg.executor,req.user,req.body,ring)); }
+          finally { await pg.release(); }
+        }
+      }
       if (!call || ![call.from_handle, call.to_handle].includes(actor)) return res.status(404).json({ error: 'Call not found.' });
       let nextStatus, summary = call.summary, appointmentAt = call.appointment_at;
       let dialogue;
@@ -150,10 +187,14 @@ export async function createCalls(db, auth, push = null, { timezone } = {}) {
         }
         const scheduled = await one('SELECT scheduled_at FROM poppy_task_schedule WHERE issue_id=?', call.issue_id);
         const saved = await one('SELECT * FROM poppy_call_dialogue WHERE call_id=?', call.id);
-        const feedback = assessWorkerFeedback(summary, {
-          timezone, purpose: call.purpose, appointmentAt, scheduled: Number(scheduled?.scheduled_at) > Date.now(),
-          priorQuestion: saved?.question || ''
-        });
+        const now = Date.now();
+        const context = { now, timezone, purpose: call.purpose, appointmentAt,
+          scheduled: Number(scheduled?.scheduled_at) > now, priorQuestion: saved?.question || '' };
+        let feedback = assessWorkerFeedback(summary, context);
+        if (interpretWorker && req.body?.dialogue === true && !feedback.done && !feedback.declined && !feedback.parts && !feedback.checkBack && !feedback.appointment) {
+          const interpretation = await interpretWorker(summary, context.priorQuestion);
+          if (interpretation && interpretation !== 'unknown') feedback = assessWorkerFeedback(summary, { ...context, interpretation });
+        }
         appointmentAt = feedback.appointment;
         let question = feedback.question;
         if (appointmentAt && !feedback.done && await one(`SELECT 1 FROM poppy_task_schedule s JOIN poppy_issues i ON i.id=s.issue_id

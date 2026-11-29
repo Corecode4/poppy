@@ -48,6 +48,7 @@ export async function resolvePortalSessionByEmail(
   sessionEmail: string,
   options: {
     readonly allowDemoFixtures: boolean;
+    readonly authenticatedUserId?: string;
     readonly requestedOrgId?: string;
   }
 ): Promise<ResolvedPortalSession | null> {
@@ -110,6 +111,7 @@ export async function resolvePortalSessionByEmail(
 
   const row = res.rows[0];
   if (!row) return null;
+  if (options.authenticatedUserId && !row.org_is_demo && options.authenticatedUserId !== row.user_id) return null;
 
   if (row.org_is_demo && !options.allowDemoFixtures) {
     throw Object.assign(
@@ -1137,6 +1139,37 @@ export async function createManagerInvite(
   return { invite, inviteCode: rawCode };
 }
 
+export async function acceptPortalInvite(executor: PostgresExecutor, user: { id: string; email: string; handle: string }, code: string, allowDemo: boolean) {
+  const invalid = () => Object.assign(new Error('This invitation is unavailable for this account.'), { status: 403 });
+  const digest = createHash('sha256').update(code).digest('hex');
+  return executor.transaction(async tx => {
+    const { rows } = await tx.query<OrganizationInviteRow & { is_demo: boolean }>(
+      `SELECT i.*, o.is_demo FROM public.organization_invites i JOIN public.organizations o ON o.id=i.organization_id
+       WHERE i.token_hash=$1 AND i.email=$2 AND i.status='pending' AND i.expires_at>now()
+       AND EXISTS (SELECT 1 FROM public.memberships m WHERE m.organization_id=i.organization_id
+         AND m.user_id=i.invited_by_user_id AND m.role IN ('manager','owner') AND m.status='active')
+       FOR UPDATE OF i`, [digest, user.email.toLowerCase()]
+    );
+    const invite = rows[0];
+    if (!invite || (invite.is_demo && !allowDemo)) throw invalid();
+    await tx.query(`INSERT INTO public.profiles(id,email,username,full_name,is_demo_account)
+      VALUES ($1,$2,$3,$3,$4) ON CONFLICT DO NOTHING`, [user.id, user.email, user.handle, invite.is_demo]);
+    const profile = await tx.query('SELECT id FROM public.profiles WHERE id=$1 AND email=$2 AND is_active=true', [user.id, user.email]);
+    if (!profile.rows.length) throw invalid();
+    const membership = await tx.query(`INSERT INTO public.memberships(organization_id,user_id,role,status,granted_by)
+      VALUES ($1,$2,$3,'active',$4) ON CONFLICT (organization_id,user_id) DO NOTHING RETURNING id`,
+      [invite.organization_id, user.id, invite.role, invite.invited_by_user_id]);
+    if (!membership.rows.length) throw Object.assign(new Error('Contact the manager to change an existing membership.'), { status: 409 });
+    if (invite.role === 'contractor') {
+      await tx.query('INSERT INTO public.contractors(organization_id,user_id,company_name) VALUES ($1,$2,$3)', [invite.organization_id,user.id,invite.company_name || user.handle]);
+    } else if (invite.role === 'tenant' && invite.unit_id) {
+      await tx.query('INSERT INTO public.tenancies(organization_id,unit_id,tenant_user_id,starts_at) VALUES ($1,$2,$3,now())', [invite.organization_id,invite.unit_id,user.id]);
+    }
+    await tx.query("UPDATE public.organization_invites SET status='accepted',accepted_at=now(),updated_at=now() WHERE id=$1", [invite.id]);
+    return { organizationId: invite.organization_id, role: invite.role };
+  });
+}
+
 export async function updateManagerMembership(
   executor: PostgresExecutor,
   actor: ActorMembership,
@@ -1185,6 +1218,8 @@ export async function updateManagerContractorApproval(
   input: {
     readonly contractorId: string;
     readonly isApproved: boolean;
+    readonly trades?: readonly string[];
+    readonly expectedVersion?: number;
     readonly servicePostalPrefixes?: readonly string[];
   }
 ): Promise<QueryResultRow> {
@@ -1197,11 +1232,19 @@ export async function updateManagerContractorApproval(
            version = version + 1,
            updated_at = now()
        WHERE organization_id = $1::uuid AND id = $2::uuid
+         AND ($5::integer IS NULL OR version = $5::integer)
        RETURNING id, company_name, is_approved, service_postal_prefixes, version`,
-      [actor.organizationId, input.contractorId, input.isApproved, input.servicePostalPrefixes ?? null]
+      [actor.organizationId, input.contractorId, input.isApproved, input.servicePostalPrefixes ?? null, input.expectedVersion ?? null]
     );
     const row = res.rows[0];
-    if (!row) throw Object.assign(new Error('Contractor not found in organization.'), { status: 404 });
+    if (!row) throw Object.assign(new Error('Refresh the contractor details before saving.'), { status: 409 });
+    if (input.trades) {
+      await tx.query(`DELETE FROM public.contractor_skills WHERE organization_id=$1 AND contractor_id=$2
+        AND NOT (trade=ANY($3::text[]))`, [actor.organizationId,input.contractorId,input.trades]);
+      await tx.query(`INSERT INTO public.contractor_skills (organization_id, contractor_id, trade)
+        SELECT $1::uuid,$2::uuid,trade FROM unnest($3::text[]) AS trade
+        ON CONFLICT (organization_id,contractor_id,trade) DO NOTHING`, [actor.organizationId,input.contractorId,input.trades]);
+    }
     await tx.query(
       `INSERT INTO public.audit_events (
          organization_id, actor_user_id, actor_type, action, entity_type, entity_id,
@@ -1212,7 +1255,7 @@ export async function updateManagerContractorApproval(
         actor.userId,
         row.id,
         `corr-ven-${randomBytes(4).toString('hex')}`,
-        JSON.stringify({ is_approved: row.is_approved })
+        JSON.stringify({ is_approved: row.is_approved, trades: input.trades, servicePostalPrefixes: input.servicePostalPrefixes })
       ]
     );
     return row;

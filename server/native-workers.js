@@ -10,9 +10,12 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const handleOf = value => String(value || '').trim().toLowerCase().replace(/^@/,'');
 const signingDigest = '01fd88b2f3cf0f429428cb703b2947e22468d7b6383c097e1310efa1fca5377f';
 const androidOrigin = 'android:apk-key-hash:' + Buffer.from(signingDigest,'hex').toString('base64url');
-const rpID = 'poppy-property-ops.vercel.app';
+const nativeRP = 'poppy-property-ops.vercel.app';
 
 export async function createNativeWorkers(db, auth, env, hooks) {
+  const localBrowser = env.APP_ENV === 'local' && env.NODE_ENV === 'development' && /^http:\/\/localhost:\d+$/.test(env.ORIGIN || '');
+  const webRP = localBrowser ? 'localhost' : nativeRP;
+  const browserOrigin = localBrowser ? env.ORIGIN : 'https://' + nativeRP;
   await db.exec(`
     CREATE TABLE IF NOT EXISTS poppy_native_workers (
       user_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, setup_hash TEXT, setup_expires_at INTEGER,
@@ -98,7 +101,7 @@ export async function createNativeWorkers(db, auth, env, hooks) {
     return worker && !worker.credential_id && CODE.test(code) &&
       Number(worker.setup_expires_at)>Date.now() && worker.setup_hash===digest(code);
   }
-  router.post('/options', async (req,res,next) => {
+  router.post(['/options', '/web/options'], async (req,res,next) => {
     try {
       if (!auth.throttle(req)) return res.status(429).json({error:'Please wait before trying again.'});
       const handle = handleOf(req.body?.handle);
@@ -107,6 +110,7 @@ export async function createNativeWorkers(db, auth, env, hooks) {
       const worker = await lookup(handle);
       const kind = setupCode ? 'create' : 'sign-in';
       if (setupCode ? !validSetup(worker,setupCode) : !worker?.credential_id) return wrong(res);
+      const rpID = req.path === '/web/options' ? webRP : nativeRP;
       const options = kind === 'create'
         ? await generateRegistrationOptions({rpID,rpName:'Poppy',userName:handle,userID:Buffer.from(worker.id),
           attestationType:'none',authenticatorSelection:{residentKey:'required',userVerification:'required'}})
@@ -118,9 +122,11 @@ export async function createNativeWorkers(db, auth, env, hooks) {
       res.json({ options,ticket });
     } catch(error) {next(error);}
   });
-  router.post('/verify', async (req,res,next) => {
+  router.post(['/verify', '/web/verify'], async (req,res,next) => {
     try {
       if (!auth.throttle(req)) return res.status(429).json({error:'Please wait before trying again.'});
+      const isWeb = req.path === '/web/verify';
+      if (isWeb && req.get('Origin') !== browserOrigin) return wrong(res);
       const ticket = String(req.body?.ticket||''), setupCode = String(req.body?.setupCode||'');
       if (!CODE.test(ticket) || !req.body?.credential) return wrong(res);
       const worker = await lookup(handleOf(req.body?.handle));
@@ -132,7 +138,7 @@ export async function createNativeWorkers(db, auth, env, hooks) {
       const {credential:response} = req.body;
       let verified;
       try {
-        const checks = {response,expectedChallenge:pending.challenge,expectedOrigin:androidOrigin,expectedRPID:rpID,requireUserVerification:true};
+        const checks = {response,expectedChallenge:pending.challenge,expectedOrigin:isWeb ? browserOrigin : androidOrigin,expectedRPID:isWeb ? webRP : nativeRP,requireUserVerification:true};
         verified = setupCode ? await verifyRegistrationResponse(checks) : await verifyAuthenticationResponse({...checks,
           credential:{id:worker.credential_id,publicKey:Buffer.from(worker.public_key,'base64url'),counter:Number(worker.signature_counter)}});
       } catch { return wrong(res); }
@@ -152,7 +158,8 @@ export async function createNativeWorkers(db, auth, env, hooks) {
         return Boolean(result.changes);
       });
       if (!saved) return wrong(res);
-      res.json({user:await auth.issueSession(res,worker)});
+      const paired = await hooks.portalPhonePaired?.(worker.id);
+      res.json({user:await auth.issueSession(res,worker,Boolean(paired))});
     } catch(error) {next(error);}
   });
   return router;

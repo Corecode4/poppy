@@ -72,6 +72,7 @@ export async function createNativePush(db, auth, env) {
       const result = await fetch('https://fcm.googleapis.com/v1/projects/'+project+'/messages:send',{
         method:'POST',headers:{Authorization:'Bearer '+await authorize(),'Content-Type':'application/json'},
         body:JSON.stringify({message:{token:worker.device_token,data,
+          ...(data.type === 'worker-update' ? {notification:{title:'Poppy Worker update',body:'Open Poppy to update ticket progress and call notification settings.'}} : {}),
           android:{priority:'high',ttl:data.type==='call'?'105s':'86400s'}}}),signal:AbortSignal.timeout(7000)
       });
       if (result.ok) return 1;
@@ -85,6 +86,7 @@ export async function createNativePush(db, auth, env) {
     return 0;
   }
   return { router, account, enabled,
+    notifyUpdate: handle => send(handle,{type:'worker-update'}),
     send: (handle, call) => send(handle,{type:'call',callId:call.id}),
     notifyMessage: (handle, issueId) => send(handle,{type:'message',issueId})
   };

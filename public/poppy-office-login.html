@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2b1747">
+  <link rel="icon" href="/poppy-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/poppy-staff.css">
+  <link rel="stylesheet" href="/poppy-ui.css">
+  <title>Poppy · Operator sign-in</title>
+  <script type="module" src="/poppy-office-login.js"></script>
+</head>
+<body class="field">
+  <div class="shell">
+    <header class="top"><div class="mark" aria-hidden="true">p</div><div class="brand"><b>poppy<span>.</span></b><small>Operator console</small></div></header>
+    <main class="auth-view">
+      <div class="auth-art"><h1>Operator sign-in</h1><p>Manage property cases, worker assignments, and guest updates.</p></div>
+      <form id="officeLogin" class="auth-form" hidden>
+        <label>Office email<input type="email" name="email" autocomplete="username" required></label>
+        <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+        <button class="solid" type="submit">Sign in to the console</button>
+      </form>
+      <form id="officeSetup" class="auth-form" hidden>
+        <h2>Set up the Poppy office</h2>
+        <label>Office email<input type="email" name="email" autocomplete="email" required></label>
+        <label>Office username<input name="handle" autocomplete="username" required></label>
+        <label>New password <small>At least 12 characters</small><input type="password" name="password" autocomplete="new-password" minlength="12" required></label>
+        <label>One-time office setup code<input type="password" name="setupToken" required></label>
+        <button class="solid" type="submit">Create office account</button>
+      </form>
+      <p id="officeLoginStatus" class="form-note" role="status">Checking office sign-in…</p>
+      <p class="form-note"><a href="/worker">Open Poppy Worker</a></p>
+    </main>
+  </div>
+</body>
+</html>

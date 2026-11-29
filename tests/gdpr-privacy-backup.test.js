@@ -29,6 +29,7 @@ test('migration 0009 upgrades 0001..0008 cleanly and enforces GDPR Art. 15 DSAR 
     const upgrade = await applyMigrations(executor, { upToMigrationId: all[8].id, targetEnv: 'local' });
     assert.deepEqual(upgrade.applied, [all[8].id]);
     assert.equal(upgrade.ledger.length, 9);
+    await applyMigrations(executor,{targetEnv:'local'});
 
     const a = SYNTHETIC_SEED_IDS.orgAlpha;
     const b = SYNTHETIC_SEED_IDS.orgBeta;
@@ -100,6 +101,10 @@ test('migration 0009 upgrades 0001..0008 cleanly and enforces GDPR Art. 15 DSAR 
 
     // 4. Operational retention purge expires overdue invites & enforces manager-only role
     await assert.rejects(() => runOperationalRetentionPurge(executor, tenant2A), /Forbidden/i);
+    const otherOffice = await runOperationalRetentionPurge(executor, managerB);
+    assert.equal(otherOffice.expiredInvites,0);
+    const before = await executor.query("SELECT status FROM public.organization_invites WHERE organization_id=$1 AND email='expired.invite@alpenblick.test'",[a.id]);
+    assert.equal(before.rows[0].status,'pending');
     const purged = await runOperationalRetentionPurge(executor, managerA);
     assert.equal(purged.expiredInvites, 1);
   } finally {
@@ -117,7 +122,7 @@ test('PostgreSQL backup & restore drill restores full multi-org database with SH
     // Export full SHA-256 verified logical backup
     const backup = await exportLogicalDatabaseBackup(source);
     assert.equal(backup.formatVersion, 'poppy-logical-backup.v1');
-    assert.equal(backup.appliedMigrations.length, 9);
+    assert.equal(backup.appliedMigrations.length, loadMigrationFiles().length);
     assert.equal(verifyLogicalBackupIntegrity(backup), true);
 
     // Tampered backup MUST fail SHA-256 manifest verification before touching target DB
@@ -135,7 +140,7 @@ test('PostgreSQL backup & restore drill restores full multi-org database with SH
     const report = await restoreAndVerifyLogicalBackup(cleanTarget, backup, { targetEnv: 'local' });
     assert.equal(report.ok, true, `Mismatched tables: ${JSON.stringify(report.mismatchedTables)}`);
     assert.equal(report.manifestVerified, true);
-    assert.equal(report.appliedMigrationsCount, 9);
+    assert.equal(report.appliedMigrationsCount, loadMigrationFiles().length);
     assert.ok(report.totalRowsRestored >= 20);
 
     // Verify RLS isolation works identically on the restored PostgreSQL database!

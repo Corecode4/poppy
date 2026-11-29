@@ -35,6 +35,7 @@ import {
   markPortalNotificationRead,
   postPortalCaseMessage,
   resolvePortalSessionByEmail,
+  acceptPortalInvite,
   setCaseAutonomyOverride,
   setOrganizationAutonomySwitch,
   submitTenantVerificationOrFeedback,
@@ -196,6 +197,8 @@ const MembershipUpdateSchema = z
 const VendorUpdateSchema = z
   .object({
     isApproved: z.boolean(),
+    trades: z.array(z.enum(['plumbing','heating_hvac','electrical','locks_security','appliances','general_maintenance'])).max(6).optional(),
+    expectedVersion: z.number().int().positive().optional(),
     servicePostalPrefixes: z.array(z.string().trim().min(2).max(10)).max(20).optional()
   })
   .strict();
@@ -244,6 +247,7 @@ const ManualStatusOverrideSchema = z
   .strict();
 
 export function createPortalRouter(deps: {
+  readonly sendInvitation?: (email: string, role: string, code: string) => Promise<void>;
   readonly requireUser: (req: Request, res: Response, next: NextFunction) => void;
   readonly foundation: PlatformFoundation;
   readonly realtimeHub: PortalRealtimeHub;
@@ -261,6 +265,16 @@ export function createPortalRouter(deps: {
     deps.foundation.config.appEnv !== 'production' ||
     deps.foundation.config.featureFlags.demoFixturesEnabled;
 
+  router.post('/invites/accept', async (req: AuthenticatedRequest, res) => {
+    const code = req.body?.code;
+    if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{32}$/.test(code)) return res.status(400).json({ error: 'Invalid invitation.' });
+    const handle = await deps.getExecutor();
+    if (!handle) return res.status(503).json({ error: 'The organization database is unavailable.' });
+    try {
+      return res.json(await acceptPortalInvite(handle.executor, req.user!, code, allowDemoFixtures));
+    } finally { await handle.release(); }
+  });
+
   async function withPortalSession(
     req: AuthenticatedRequest,
     res: Response,
@@ -276,7 +290,8 @@ export function createPortalRouter(deps: {
     }
     try {
       const session = await resolvePortalSessionByEmail(handle.executor, req.user!.email, {
-        allowDemoFixtures
+        allowDemoFixtures, authenticatedUserId: req.user!.id,
+        requestedOrgId: UUID.safeParse(req.get('X-Poppy-Organization')).data
       });
       if (!session) {
         res.status(403).json({
@@ -845,7 +860,14 @@ export function createPortalRouter(deps: {
           eventType: 'invite.created',
           committedAt: new Date().toISOString()
         });
-        res.status(201).json({ ...created, syncState: 'confirmed' });
+          let emailDelivered = false;
+          if (deps.sendInvitation) {
+            try {
+              await deps.sendInvitation(created.invite.email, created.invite.role, created.inviteCode);
+              emailDelivered = true;
+            } catch { /* The manager can share the one-time link if delivery fails. */ }
+          }
+          res.status(201).json({ ...created, emailDelivered, syncState: 'confirmed' });
       });
     } catch (error) {
       next(error);

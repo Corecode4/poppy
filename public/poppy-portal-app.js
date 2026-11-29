@@ -64,11 +64,23 @@ function clearMutationBanner() {
   $('mutationBanner').hidden = true;
 }
 
+const inviteCode = new URLSearchParams(location.hash.slice(1)).get('invite');
+let selectedOrg = new URLSearchParams(location.search).get('org');
+const usePassword = () => state.authConfig.production && !state.authConfig.emailDelivery;
+async function portalSessionAfterLogin() {
+  if (inviteCode && new URLSearchParams(location.hash.slice(1)).has('invite')) {
+    const accepted = await apiJson('/api/portal/invites/accept', { method: 'POST', body: JSON.stringify({ code: inviteCode }) });
+    if (!accepted.ok) return accepted;
+    selectedOrg = accepted.data.organizationId;
+    history.replaceState(null, '', location.pathname + '?org=' + encodeURIComponent(selectedOrg));
+  }
+  return apiJson('/api/portal/session');
+}
 async function apiJson(url, options = {}) {
   const res = await fetch(url, {
     credentials: 'same-origin',
-    headers: { 'content-type': 'application/json', ...(options.headers || {}) },
-    ...options
+    ...options,
+    headers: { 'content-type': 'application/json', ...(selectedOrg ? {'X-Poppy-Organization': selectedOrg} : {}), ...(options.headers || {}) }
   });
   let body = {};
   try {
@@ -117,7 +129,7 @@ function applyStaticLabels() {
   $('authEmailLbl').textContent = t('emailLabel');
   $('authPasswordLbl').textContent = t('passwordLabel');
   $('authCodeLbl').textContent = t('codeLabel');
-  $('authStartBtn').textContent = state.authConfig.production ? t('signInPasswordBtn') : t('requestCodeBtn');
+  $('authStartBtn').textContent = usePassword() ? t('signInPasswordBtn') : t('requestCodeBtn');
   $('authVerifyBtn').textContent = t('verifyCodeBtn');
   $('signOutBtn').textContent = t('signOut');
   $('authLangSelect').value = state.lang;
@@ -981,6 +993,25 @@ function renderTenantVoiceView(container) {
 function renderContractorInboxView(container) {
   const d = state.contractorData;
   const offersList = el('div', { className: 'list-stack', 'data-testid': 'contractor-offers' });
+  const german = state.lang === 'de';
+  const enablePhone = el('button',{type:'button',className:'btn-secondary',
+    textContent:german ? 'Android für Aufgabenanrufe verbinden' : 'Connect Android for task calls',onClick:async() => {
+      const r=await runMutation(() => apiJson('/api/portal/contractor/phone',{
+        method:'POST',body:JSON.stringify({organizationId:state.session.organization.id})
+      }));
+      if (!r.ok) return;
+      const dialog=el('dialog',{'aria-label':'Poppy Worker'},[
+        el('h2',{textContent:'Poppy Worker · @'+r.data.handle}),
+        el('p',{textContent:r.data.enrolled ? (german ? 'Mit Ihrem Passkey anmelden und Anrufe aktivieren.' : 'Sign in with your passkey and enable calls.') :
+          (german ? 'In Poppy Worker den Benutzernamen und diesen einmaligen Code eingeben. Er gilt 15 Minuten.' :
+          'Enter your username and this one-time code in Poppy Worker within 15 minutes. Then enable calls.')}),
+        r.data.setupCode && el('input',{value:r.data.setupCode,readOnly:true,'aria-label':'Setup code',onClick:e=>e.target.select()}),
+        el('button',{type:'button',textContent:german ? 'Schließen' : 'Close',onClick:()=>dialog.close()})
+      ]);
+      dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+      document.body.append(dialog);
+      dialog.showModal();
+    }});
   if (!d.pendingOffers || d.pendingOffers.length === 0) {
     offersList.append(el('div', { className: 'empty-state', textContent: '—' }));
   } else {
@@ -1110,7 +1141,7 @@ function renderContractorInboxView(container) {
   container.append(
     el('div', { className: 'notice-box', textContent: t('financeDeferred') }),
     el('section', { className: 'card' }, [
-      el('div', { className: 'card-head' }, [el('h2', { textContent: t('offersHeading') })]),
+      el('div', { className: 'card-head' }, [el('h2', { textContent: t('offersHeading') }),enablePhone]),
       offersList
     ]),
     el('section', { className: 'card' }, [
@@ -1391,7 +1422,12 @@ function renderManagerTeamView(container) {
     { className: 'field-select' },
     ['tenant', 'contractor', 'manager'].map((r) => el('option', { value: r, textContent: r }))
   );
-  const codeOut = el('div', { className: 'notice-box', hidden: true });
+  const unit = el('select', {className:'field-select',required:true,'aria-label':'Tenant unit'}, [
+    el('option', {value:'', textContent:state.lang === 'de' ? 'Wohneinheit wählen' : 'Choose tenant unit'}),
+    ...(state.managerData.properties || []).flatMap(p => (p.units || []).map(u =>
+      el('option', {value:u.id,textContent:p.property_code + ' · ' + u.unit_code})))
+  ]);
+  role.onchange = () => { unit.disabled = unit.hidden = role.value !== 'tenant'; };
 
   const membersList = el('div', { className: 'list-stack' });
   for (const mem of state.managerData.memberships || []) {
@@ -1425,7 +1461,6 @@ function renderManagerTeamView(container) {
   container.append(
     el('section', { className: 'card' }, [
       el('div', { className: 'card-head' }, [el('h2', { textContent: t('tabs').manager[4][1] })]),
-      codeOut,
       el(
         'form',
         {
@@ -1435,18 +1470,26 @@ function renderManagerTeamView(container) {
             const r = await runMutation(() =>
               apiJson('/api/portal/manager/invites', {
                 method: 'POST',
-                body: JSON.stringify({ email: email.value.trim(), role: role.value })
+                body: JSON.stringify({ email: email.value.trim(), role: role.value, ...(role.value === 'tenant' && {unitId:unit.value}) })
               })
             );
             if (r.ok) {
-              codeOut.hidden = false;
-              codeOut.textContent = `Invite created (${r.data.invite.email}, ${r.data.invite.role}) — one-time token issued.`;
+              const link = new URL('/portal/' + r.data.invite.role, location.origin);
+              link.hash = new URLSearchParams({invite:r.data.inviteCode});
+              const dialog = el('dialog', { 'aria-label':'Worker or tenant invitation' }, [
+                el('p', {textContent:r.data.emailDelivered ? 'Invitation emailed.' : 'Share this private link with ' + r.data.invite.email + '.'}),
+                el('input', { type:'text', readOnly:true, value:link.href, 'aria-label':'Private invitation link', onClick:e => e.target.select() }),
+                el('button', {type:'button',textContent:state.lang === 'de' ? 'Schließen' : 'Close',onClick:() => dialog.close()})
+              ]);
+              dialog.addEventListener('close', () => dialog.remove(), {once:true});
+              document.body.append(dialog);
+              dialog.showModal();
               email.value = '';
               await fetchManagerOverview();
             }
           }
         },
-        [email, role, el('button', { type: 'submit', className: 'btn-primary btn-sm', textContent: 'Send invite' })]
+        [email, role, unit, el('button', { type: 'submit', className: 'btn-primary btn-sm', textContent: 'Create invitation' })]
       )
     ]),
     el('section', { className: 'card' }, [membersList])
@@ -1456,14 +1499,43 @@ function renderManagerTeamView(container) {
 function renderManagerVendorsView(container) {
   const list = el('div', { className: 'list-stack' });
   for (const v of state.managerData.vendors || []) {
+    const german = state.lang === 'de';
+    const skills = [
+      ['plumbing','Plumbing','Sanitär'],['heating_hvac','Heating and cooling','Heizung und Klima'],
+      ['electrical','Electrical','Elektro'],['locks_security','Locks and security','Schlüssel und Sicherheit'],
+      ['appliances','Appliances','Haushaltsgeräte'],['general_maintenance','General maintenance','Hausmeisterdienst']
+    ].map(([value,en,de]) => ({ value, label:german ? de : en,
+      field:el('input',{type:'checkbox',checked:(v.trades || []).includes(value)}) }));
+    const areas = el('input',{className:'field-input',value:(v.service_postal_prefixes || []).join(', ')});
     list.append(
       el('div', { className: 'item-row' }, [
         el('div', { className: 'item-main' }, [
           el('div', { className: 'item-title', textContent: `${v.company_name} (@${v.username})` }),
-          el('div', { className: 'item-meta', textContent: `Trades: ${(v.trades || []).join(', ')} · Postal: ${(v.service_postal_prefixes || []).join(', ')}` })
+          el('details', {}, [
+            el('summary',{textContent:german ? 'Gewerke und Einsatzgebiet' : 'Trades and service area'}),
+            ...skills.map(s => el('label',{className:'switch-row'},[s.field,s.label])),
+            el('label',{className:'form-label'},[german ? 'PLZ-Präfixe, durch Komma getrennt' : 'Postal prefixes, separated by commas',areas]),
+            el('button',{type:'button',className:'btn-secondary',textContent:german ? 'Speichern' : 'Save assignments',onClick:async () => {
+              const r = await runMutation(() => apiJson('/api/portal/manager/vendors/' + v.id,{
+                method:'PATCH',body:JSON.stringify({isApproved:v.is_approved,expectedVersion:v.version,
+                  trades:skills.filter(s=>s.field.checked).map(s=>s.value),
+                  servicePostalPrefixes:areas.value.split(',').map(x=>x.trim()).filter(Boolean)})
+              }));
+              if (r.ok) await loadActiveTabData();
+            }})
+          ])
         ]),
         el('div', { className: 'item-actions' }, [
           el('span', { className: `status-badge ${v.is_approved ? 'confirmed' : 'escalated'}`, textContent: v.is_approved ? 'Approved' : 'Unapproved' }),
+          el('button',{type:'button',className:'btn-secondary btn-sm',disabled:!v.is_approved,
+            textContent:german ? 'Für Aufgabe anrufen' : 'Call about task',onClick:async event=>{
+              const button=event.currentTarget;
+              button.disabled=true;
+              const r=await runMutation(()=>apiJson('/api/portal/manager/worker-call',{method:'POST',
+                body:JSON.stringify({organizationId:state.session.organization.id,username:v.username})}));
+              if (r.ok) button.textContent=german ? 'Anruf gesendet' : 'Call alert sent';
+              else button.disabled=false;
+            }}),
           el('button', {
             type: 'button',
             className: 'btn-secondary btn-sm',
@@ -1472,7 +1544,7 @@ function renderManagerVendorsView(container) {
               const r = await runMutation(() =>
                 apiJson(`/api/portal/manager/vendors/${v.id}`, {
                   method: 'PATCH',
-                  body: JSON.stringify({ isApproved: !v.is_approved })
+                  body: JSON.stringify({ isApproved: !v.is_approved, expectedVersion:v.version })
                 })
               );
               if (r.ok) await loadActiveTabData();
@@ -1756,7 +1828,7 @@ async function enterAuthenticatedPortal(sessionData) {
 function showSignInView(errorMsg = '') {
   $('portalShell').hidden = true;
   $('authView').hidden = false;
-  $('authPasswordWrap').hidden = !state.authConfig.production;
+  $('authPasswordWrap').hidden = !usePassword();
   applyStaticLabels();
   const errBox = $('authError');
   if (errorMsg) {
@@ -1811,13 +1883,13 @@ async function bootstrap() {
   $('authStartForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const email = $('authEmail').value.trim().toLowerCase();
-    if (state.authConfig.production) {
+    if (usePassword()) {
       const res = await apiJson('/api/auth/password', {
         method: 'POST',
         body: JSON.stringify({ email, password: $('authPassword').value })
       });
       if (!res.ok) return showSignInView(res.data.error || 'Sign-in failed.');
-      const sess = await apiJson('/api/portal/session');
+      const sess = await portalSessionAfterLogin();
       if (!sess.ok) return showSignInView(sess.data.error || 'Portal access denied.');
       return enterAuthenticatedPortal(sess.data);
     }
@@ -1828,6 +1900,7 @@ async function bootstrap() {
     });
     if (!res.ok) return showSignInView(res.data.error || 'Could not start sign-in.');
     $('authVerifyForm').hidden = false;
+    $('newHandleField').hidden = !inviteCode;
     if (res.data.devCode) $('authCode').value = res.data.devCode;
     $('authCode').focus();
   });
@@ -1843,16 +1916,24 @@ async function bootstrap() {
       .padEnd(3, '0');
     const res = await apiJson('/api/auth/email/verify', {
       method: 'POST',
-      body: JSON.stringify({ email, code, handle: derivedHandle })
+      body: JSON.stringify({ email, code, handle: $('newHandle').value.trim() || derivedHandle })
     });
-    if (!res.ok || res.data.needsHandle) return showSignInView(res.data.error || 'Invalid sign-in code.');
-    const sess = await apiJson('/api/portal/session');
+    if (res.status === 409 || res.data.needsHandle) {
+      $('newHandleField').hidden = false;
+      $('newHandle').focus();
+      return showSignInView(res.data.error || 'Choose your username.');
+    }
+    if (!res.ok) return showSignInView(res.data.error || 'Invalid sign-in code.');
+    const sess = await portalSessionAfterLogin();
     if (!sess.ok) return showSignInView(sess.data.error || 'No portal membership found for this email.');
     return enterAuthenticatedPortal(sess.data);
   });
 
   const existing = await apiJson('/api/portal/session');
-  if (existing.ok) {
+  if (inviteCode) {
+    showSignInView();
+    $('authSub').textContent = state.lang === 'de' ? 'Melden Sie sich mit der eingeladenen E-Mail-Adresse an, um die Einladung anzunehmen.' : 'Sign in with the invited email address to accept this invitation.';
+  } else if (existing.ok) {
     await enterAuthenticatedPortal(existing.data);
   } else {
     showSignInView();

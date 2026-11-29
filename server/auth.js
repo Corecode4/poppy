@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import { ROLES } from './poppy-ops.js';
-import { createHash, randomBytes, randomUUID, timingSafeEqual, scryptSync } from 'node:crypto';
+import { createHash, createHmac, randomInt, randomBytes, randomUUID, timingSafeEqual, scryptSync } from 'node:crypto';
+import { createMailer } from './email.js';
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
-const codes = new Map();
 const USERNAME = /^[a-z0-9_]{3,24}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const attempts = new Map();
@@ -25,10 +25,14 @@ function passwordMatches(password, saved) {
   return timingSafeEqual(scryptSync(password, salt, 64), Buffer.from(encoded, 'hex'));
 }
 
-export async function createAuth(db, env) {
+export async function createAuth(db, env, sendEmail = createMailer(env)) {
+  const codeKey = env.POPPY_SETUP_TOKEN || randomBytes(32);
+  const codeHash = (email, code) => createHmac('sha256', codeKey).update(email + ':' + code).digest('hex');
   await db.exec(`
     CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, handle TEXT NOT NULL UNIQUE, allow_ai INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS poppy_portal_sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS poppy_email_codes (email TEXT PRIMARY KEY, digest TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS poppy_invites (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, used_at INTEGER);
     CREATE TABLE IF NOT EXISTS poppy_invite_assignments (
       token_hash TEXT PRIMARY KEY, owner_id TEXT NOT NULL, role TEXT NOT NULL, slot TEXT NOT NULL
@@ -39,11 +43,22 @@ export async function createAuth(db, env) {
   const columns = await db.prepare('PRAGMA table_info(users)').all();
   if (!columns.some((column) => column.name === 'password_hash')) await run('ALTER TABLE users ADD COLUMN password_hash TEXT');
   const cookieName = 'poppy_session';
-  const secure = env.NODE_ENV === 'production';
+  const secure = env.NODE_ENV === 'production' || ['staging','production'].includes(env.APP_ENV);
+  const officeEmail = String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase();
+  const isOffice = (user) => Boolean(officeEmail && user?.email?.toLowerCase() === officeEmail);
+  function requireOffice(req, res, next) {
+    if (!isOffice(req.user)) return res.status(403).json({ error: 'Office access required.' });
+    next();
+  }
   const router = Router();
-  async function issueSession(res, user) {
+  async function issueSession(res, user, mailboxVerified = false) {
     const token = randomBytes(32).toString('base64url');
-    await run('INSERT INTO sessions VALUES (?,?,?)', hash(token), user.id, Date.now() + 30 * 86400000);
+    const digest = hash(token), expires = Date.now() + 30 * 86400000;
+    await run('INSERT INTO sessions VALUES (?,?,?)', digest, user.id, expires);
+    if (mailboxVerified) {
+      await run('DELETE FROM poppy_portal_sessions WHERE expires_at<=?', Date.now());
+      await run('INSERT INTO poppy_portal_sessions VALUES (?,?)', digest, expires);
+    }
     res.cookie(cookieName, token, { httpOnly: true, secure, sameSite: 'lax', path: '/', maxAge: 30 * 86400000 });
     return { id: user.id, email: user.email, handle: user.handle };
   }
@@ -51,11 +66,22 @@ export async function createAuth(db, env) {
   async function current(req) {
     const raw = sessionToken(req);
     if (!raw || raw.length > 120) return null;
-    return one('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?', hash(raw), Date.now());
+    return one(`SELECT u.*, EXISTS(SELECT 1 FROM poppy_portal_sessions ps WHERE ps.token_hash=s.token_hash) AS portal_verified
+      FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, hash(raw), Date.now());
   }
   async function requireUser(req, res, next) {
     try { req.user = await current(req); if (!req.user) return res.status(401).json({ error: 'Sign in to continue.' }); next(); }
     catch (error) { next(error); }
+  }
+  async function requirePortalSession(req, res, next) {
+    if (!secure) return next();
+    try {
+      const token = sessionToken(req);
+      if (!token || token.length > 120 || !await one('SELECT 1 FROM poppy_portal_sessions WHERE token_hash=? AND expires_at>?', hash(token), Date.now())) {
+        return res.status(401).set('Cache-Control','no-store').json({ error: 'Sign in to the portal with your email code.' });
+      }
+      next();
+    } catch (error) { next(error); }
   }
   router.post('/logout', async (req, res, next) => {
     try {
@@ -72,12 +98,12 @@ export async function createAuth(db, env) {
   router.get('/config', async (_req, res, next) => {
     try {
       const office = await one('SELECT id FROM users WHERE email=?', String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase());
-      res.json({ production: env.NODE_ENV === 'production', officeReady: Boolean(office), officeEmail: String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase() });
+      res.json({ production: secure, emailDelivery: Boolean(sendEmail), officeReady: Boolean(office), officeEmail: String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase() });
     } catch (error) { next(error); }
   });
   router.post('/setup', async (req, res, next) => {
     try {
-      if (env.NODE_ENV !== 'production' || !throttle(req)) return res.status(429).json({ error: 'Setup is unavailable.' });
+      if (!secure || !throttle(req)) return res.status(429).json({ error: 'Setup is unavailable.' });
       const email = String(req.body?.email || '').trim().toLowerCase();
       const handle = String(req.body?.handle || '').trim().toLowerCase().replace(/^@/, '');
       const password = String(req.body?.password || '');
@@ -90,20 +116,21 @@ export async function createAuth(db, env) {
       res.json({ user: await issueSession(res, user) });
     } catch (error) { next(error); }
   });
-  router.post('/password', async (req, res, next) => {
+  router.post(['/password', '/office-password'], async (req, res, next) => {
     try {
-      if (env.NODE_ENV !== 'production' || !throttle(req)) return res.status(429).json({ error: 'Sign-in is temporarily unavailable.' });
+      if (!secure || !throttle(req)) return res.status(429).json({ error: 'Sign-in is temporarily unavailable.' });
       const email = String(req.body?.email || '').trim().toLowerCase();
       const password = String(req.body?.password || '');
       if (!EMAIL.test(email) || password.length > 200) return res.status(401).json({ error: 'Invalid email or password.' });
       const user = await one('SELECT * FROM users WHERE email=?', email);
-      if (!user || !passwordMatches(password, user.password_hash)) return res.status(401).json({ error: 'Invalid email or password.' });
+      if (!user || (req.path === '/office-password' && !isOffice(user)) || !passwordMatches(password, user.password_hash)) {
+        return res.status(401).json({ error: 'Invalid email or password.' });
+      }
       res.json({ user: await issueSession(res, user) });
     } catch (error) { next(error); }
   });
-  router.post('/invites', requireUser, async (req, res, next) => {
+  router.post('/invites', requireUser, requireOffice, async (req, res, next) => {
     try {
-      if (req.user.email !== String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase()) return res.status(403).json({ error: 'Office access required.' });
       const role = String(req.body?.role || '');
       const slot = String(req.body?.slot || 'primary');
       if (role && (!ROLES.includes(role) || !['primary','backup'].includes(slot))) return res.status(400).json({ error: 'Choose a role and route slot.' });
@@ -122,11 +149,12 @@ export async function createAuth(db, env) {
   });
   router.post('/register', async (req, res, next) => {
     try {
-      if (env.NODE_ENV !== 'production' || !throttle(req)) return res.status(429).json({ error: 'Registration is unavailable.' });
+      if (!secure || !throttle(req)) return res.status(429).json({ error: 'Registration is unavailable.' });
       const email = String(req.body?.email || '').trim().toLowerCase();
       const handle = String(req.body?.handle || '').trim().toLowerCase().replace(/^@/, '');
       const password = String(req.body?.password || '');
       const inviteCode = String(req.body?.inviteCode || '');
+      if (email === String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase() || email.endsWith('@native.poppy.invalid')) return res.status(400).json({ error: 'Use your own worker email.' });
       if (!EMAIL.test(email) || !USERNAME.test(handle) || password.length < 12 || password.length > 200 || inviteCode.length !== 32) return res.status(400).json({ error: 'Enter a valid invitation, email, username and password of at least 12 characters.' });
       const digest = hash(inviteCode);
       let assignment;
@@ -160,28 +188,44 @@ export async function createAuth(db, env) {
   router.post('/email/start', async (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
     if (!EMAIL.test(email) || email.length > 254) return res.status(400).json({ error: 'Enter a valid email address.' });
-    if (env.NODE_ENV === 'production') return res.status(503).json({ error: 'Email delivery must be configured before production sign-in.' });
-    const code = String(randomBytes(4).readUInt32BE(0) % 1000000).padStart(6, '0');
-    codes.set(email, { hash: hash(code), expires: Date.now() + 10 * 60000, attempts: 0 });
-    res.json({ sent: true, devCode: code });
+    if (secure && (!sendEmail || !env.POPPY_SETUP_TOKEN)) return res.status(503).json({ error: 'Email delivery must be configured before production sign-in.' });
+    if (secure && !throttle(req)) return res.status(429).json({ error: 'Please try again later.' });
+    const code = String(randomInt(1000000)).padStart(6, '0');
+    const digest = codeHash(email, code), now = Date.now();
+    await run('DELETE FROM poppy_email_codes WHERE expires_at <= ?', now);
+    const saved = await run(`INSERT INTO poppy_email_codes VALUES (?,?,?,0) ON CONFLICT(email) DO UPDATE
+      SET digest=excluded.digest, expires_at=excluded.expires_at, attempts=0 WHERE poppy_email_codes.expires_at <= ?`,
+      email, digest, now + 600000, secure ? now + 540000 : now + 600000);
+    if (!saved.changes) return res.status(429).json({ error: 'Wait one minute before requesting another code.' });
+    if (sendEmail) {
+      try { await sendEmail(email, 'Poppy sign-in code', `Your Poppy sign-in code is ${code}. It expires in 10 minutes.`); }
+      catch (error) { await run('DELETE FROM poppy_email_codes WHERE email=? AND digest=?', email, digest); throw error; }
+    }
+    res.set('Cache-Control','no-store').json({ sent: true, ...(!secure && !sendEmail ? { devCode: code } : {}) });
   });
   router.post('/email/verify', async (req, res, next) => {
     try {
       const email = String(req.body?.email || '').trim().toLowerCase();
       const code = String(req.body?.code || '').trim();
-      const entry = codes.get(email);
-      if (!entry || entry.expires < Date.now() || ++entry.attempts > 5 || !/^\d{6}$/.test(code) || !timingSafeEqual(Buffer.from(entry.hash), Buffer.from(hash(code)))) return res.status(401).json({ error: 'The code is invalid or expired.' });
-      let user = await one('SELECT * FROM users WHERE email=?', email);
-      if (!user) {
-        const handle = String(req.body?.handle || '').trim().toLowerCase().replace(/^@/, '');
-        if (!USERNAME.test(handle)) return res.json({ needsHandle: true });
-        if (await one('SELECT id FROM users WHERE handle=?', handle)) return res.status(409).json({ error: 'That username is taken.' });
-        await run('INSERT INTO users (id,email,handle) VALUES (?,?,?)', randomUUID(), email, handle);
-        user = await one('SELECT * FROM users WHERE email=?', email);
-      }
-      codes.delete(email);
-      res.json({ user: await issueSession(res, user) });
+      const result = await db.transaction(async () => {
+        const entry = await one('UPDATE poppy_email_codes SET attempts=attempts+1 WHERE email=? AND expires_at>? AND attempts<5 RETURNING digest', email, Date.now());
+        if (!entry || !/^\d{6}$/.test(code) || !timingSafeEqual(Buffer.from(entry.digest), Buffer.from(codeHash(email, code)))) {
+          return { status: 401, body: { error: 'The code is invalid or expired.' } };
+        }
+        let user = await one('SELECT * FROM users WHERE email=?', email);
+        if (!user) {
+          if (secure && email === String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase()) return {status:403,body:{error:'Complete office setup first.'}};
+          const handle = String(req.body?.handle || '').trim().toLowerCase().replace(/^@/, '');
+          if (!USERNAME.test(handle)) return {status:200,body:{needsHandle:true}};
+          if (await one('SELECT id FROM users WHERE handle=?', handle)) return {status:409,body:{error:'That username is taken. Choose another.'}};
+          user = { id:randomUUID(), email, handle };
+          await run('INSERT INTO users (id,email,handle) VALUES (?,?,?)', user.id,email,handle);
+        }
+        await run('DELETE FROM poppy_email_codes WHERE email=?', email);
+        return {status:200,body:{user:await issueSession(res, user, true)}};
+      });
+      res.status(result.status).set('Cache-Control','no-store').json(result.body);
     } catch (error) { next(error); }
   });
-  return { router, current, requireUser, issueSession, throttle, one, run };
+  return { router, current, isOffice, requireUser, requireOffice, requirePortalSession, issueSession, throttle, one, run };
 }

@@ -7,6 +7,9 @@
 import { createPlatformFoundation } from '../src/adapters/registry.ts';
 import { startAudioGatewayServer } from '../src/audio-gateway/server.ts';
 import { finalizeWav } from '../server/gradium-wav.js';
+import { createPgPoolExecutor } from '../src/db/client.ts';
+import { createVoiceTurnHandler } from '../src/voice/agent-turn.ts';
+import { createGatewayLifecycle } from '../src/voice/gateway-lifecycle.ts';
 
 if (process.env.AUDIO_GATEWAY_HOST_RUNTIME === 'vercel_serverless') {
   console.error('Refusing to start persistent Audio Gateway inside vercel_serverless runtime.');
@@ -22,13 +25,17 @@ if (signingSecret.length < 16) {
 }
 
 const foundation = createPlatformFoundation(process.env, { finalizeWav });
+if (!process.env.DATABASE_URL) throw new Error('Configure the Poppy database or run npm run pilot for the local voice agent.');
+const pg = createPgPoolExecutor(process.env.DATABASE_URL);
 const host = String(process.env.AUDIO_GATEWAY_HOST || '127.0.0.1');
 const port = Number(process.env.AUDIO_GATEWAY_PORT || 3110);
 
 const gateway = await startAudioGatewayServer(
   {
     signingSecret,
-    gradium: foundation.adapters.gradium
+    gradium: foundation.adapters.gradium,
+    ...createGatewayLifecycle(pg),
+    onTurnTranscript: createVoiceTurnHandler(pg, foundation)
   },
   { host, port }
 );

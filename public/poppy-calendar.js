@@ -8,6 +8,11 @@
   let selectedDay = dayKey(now);
   let issues = [];
 
+  const dayFormat = new Intl.DateTimeFormat(undefined, { weekday:'long', month:'long', day:'numeric' });
+  const monthFormat = new Intl.DateTimeFormat(undefined, { month:'long', year:'numeric' });
+  const shortDate = new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric' });
+  const clock = new Intl.DateTimeFormat(undefined, { hour:'2-digit', minute:'2-digit' });
+
   function allEvents() {
     return issues.flatMap((issue) => {
       const events = [];
@@ -31,31 +36,32 @@
   function dayDetails(events) {
     const date = new Date(`${selectedDay}T12:00:00`);
     const dayEvents = events.filter((event) => dayKey(event.date) === selectedDay);
-    $('selectedDayTitle').textContent = date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+    $('selectedDayTitle').textContent = dayFormat.format(date);
     $('selectedDayCount').textContent = `${dayEvents.length} scheduled item${dayEvents.length === 1 ? '' : 's'}`;
-    $('selectedDayEvents').innerHTML = dayEvents.map((event) => `<div class="calendar-event"><span class="calendar-type">${event.type === 'task' ? 'Work task' : 'Follow-up'}</span><strong>${escape(event.issue.propertyCode)} · ${escape(event.issue.problem)}</strong><p>${escape(event.issue.workerHandle ? '@' + event.issue.workerHandle : 'Worker needed')} · ${escape(event.issue.role || 'Office review')}</p><small>${event.date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })} · ${event.issue.state === 'done' ? 'Confirmed done' : event.issue.state === 'progress' ? 'In progress' : 'Awaiting action'}</small><div>${action(event)}</div></div>`).join('') || '<div class="calendar-empty">Nothing scheduled on this date. All upcoming work remains visible below.</div>';
+    $('selectedDayEvents').innerHTML = dayEvents.map((event) => `<div class="calendar-event"><span class="calendar-type">${event.type === 'task' ? 'Work task' : 'Follow-up'}</span><strong>${escape(event.issue.propertyCode)} · ${escape(event.issue.problem)}</strong><p>${escape(event.issue.workerHandle ? '@' + event.issue.workerHandle : 'Worker needed')} · ${escape(event.issue.role || 'Office review')}</p><small>${clock.format(event.date)} · ${event.issue.state === 'done' ? 'Confirmed done' : event.issue.state === 'progress' ? 'In progress' : 'Awaiting action'}</small><div>${action(event)}</div></div>`).join('') || '<div class="calendar-empty">Nothing scheduled on this date. All upcoming work remains visible below.</div>';
   }
   function render() {
     const events = allEvents();
     const start = new Date(month.getFullYear(), month.getMonth(), 1);
     const offset = (start.getDay() + 6) % 7;
     const gridStart = new Date(start.getFullYear(), start.getMonth(), 1 - offset);
-    $('calendarMonth').textContent = month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    $('calendarMonth').textContent = monthFormat.format(month);
     $('calendarOpenCount').textContent = issues.filter((issue) => issue.state !== 'done').length;
     const byDay = new Map();
     for (const event of events) { const key = dayKey(event.date); if (!byDay.has(key)) byDay.set(key, []); byDay.get(key).push(event); }
     const cells = [];
+    const now = Date.now(), todayKey = dayKey(new Date(now));
     for (let index = 0; index < 42; index += 1) {
       const date = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + index);
       const key = dayKey(date), dayEvents = byDay.get(key) || [];
-      const classes = ['calendar-day', date.getMonth() !== month.getMonth() ? 'outside' : '', key === selectedDay ? 'selected' : '', key === dayKey(new Date()) ? 'today' : ''].filter(Boolean).join(' ');
+      const classes = ['calendar-day', date.getMonth() !== month.getMonth() ? 'outside' : '', key === selectedDay ? 'selected' : '', key === todayKey ? 'today' : ''].filter(Boolean).join(' ');
       const chips = dayEvents.slice(0, 2).map((event) => `<span class="calendar-chip ${eventClass(event)}">${escape(eventTitle(event))}</span>`).join('');
       cells.push(`<button type="button" class="${classes}" data-calendar-day="${key}" role="gridcell" aria-label="${escape(date.toDateString())}, ${dayEvents.length} scheduled items"><span class="day-number">${date.getDate()}</span>${chips}${dayEvents.length > 2 ? `<span class="calendar-more">+${dayEvents.length - 2} more</span>` : ''}</button>`);
     }
     $('calendarGrid').innerHTML = cells.join('');
     dayDetails(events);
-    const ordered = [...events].sort((a, b) => (b.date < Date.now()) - (a.date < Date.now()) || a.date - b.date);
-    $('scheduleRows').innerHTML = ordered.map((event) => `<div class="calendar-agenda-row"><time class="${event.date < Date.now() && event.issue.state !== 'done' ? 'calendar-overdue' : ''}">${event.date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}<br>${event.date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</time><div><span class="calendar-type">${event.type === 'task' ? 'Work task' : 'Follow-up'}</span><strong>${escape(event.issue.propertyCode)} · ${escape(event.issue.problem)}</strong><small>${escape(event.issue.workerHandle ? '@' + event.issue.workerHandle : 'Worker needed')} · ${event.issue.state === 'done' ? 'Confirmed done' : event.issue.state === 'progress' ? 'In progress' : 'Awaiting action'}</small></div>${action(event)}</div>`).join('') || '<div class="calendar-empty">No scheduled appointments or follow-ups yet.</div>';
+    const ordered = [...events].sort((a, b) => (b.date < now) - (a.date < now) || a.date - b.date);
+    $('scheduleRows').innerHTML = ordered.map((event) => `<div class="calendar-agenda-row"><time class="${event.date < now && event.issue.state !== 'done' ? 'calendar-overdue' : ''}">${shortDate.format(event.date)}<br>${clock.format(event.date)}</time><div><span class="calendar-type">${event.type === 'task' ? 'Work task' : 'Follow-up'}</span><strong>${escape(event.issue.propertyCode)} · ${escape(event.issue.problem)}</strong><small>${escape(event.issue.workerHandle ? '@' + event.issue.workerHandle : 'Worker needed')} · ${event.issue.state === 'done' ? 'Confirmed done' : event.issue.state === 'progress' ? 'In progress' : 'Awaiting action'}</small></div>${action(event)}</div>`).join('') || '<div class="calendar-empty">No scheduled appointments or follow-ups yet.</div>';
     $('unscheduledRows').innerHTML = issues.filter((issue) => issue.state !== 'done' && !issue.taskScheduledAt).map((issue) => `<div class="calendar-agenda-row"><time class="${issue.urgency === 'urgent' ? 'calendar-overdue' : ''}">${issue.urgency === 'urgent' ? 'Urgent' : 'Open'}</time><div><strong>${escape(issue.propertyCode)} · ${escape(issue.problem)}</strong><small>${escape(issue.workerHandle ? '@' + issue.workerHandle : 'Worker needed')} · ${issue.state === 'progress' ? 'In progress' : 'Awaiting action'}</small></div><button class="mini-btn" data-task="${escape(issue.id)}">Schedule task</button></div>`).join('') || '<div class="calendar-empty">Every open task has a work appointment.</div>';
   }
   $('calendarPrev').onclick = () => { month = new Date(month.getFullYear(), month.getMonth() - 1, 1); render(); };

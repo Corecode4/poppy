@@ -127,7 +127,7 @@ export async function runOperationalRetentionPurge(
       redacted_call_transcripts: number;
       cleared_call_audio: number;
       expired_invites: number;
-    }>('SELECT * FROM public.purge_expired_operational_data()');
+    }>('SELECT * FROM public.purge_expired_operational_data($1::uuid)',[managerActor.organizationId]);
     const row = res.rows[0];
     return {
       redactedMessages: Number(row?.redacted_messages ?? 0),

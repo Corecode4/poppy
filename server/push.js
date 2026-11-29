@@ -72,6 +72,7 @@ export async function createPush(db, auth, env, sender = webpush) {
     return sent;
   }
   return { router, enabled, hasSubscription,
+    notifyUpdate: handle => deliver(handle,{type:'worker-update'}),
     send: (handle, call) => deliver(handle, { type: 'call', callId: call.id }),
     notifyMessage: (handle, issueId) => deliver(handle, { type: 'message', issueId }) };
 }

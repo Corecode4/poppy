@@ -6,7 +6,9 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (!response.ok) return res.status(503).send('Office login unavailable.');
   const { user } = await response.json();
-  if (!user || user.email !== process.env.POPPY_OFFICE_EMAIL) return res.redirect(302, '/poppy-staff.html');
+  if (!user) return res.redirect(302, '/operator-login');
+  const officeEmail = process.env.POPPY_OFFICE_EMAIL?.trim().toLowerCase();
+  if (!officeEmail || user.email.toLowerCase() !== officeEmail) return res.redirect(302, '/worker');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   return res.send(await readFile('public/poppy.html'));
 }

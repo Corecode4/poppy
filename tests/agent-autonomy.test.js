@@ -9,6 +9,7 @@ import { createCalls } from '../server/calls.js';
 import { createPoppyOps } from '../server/poppy-ops.js';
 import { createPoppyPublic } from '../server/poppy-public.js';
 import { createAutomation } from '../server/automation.js';
+import { createWorkerInterpreter } from '../server/worker-language-model.js';
 import { assessWorkerFeedback, appointmentFromSpeech } from '../server/agent-brain.js';
 import { advance, blankDraft } from '../public/poppy-dialogue.js';
 import { guestFollowup } from '../public/poppy-guest-feedback.js';
@@ -68,7 +69,7 @@ async function fixture() {
     assert.equal(response.status,expected, JSON.stringify(data));
     return data;
   }
-  return { db,user,request,automation,now:() => currentTime,advanceTo(value) { currentTime = value; }, async close() {
+  return { db,user,request,automation, restartAgent: () => createAutomation(db,calls,{ clock:() => currentTime, intervalMs:0 }), now:() => currentTime,advanceTo(value) { currentTime = value; }, async close() {
     await new Promise(resolve => server.close(resolve)); db.close();
   }};
 }
@@ -166,4 +167,71 @@ test('stress test drains 240 queued cases without overlapping calls to a worker'
     const p95 = timings.sort((a,b)=>a-b)[Math.ceil(timings.length*.95)-1];
     t.diagnostic('Queued 240. Closed 240. Duplicate calls 0. Scheduler tick p95 '+p95.toFixed(1)+' ms on SQLite with simulated delivery.');
   } finally { await f.close(); }
+});
+
+
+test('spoken callback timing survives a new scheduler instance and closes only after confirmation', async () => {
+  const f = await fixture();
+  try {
+    const office = await f.user('office@poppy.test', 'officepoppy', 0);
+    const worker = await f.user('worker@poppy.test', 'plumberpoppy', 1);
+    await f.request('/poppy/routes', { role:'Plumbing', handle:worker.handle }, office.cookie);
+    const report = await f.request('/poppy-public/cases', {
+      propertyCode:'BER-204', guestName:'Jamie', problem:'Water leaks below the sink'
+    }, undefined, 201);
+    const incoming = async () => (await f.request('/calls/incoming', undefined, worker.cookie)).calls[0];
+    const accept = callId => f.request('/signal', { type:'accept', callId }, worker.cookie);
+    const reply = (callId, text) => f.request('/signal', { type:'ai-reply', callId, reply:text, dialogue:true }, worker.cookie);
+    const snapshot = () => f.request('/poppy/snapshot', undefined, office.cookie);
+
+    await f.automation.tick();
+    const first = await incoming();
+    await accept(first.id);
+    assert.match((await reply(first.id, 'I am on site. Call me back.')).question, /When should I call you back/);
+    assert.match((await reply(first.id, 'In two or three minutes.')).question, /When should I call you back/);
+    assert.equal((await reply(first.id, 'In two minutes.')).status, 'completed');
+
+    const scheduled = await snapshot();
+    const issue = scheduled.issues[0];
+    assert.equal(issue.state, 'progress');
+    assert.equal(issue.taskScheduledAt, null);
+    assert.ok(Math.abs(issue.nextFollowupAt - (f.now() + 120000)) < 2000);
+    assert.ok(scheduled.updates.some(update => update.kind === 'callback_scheduled'));
+    const restarted = await f.restartAgent();
+    f.advanceTo(issue.nextFollowupAt - 1);
+    await restarted.tick();
+    assert.equal(await incoming(), undefined);
+    f.advanceTo(issue.nextFollowupAt);
+    await Promise.all([restarted.tick(), f.automation.tick()]);
+    const follow = await incoming();
+    assert.equal(follow.purpose, 'followup');
+    await accept(follow.id);
+    assert.match((await incoming()).instructions, /Your last update:.*two minutes/);
+    assert.equal(assessWorkerFeedback('It was fixed but it leaks again.').done, false);
+    assert.equal((await reply(follow.id, 'The sink is repaired and tested.')).status, 'completed');
+
+    const final = await snapshot();
+    assert.equal(final.issues[0].state, 'done');
+    assert.equal(final.issues[0].nextFollowupAt, null);
+    assert.equal(final.jobs.filter(job => job.state !== 'done').length, 0);
+    assert.equal(final.updates.filter(update => update.kind === 'worker_feedback').length, 2);
+    assert.equal((await f.request('/poppy-public/cases/lookup', { reference:report.reference, token:report.token })).status, 'done');
+  } finally { await f.close(); }
+});
+
+test('an optional model can ask for a repair confirmation and cannot close the case on its own', async () => {
+  const interpret = createWorkerInterpreter({
+    POPPY_WORKER_MODEL_URL:'https://model.example/v1/chat/completions', POPPY_WORKER_MODEL:'poppy-test'
+  }, async (_url, options) => {
+    const { messages } = JSON.parse(options.body);
+    assert.equal(JSON.parse(messages[1].content).reply, 'All sorted at [property]. Email [email].');
+    return Response.json({ choices:[{ message:{ content:'{"intent":"repair_complete"}' } }] });
+  });
+  const interpretation = await interpret('All sorted at BER-204. Email worker@example.com.', '');
+  assert.equal(interpretation, 'repair_complete');
+  const proposed = assessWorkerFeedback('All sorted.', { interpretation });
+  assert.equal(proposed.done, false);
+  assert.match(proposed.question, /confirm/);
+  assert.equal(assessWorkerFeedback('Yes.', { priorQuestion:proposed.question }).done, true);
+  assert.equal(assessWorkerFeedback('Still leaking.', { priorQuestion:proposed.question, interpretation }).done, false);
 });
