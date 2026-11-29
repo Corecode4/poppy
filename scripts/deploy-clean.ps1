@@ -25,7 +25,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Could not link the Poppy-only Netlify site.' }
   npx --yes netlify-cli build
   if ($LASTEXITCODE -ne 0) { throw 'Poppy build failed.' }
-  Add-Type -AssemblyName System.IO.Compression
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
   $archives = Get-ChildItem (Join-Path $stage '.netlify/functions') -Filter '*.zip'
   if ($archives.Count -lt 2) { throw 'Expected Poppy API and scheduler bundles.' }
   foreach ($archive in $archives) {
