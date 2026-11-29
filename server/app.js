@@ -10,6 +10,7 @@ import { createPoppyOps } from './poppy-ops.js';
 import { createPoppyPublic } from './poppy-public.js';
 import { createNativeWorkers } from './native-workers.js';
 import { createNativePush } from './native-push.js';
+import { finalizeWav } from './gradium-wav.js';
 
 const root = resolve(process.cwd());
 export async function createApp(env = process.env, { serverless = false, openDatabase } = {}) {
@@ -38,7 +39,9 @@ const gradium = {
       signal: AbortSignal.timeout(20000)
     });
     if (!response.ok) throw Object.assign(new Error('Voice reply is unavailable.'), { status: 502 });
-    return { buffer: Buffer.from(await response.arrayBuffer()), contentType: 'audio/wav' };
+    const wav = Buffer.from(await response.arrayBuffer());
+    try { return { buffer: finalizeWav(wav), contentType: 'audio/wav' }; }
+    catch { throw Object.assign(new Error('Voice reply is unavailable.'), { status: 502 }); }
   },
   async transcribeAudioBuffer({ audioBase64, language = 'en' }) {
     const audio = Buffer.from(audioBase64, 'base64');
@@ -85,6 +88,13 @@ app.get('/api/health', async (_req, res, next) => {
   catch (error) { next(error); }
 });
 app.get('/api/status', (_req, res) => res.json({ gradium: { enabled: gradium.enabled } }));
+app.get('/api/platform/readiness', auth.requireUser, (req, res) => {
+  const officeEmail = String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase();
+  if (!officeEmail || req.user.email !== officeEmail) {
+    return res.status(403).json({ error: 'Office access required.' });
+  }
+  return res.set('Cache-Control', 'no-store').json(foundation.getReadinessReport());
+});
 app.use('/api/native-workers', nativeWorkers);
 app.use('/api/native-workers', nativePush.router);
 app.use('/api/poppy', ops);
@@ -101,5 +111,5 @@ app.use((error, _req, res, _next) => {
   res.status(error.status || 500).json({ error: error.status ? error.message : 'Poppy could not complete this request.' });
 });
 
-return { app, automation, db };
+return { app, automation, db, foundation };
 }
