@@ -48,6 +48,14 @@
       "dest": "/api/start-minute.js"
     },
     {
+      "src": "/api/voice-stream/tts",
+      "dest": "/api/voice-stream/tts.js"
+    },
+    {
+      "src": "/api/voice-stream/stt",
+      "dest": "/api/voice-stream/stt.js"
+    },
+    {
       "src": "/api/(.*)",
       "dest": "https://poppy-arbio-ops.netlify.app/api/$1"
     },

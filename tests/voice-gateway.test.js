@@ -509,3 +509,127 @@ test('Audio Gateway barge-in during TTS suppresses stale audio while preserving 
     await gateway.close();
   }
 });
+
+test('Audio Gateway live streaming ASR + chunked PCM TTS streams partial transcripts and sub-buffer audio chunks with instant interrupt abort', async () => {
+  const signingSecret = 'synthetic-audio-gateway-stream-2026-xyz';
+  const a = SYNTHETIC_SEED_IDS.orgAlpha;
+  let ttsAborted = false;
+
+  const mockStreamGradium = {
+    enabled: true,
+    getHealth: () => ({
+      provider: 'gradium-voice',
+      plane: 'realtime_audio',
+      status: 'mock',
+      ready: true,
+      commercialVerified: false,
+      summary: 'mock-stream',
+      blockers: []
+    }),
+    estimateTtsCredits: (text) => text.length,
+    estimateSttCredits: (sec) => Math.ceil(sec) * 3,
+    async synthesizeWav({ text }) {
+      return { buffer: Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'latin1'), contentType: 'audio/wav', estimatedCredits: text.length };
+    },
+    async transcribeAudioBuffer() {
+      return { text: 'fallback' };
+    },
+    openLiveAsrStream({ onPartialText }) {
+      const receivedChunks = [];
+      return {
+        sendPcm24kBase64(chunk) {
+          receivedChunks.push(chunk);
+          if (receivedChunks.length === 1) onPartialText?.('The kitchen');
+          if (receivedChunks.length === 2) onPartialText?.('The kitchen sink leaks');
+        },
+        async finish() {
+          return { text: 'The kitchen sink leaks' };
+        },
+        abort() {}
+      };
+    },
+    async synthesizePcmStream({ text, abortSignal, onChunk }) {
+      const chunk = Buffer.alloc(1920 * 2, 1);
+      onChunk(chunk, 24000);
+      await new Promise((r) => setTimeout(r, 30));
+      if (abortSignal?.aborted) {
+        ttsAborted = true;
+        return { sampleRate: 24000, estimatedCredits: text.length, firstChunkMs: 5 };
+      }
+      onChunk(chunk, 24000);
+      return { sampleRate: 24000, estimatedCredits: text.length, firstChunkMs: 5 };
+    }
+  };
+
+  const gateway = await startAudioGatewayServer({
+    signingSecret,
+    gradium: mockStreamGradium,
+    async onTurnTranscript({ text }) {
+      return {
+        replyText: `Logged: ${text}`,
+        complaintId: a.complaint1Id,
+        referenceCode: 'P-ALP001'
+      };
+    }
+  });
+
+  try {
+    const ticket = signVoiceGatewayTicket(
+      {
+        sessionId: '33333333-3333-4333-8333-eeeeeeeeeeee',
+        organizationId: a.id,
+        userId: a.tenant1UserId,
+        username: 'alpha_tenant1',
+        role: 'tenant',
+        calleeType: 'ai_agent',
+        calleeUserId: null,
+        language: 'en'
+      },
+      signingSecret
+    );
+    const ws = new WebSocket(`${gateway.wsUrl}?ticket=${encodeURIComponent(ticket.ticket)}`);
+    const mq = createMessageQueue(ws);
+    await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+    await mq.next((m) => m.type === 'call.state');
+
+    // Enable low-latency PCM streaming
+    ws.send(JSON.stringify({ type: 'client.capabilities', streamPcm: true }));
+    const ack = await mq.next((m) => m.type === 'capabilities.ack');
+    assert.equal(ack.streamPcm, true);
+
+    // Stream live audio chunks and receive live partial transcripts
+    ws.send(JSON.stringify({ type: 'audio.stream.start', turnId: 'stream-1', language: 'en' }));
+    const pcmChunkB64 = Buffer.alloc(3840, 2).toString('base64');
+    ws.send(JSON.stringify({ type: 'audio.chunk', audioBase64: pcmChunkB64 }));
+    const p1 = await mq.next((m) => m.type === 'transcript.partial' && m.text === 'The kitchen');
+    assert.equal(p1.turnId, 'stream-1');
+    ws.send(JSON.stringify({ type: 'audio.chunk', audioBase64: pcmChunkB64 }));
+    await mq.next((m) => m.type === 'transcript.partial' && m.text === 'The kitchen sink leaks');
+    ws.send(JSON.stringify({ type: 'audio.stream.end', turnId: 'stream-1', durationSeconds: 1.5 }));
+
+    const reply = await mq.next((m) => m.type === 'assistant.reply' && m.turnId === 'stream-1');
+    assert.equal(reply.audioStreaming, true);
+    assert.equal(reply.audioWavBase64, null);
+    assert.match(reply.text, /The kitchen sink leaks/);
+
+    const audioChunk = await mq.next((m) => m.type === 'assistant.audio.chunk' && m.turnId === 'stream-1');
+    assert.equal(audioChunk.sampleRate, 24000);
+    assert.ok(audioChunk.pcm16Base64.length > 0);
+    await mq.next((m) => m.type === 'assistant.audio.end' && m.turnId === 'stream-1');
+
+    // Verify barge-in aborts streaming TTS upstream immediately
+    ws.send(JSON.stringify({ type: 'audio.stream.start', turnId: 'stream-2', language: 'en' }));
+    ws.send(JSON.stringify({ type: 'audio.chunk', audioBase64: pcmChunkB64 }));
+    ws.send(JSON.stringify({ type: 'audio.stream.end', turnId: 'stream-2', durationSeconds: 1 }));
+    await mq.next((m) => m.type === 'assistant.audio.chunk' && m.turnId === 'stream-2');
+    ws.send(JSON.stringify({ type: 'turn.interrupt' }));
+    await mq.next((m) => m.type === 'turn.interrupted');
+    await mq.next((m) => m.type === 'turn.discarded' && m.turnId === 'stream-2');
+    assert.equal(ttsAborted, true);
+
+    ws.send(JSON.stringify({ type: 'session.end' }));
+    await mq.next((m) => m.type === 'call.state' && m.status === 'completed');
+  } finally {
+    await gateway.close();
+  }
+});

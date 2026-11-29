@@ -11,7 +11,8 @@ import {
 import {
   selectAgentHandler,
   type AgentHandlerKind,
-  type VerifiedActiveComplaintContext
+  type VerifiedActiveComplaintContext,
+  type VerifiedTenancyContext
 } from './handlers.ts';
 import {
   ROLE_TOOL_ALLOWLIST,
@@ -198,30 +199,65 @@ export async function runMasterAgent(req: MasterAgentRequest): Promise<MasterAge
   }
 
   const effectiveComplaintId = req.complaintId ?? conversationComplaintId ?? null;
-  if (effectiveComplaintId) {
-    activeComplaint = await req.executor.asActor(actor.userId, async (tx) => {
-      const res = await tx.query<{
-        id: string;
-        reference_code: string;
-        title: string;
-        status: string;
-        version: number;
-      }>(
-        `SELECT id, reference_code, title, status, version
-         FROM public.complaints
-         WHERE id = $1 AND organization_id = $2`,
-        [effectiveComplaintId, actor.organizationId]
-      );
-      const row = res.rows[0];
-      if (!row) return null;
-      return {
-        id: row.id,
-        referenceCode: row.reference_code,
-        title: row.title,
-        status: row.status,
-        version: Number(row.version)
-      };
+  let activeTenancy: VerifiedTenancyContext | null = null;
+  if (effectiveComplaintId || actor.role === 'tenant') {
+    const resolvedCtx = await req.executor.asActor(actor.userId, async (tx) => {
+      let complaint: VerifiedActiveComplaintContext | null = null;
+      let tenancy: VerifiedTenancyContext | null = null;
+      if (effectiveComplaintId) {
+        const res = await tx.query<{
+          id: string;
+          reference_code: string;
+          title: string;
+          status: string;
+          version: number;
+        }>(
+          `SELECT id, reference_code, title, status, version
+           FROM public.complaints
+           WHERE id = $1 AND organization_id = $2`,
+          [effectiveComplaintId, actor.organizationId]
+        );
+        const row = res.rows[0];
+        if (row) {
+          complaint = {
+            id: row.id,
+            referenceCode: row.reference_code,
+            title: row.title,
+            status: row.status,
+            version: Number(row.version)
+          };
+        }
+      }
+      if (actor.role === 'tenant') {
+        const tRes = await tx.query<{
+          property_id: string;
+          unit_id: string;
+          property_code: string;
+          unit_code: string;
+        }>(
+          `SELECT p.id AS property_id, u.id AS unit_id, p.property_code, u.unit_code
+           FROM public.tenancies t
+           JOIN public.units u ON u.organization_id = t.organization_id AND u.id = t.unit_id
+           JOIN public.properties p ON p.organization_id = u.organization_id AND p.id = u.property_id
+           WHERE t.organization_id = $1 AND t.tenant_user_id = $2 AND t.status = 'active'
+           ORDER BY t.created_at DESC
+           LIMIT 1`,
+          [actor.organizationId, actor.userId]
+        );
+        const tRow = tRes.rows[0];
+        if (tRow) {
+          tenancy = {
+            propertyId: tRow.property_id,
+            unitId: tRow.unit_id,
+            propertyCode: tRow.property_code,
+            unitCode: tRow.unit_code
+          };
+        }
+      }
+      return { complaint, tenancy };
     });
+    activeComplaint = resolvedCtx.complaint;
+    activeTenancy = resolvedCtx.tenancy;
   }
 
   // 2. Modular responsibility routing, untrusted input wrapping & deterministic safety classification
@@ -232,7 +268,8 @@ export async function runMasterAgent(req: MasterAgentRequest): Promise<MasterAge
     uploadedDocuments: req.uploadedDocuments,
     language,
     allowedTools,
-    activeComplaint
+    activeComplaint,
+    activeTenancy
   });
 
   // 3. Persist initial agent_runs record (structured decision summary only; NEVER private reasoning)

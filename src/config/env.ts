@@ -91,7 +91,7 @@ const RawConfigSchema = z
     // Gradium voice
     GRADIUM_PROVIDER_MODE: z.enum(['unconfigured', 'mock', 'live']).optional(),
     GRADIUM_API_KEY: optionalTrimmedString(),
-    GRADIUM_API_BASE: optionalUrl(['https:', 'http:']).default('https://api.gradium.ai/api'),
+    GRADIUM_API_BASE: optionalUrl(['https:', 'http:']).default('https://eu.api.gradium.ai/api'),
     GRADIUM_VOICE_ID: z.preprocess(
       (v) => (v === undefined || String(v).trim() === '' ? 'Bla6SbVMczYnOhfK' : String(v).trim()),
       z.string().min(1)
@@ -462,7 +462,7 @@ export function validatePlatformConfig(
       },
       gradium: {
         mode: gradiumMode,
-        apiBase: (d.GRADIUM_API_BASE ?? 'https://api.gradium.ai/api').replace(/\/+$/, ''),
+        apiBase: (d.GRADIUM_API_BASE ?? 'https://eu.api.gradium.ai/api').replace(/\/+$/, ''),
         voiceId: d.GRADIUM_VOICE_ID,
         apiKeyConfigured: Boolean(d.GRADIUM_API_KEY),
         quotaVerified: d.GRADIUM_QUOTA_VERIFIED

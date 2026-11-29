@@ -1,9 +1,12 @@
-import { PoppyVoiceCallController, VOICE_COPY } from '/poppy-voice-client.js';
+import { PoppyVoiceCallController, VOICE_COPY } from '/poppy-voice-client.js?v=voice-stream-4';
+import { StreamingPcmPlayer } from '/poppy-pcm-player.js?v=voice-stream-4';
 
 const $ = (id) => document.getElementById(id);
-let replyAudio, listening = false, inFlightTurn = false;
+const pcmPlayer = new StreamingPcmPlayer();
+let replyAudio, listening = false, inFlightTurn = false, partialNode = null;
 function stopAudio() {
   window.GradiumVoice.cancelListening();
+  pcmPlayer.stop();
   replyAudio?.pause();
   replyAudio = null;
 }
@@ -22,20 +25,42 @@ const controller = new PoppyVoiceCallController({
     $('textFallbackInput').disabled = !connected;
     $('callStatusBadge').textContent = VOICE_COPY[ev.language].states[ev.state] || ev.state;
     $('aiDisclosureBox').textContent = VOICE_COPY[ev.language].aiDisclosure;
+    if (ev.type === 'connected') controller.enablePcmStreaming(true);
     if (ev.type === 'mic_denied' || ev.type === 'disconnected') addLog('System', ev.message);
     if (ev.type === 'gateway_message') {
       const p = ev.payload;
-      if (p.type === 'transcript.final') addLog('You', p.text);
+      if (p.type === 'transcript.partial' && p.text) {
+        if (!partialNode) {
+          partialNode = document.createElement('div');
+          partialNode.style.opacity = '0.72';
+          $('transcriptLog').append(partialNode);
+        }
+        partialNode.textContent = `You (live): ${p.text}`;
+        $('transcriptLog').scrollTop = $('transcriptLog').scrollHeight;
+      }
+      if (p.type === 'transcript.final') {
+        if (partialNode) { partialNode.remove(); partialNode = null; }
+        addLog('You', p.text);
+      }
       if (p.type === 'assistant.reply') {
-        inFlightTurn = false;
+        inFlightTurn = Boolean(p.audioStreaming);
+        if (p.audioStreaming) pcmPlayer.reset();
         addLog('Poppy', p.text);
+      }
+      if (p.type === 'assistant.audio.chunk' && p.pcm16Base64 && (p.epoch === undefined || p.epoch === controller.epoch)) {
+        pcmPlayer.enqueueBase64(p.pcm16Base64, p.sampleRate || 24000);
+      }
+      if (p.type === 'assistant.audio.end') {
+        inFlightTurn = false;
       }
       if (p.type === 'turn.discarded') {
         inFlightTurn = false;
+        pcmPlayer.stop();
         if (p.replyText) addLog('Poppy (interrupted)', p.replyText);
       }
       if (p.type === 'error') {
         inFlightTurn = false;
+        pcmPlayer.stop();
         addLog('Poppy', p.message);
       }
       if (p.type === 'assistant.reply' && p.audioWavBase64 && (p.epoch === undefined || p.epoch === controller.epoch)) {
@@ -64,7 +89,9 @@ $('cancelBtn').onclick = () => { stopAudio(); inFlightTurn = false; controller.c
 $('endCallBtn').onclick = () => { stopAudio(); inFlightTurn = false; controller.endCall(); $('startCallBtn').disabled = false; };
 $('speakBtn').onclick = async () => {
   if (listening) return window.GradiumVoice.stopListening();
-  if (replyAudio || inFlightTurn) {
+  pcmPlayer.ensureContext();
+  if (replyAudio || pcmPlayer.sources.size > 0 || inFlightTurn) {
+    pcmPlayer.stop();
     replyAudio?.pause();
     replyAudio = null;
     inFlightTurn = false;
@@ -72,11 +99,25 @@ $('speakBtn').onclick = async () => {
   }
   listening = true;
   $('speakBtn').textContent = 'Finish / Fertig';
+  const streamTurnId = controller.ws?.readyState === 1 ? controller.startAudioStream(crypto.randomUUID()) : null;
   try {
-    const turn = await window.GradiumVoice.listen({captureOnly:true,language:controller.language});
-    if (turn && controller.ws?.readyState === 1) {
+    const turn = await window.GradiumVoice.listen({
+      language: controller.language,
+      onPcmChunk: streamTurnId ? (pcmB64) => {
+        if (controller.ws?.readyState === 1) controller.sendAudioChunk(pcmB64);
+      } : null,
+      captureOnly: !streamTurnId
+    });
+    if (streamTurnId && controller.ws?.readyState === 1) {
+      if (turn && !turn.empty) {
+        inFlightTurn = true;
+        controller.endAudioStream(streamTurnId, turn.durationSeconds);
+      } else {
+        controller.cancel();
+      }
+    } else if (turn && controller.ws?.readyState === 1) {
       inFlightTurn = true;
-      controller.commitAudio(turn.audio, turn.durationSeconds, crypto.randomUUID());
+      controller.commitAudio(turn.audio, turn.durationSeconds, crypto.randomUUID(), turn.inputFormat || 'wav');
     }
   } catch { addLog('Poppy', 'Microphone unavailable. You can type your message below.'); }
   finally { listening = false; $('speakBtn').textContent = 'Speak / Sprechen'; }

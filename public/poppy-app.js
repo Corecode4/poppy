@@ -1,9 +1,14 @@
 import { advance, blankDraft, quickIntent } from './poppy-dialogue.js';
 import { guestFollowup } from './poppy-guest-feedback.js';
 import { classifyIntent } from './poppy-intent.js';
+import { StreamingPcmPlayer, encodeTrimmedPcm24k } from './poppy-pcm-player.js';
 
 const $ = (id) => document.getElementById(id);
 const state = { voice: false, recording: null, photo: null, latest: null };
+const pcmPlayer = new StreamingPcmPlayer();
+const ttsCache = new Map();
+let warmedPrompts = false;
+let warmMic = null; // { stream, context, source, processor } kept open across hands-free turns
 let toastTimer, playback, voiceRequest, scrollFrame, pendingMic = false, voiceEpoch = 0;
 function loadDraft() {
   try {
@@ -39,25 +44,95 @@ function setVoiceStage(stage, title) {
 }
 function stopPlayback() {
   const turn = playback;
+  pcmPlayer.stop();
   if (!turn) return;
   playback = null;
   turn.controller.abort();
   turn.audio?.pause();
   turn.done?.();
 }
+function prewarmPrompt(text) {
+  if (!state.voice || ttsCache.has(text)) return;
+  void fetch('/api/voice-stream/tts', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: text.slice(0, 500) }),
+    signal: AbortSignal.timeout(12000)
+  }).then(async (res) => {
+    if (!res.ok) return;
+    const rate = Number(res.headers.get('x-audio-sample-rate') || 24000);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > 0 && ttsCache.size < 24) ttsCache.set(text, { bytes, rate });
+  }).catch(() => {});
+}
 async function speak(text, epoch = voiceEpoch) {
   if (!state.voice || !handsFree || epoch !== voiceEpoch) return;
   stopPlayback();
+  const clipText = text.slice(0, 500);
   const turn = { controller: new AbortController() };
   playback = turn;
   let url;
   try {
+    pcmPlayer.reset();
+    const cached = ttsCache.get(clipText);
+    if (cached) {
+      setVoiceStage('speaking', 'Poppy is speaking… Tap to interrupt');
+      $('turnStatus').textContent = 'Poppy is speaking… Tap the orb anytime to interrupt.';
+      pcmPlayer.enqueueBytes(cached.bytes, cached.rate);
+      await pcmPlayer.waitFinished();
+      return;
+    }
     setVoiceStage('working', 'Preparing my reply…');
     $('turnStatus').textContent = 'Preparing a voice reply…';
+    const signal = AbortSignal.any([turn.controller.signal, AbortSignal.timeout(20000)]);
+    // Primary path: direct chunked 24kHz PCM stream (~180ms time-to-first-audio!)
+    let streamRes = await fetch('/api/voice-stream/tts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: clipText }), signal
+    }).catch(() => null);
+    if (!streamRes || !streamRes.ok || !streamRes.body) {
+      streamRes = await fetch('/api/poppy-public/voice/tts-stream', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: clipText }), signal
+      }).catch(() => null);
+    }
+    if (streamRes && streamRes.ok && streamRes.body) {
+      const sampleRate = Number(streamRes.headers.get('x-audio-sample-rate') || 24000);
+      const reader = streamRes.body.getReader();
+      const cacheParts = [];
+      let totalLen = 0;
+      let started = false;
+      try {
+        while (true) {
+          if (playback !== turn || epoch !== voiceEpoch) break;
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value?.length) continue;
+          if (!started) {
+            started = true;
+            setVoiceStage('speaking', 'Poppy is speaking… Tap to interrupt');
+            $('turnStatus').textContent = 'Poppy is speaking… Tap the orb anytime to interrupt.';
+          }
+          pcmPlayer.enqueueBytes(value, sampleRate);
+          if (totalLen + value.length <= 1_200_000) { cacheParts.push(value); totalLen += value.length; }
+        }
+      } finally {
+        try { await reader.cancel(); } catch { /* ignore */ }
+      }
+      if (started && playback === turn && epoch === voiceEpoch) {
+        if (totalLen > 0 && ttsCache.size < 24) {
+          const full = new Uint8Array(totalLen);
+          let off = 0;
+          for (const p of cacheParts) { full.set(p, off); off += p.length; }
+          ttsCache.set(clipText, { bytes: full, rate: sampleRate });
+        }
+        await pcmPlayer.waitFinished();
+      }
+      return;
+    }
+    // Fallback path: buffered WAV
     const response = await fetch('/api/poppy-public/voice/tts', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: text.slice(0,500) }),
-      signal: AbortSignal.any([turn.controller.signal, AbortSignal.timeout(24000)])
+      body: JSON.stringify({ text: clipText }), signal
     });
     if (!response.ok) throw new Error('Voice playback unavailable.');
     const audio = await response.blob();
@@ -254,56 +329,103 @@ function pcm16k(chunks, sampleRate) {
 }
 function wav(chunks, sampleRate) { const length = chunks.reduce((n, c) => n + c.length, 0); const bytes = new ArrayBuffer(44 + length * 2); const view = new DataView(bytes); const write = (offset, text) => { for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i)); }; write(0,'RIFF'); view.setUint32(4,36 + length * 2,true); write(8,'WAVE'); write(12,'fmt '); view.setUint32(16,16,true); view.setUint16(20,1,true); view.setUint16(22,1,true); view.setUint32(24,sampleRate,true); view.setUint32(28,sampleRate * 2,true); view.setUint16(32,2,true); view.setUint16(34,16,true); write(36,'data'); view.setUint32(40,length * 2,true); let offset = 44; for (const chunk of chunks) for (const sample of chunk) { view.setInt16(offset, Math.max(-1,Math.min(1,sample)) * 32767,true); offset += 2; } return new Uint8Array(bytes); }
 function base64(bytes) { let result = ''; for (let i = 0; i < bytes.length; i += 8192) result += String.fromCharCode(...bytes.subarray(i,i + 8192)); return btoa(result); }
-function releaseMic(r) {
+function releaseWarmMic() {
+  const m = warmMic;
+  if (!m) return;
+  warmMic = null;
+  try { m.processor.onaudioprocess = null; m.processor.disconnect(); m.source.disconnect(); } catch { /* ignore */ }
+  m.stream.getTracks().forEach(t => t.stop());
+  void m.context.close().catch(() => {});
+}
+function releaseMic(r, keepWarm = false) {
   if (!r) return;
-  clearTimeout(r.timer); r.processor.onaudioprocess=null;
-  r.processor.disconnect(); r.source.disconnect(); r.stream.getTracks().forEach(t=>t.stop());
-  void r.context.close().catch(()=>{});
+  clearTimeout(r.timer);
+  r.processor.onaudioprocess = null;
+  if (!keepWarm) {
+    if (warmMic && warmMic.stream === r.stream) warmMic = null;
+    try { r.processor.disconnect(); r.source.disconnect(); } catch { /* ignore */ }
+    r.stream.getTracks().forEach(t => t.stop());
+    void r.context.close().catch(() => {});
+  }
 }
 function endVoice() {
   handsFree=false; voiceEpoch++; stopPlayback();
   voiceRequest?.abort();
-  const r=state.recording; state.recording=null; releaseMic(r);
+  const r=state.recording; state.recording=null; releaseMic(r, false);
+  releaseWarmMic();
   $('talkButton').classList.remove('listening'); $('talkButton').setAttribute('aria-pressed','false');
   $('endConversation').hidden=true; $('stopButton').hidden=true;
   setVoiceStage('ready', 'Tap to talk to Poppy'); $('turnStatus').textContent='';
 }
+async function ensureWarmMic() {
+  if (warmMic && warmMic.stream.active && warmMic.context.state !== 'closed') {
+    if (warmMic.context.state === 'suspended') await warmMic.context.resume();
+    return warmMic;
+  }
+  releaseWarmMic();
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  let context;
+  try { context = new AudioContext({ sampleRate: 24000 }); }
+  catch { context = new AudioContext(); }
+  await context.resume();
+  const source = context.createMediaStreamSource(stream);
+  const processor = context.createScriptProcessor(2048, 1, 1);
+  source.connect(processor);
+  processor.connect(context.destination);
+  warmMic = { stream, context, source, processor };
+  return warmMic;
+}
 async function startRecording(epoch = voiceEpoch) {
   if (!handsFree || epoch!==voiceEpoch || state.recording || pendingMic) return;
   pendingMic=true;
-  let stream, context;
   try {
-    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
-    if (!handsFree || epoch!==voiceEpoch) {stream.getTracks().forEach(t=>t.stop());return;}
-    try { context = new AudioContext({ sampleRate: 16000 }); }
-    catch { context = new AudioContext(); }
-    await context.resume();
-    if (!handsFree || epoch!==voiceEpoch) {stream.getTracks().forEach(t=>t.stop());await context.close();return;}
-    const source=context.createMediaStreamSource(stream), processor=context.createScriptProcessor(2048,1,1);
-    const r={stream,context,source,processor,chunks:[],heard:false,lastSound:0,peakEnergy:0,epoch};
+    pcmPlayer.ensureContext();
+    const mic = await ensureWarmMic();
+    if (!handsFree || epoch!==voiceEpoch) { releaseWarmMic(); return; }
+    if (!warmedPrompts) {
+      warmedPrompts = true;
+      prewarmPrompt('Which property is this at? You can say or type the property code, like BER-204.');
+      prewarmPrompt('What name should the office put on this report?');
+    }
+    const r={stream:mic.stream,context:mic.context,source:mic.source,processor:mic.processor,chunks:[],heard:false,lastSound:0,peakEnergy:0,epoch};
     state.recording=r;
-    processor.onaudioprocess = event => {
+    mic.processor.onaudioprocess = event => {
+      if (state.recording !== r) return;
       const data=event.inputBuffer.getChannelData(0); r.chunks.push(new Float32Array(data));
       let energy=0; for(let i=0;i<data.length;i+=4) energy+=data[i]*data[i];
       const rms = Math.sqrt(4*energy/data.length);
       if (rms > r.peakEnergy) r.peakEnergy = rms;
       if(rms>0.014){r.heard=true;r.lastSound=performance.now();}
-      if(r.heard && performance.now()-r.lastSound>700) void stopRecording(false);
+      if(r.heard && performance.now()-r.lastSound>450) void stopRecording(false);
     };
-    source.connect(processor); processor.connect(context.destination);
     r.timer=setTimeout(()=>void stopRecording(false),16000);
     setVoiceStage('listening', 'Listening…'); $('turnStatus').textContent='Listening. Pause when you finish.';
     $('talkButton').classList.add('listening'); $('talkButton').setAttribute('aria-pressed','true');
     $('stopButton').hidden=false; $('endConversation').hidden=false;
   } catch(error) {
-    stream?.getTracks().forEach(t=>t.stop()); if(context?.state==='running') await context.close();
+    releaseWarmMic();
     endVoice(); toast(error.name==='NotAllowedError'?'Microphone access is off. You can continue in chat.':'Microphone unavailable. You can continue in chat.');
   } finally {pendingMic=false;}
+}
+async function transcribeFast(chunks, rate, signal) {
+  const pcm24 = encodeTrimmedPcm24k(chunks, rate, { trimSilence: true });
+  try {
+    const res = await fetch('/api/voice-stream/stt?format=pcm&language=auto', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: pcm24,
+      signal
+    });
+    if (res.ok) return await res.json();
+  } catch (err) {
+    if (signal.aborted) throw err;
+  }
+  return api('/voice/stt', { audio: base64(wav(pcm16k(chunks, rate), 16000)), language: 'auto' }, signal);
 }
 async function stopRecording(manual = false) {
   const r=state.recording;
   if(!r) return;
-  state.recording=null; const rate=r.context.sampleRate; releaseMic(r);
+  state.recording=null; const rate=r.context.sampleRate; releaseMic(r, handsFree);
   $('stopButton').hidden=true; $('talkButton').classList.remove('listening');
   setVoiceStage('working', 'Transcribing your reply…');
   if (!r.heard && !(manual && r.chunks.length >= 4 && r.peakEnergy >= 0.004)) {endVoice();toast('No speech detected. Tap to try again.');return;}
@@ -311,7 +433,7 @@ async function stopRecording(manual = false) {
   voiceRequest = controller;
   try {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(22000)]);
-    const result=await api('/voice/stt',{audio:base64(wav(pcm16k(r.chunks,rate),16000)),language:'auto'}, signal);
+    const result = await transcribeFast(r.chunks, rate, signal);
     if(r.epoch!==voiceEpoch) return;
     if(!result.text?.trim()){endVoice();toast('I didn’t catch that. Tap to try again.');return;}
     await respond(result.text, r.epoch);

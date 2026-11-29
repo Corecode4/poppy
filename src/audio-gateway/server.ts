@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { GradiumAdapter } from '../adapters/types.ts';
+import type { GradiumAdapter, LiveAsrStreamHandle } from '../adapters/types.ts';
 import type { SupportedLanguage } from '../db/types.ts';
 import { AI_DISCLOSURE_TEXT } from '../voice/call-sessions.ts';
 import {
@@ -41,18 +41,23 @@ export interface VoiceGatewayOptions {
 
 interface ClientMessage {
   readonly type:
+    | 'client.capabilities'
     | 'language.select'
     | 'recording.opt_in'
+    | 'audio.stream.start'
     | 'audio.chunk'
+    | 'audio.stream.end'
     | 'audio.commit'
     | 'turn.interrupt'
     | 'turn.cancel'
     | 'text.fallback'
     | 'session.end';
+  readonly streamPcm?: boolean;
   readonly language?: SupportedLanguage;
   readonly enabled?: boolean;
   readonly turnId?: string;
   readonly audioBase64?: string;
+  readonly inputFormat?: 'wav' | 'pcm';
   readonly durationSeconds?: number;
   readonly text?: string;
 }
@@ -127,9 +132,12 @@ export async function startAudioGatewayServer(
     const state = {
       language: claims.language,
       recordingOptIn: false,
+      streamPcm: false,
       epoch: 1,
       textOnlyFallback: !options.gradium.enabled,
       chunkBytes: 0,
+      liveAsr: null as { readonly handle: LiveAsrStreamHandle; readonly turnId: string; readonly epoch: number; readonly startedAt: number } | null,
+      activeTtsAbort: null as AbortController | null,
       processedTurnIds: new Set<string>(),
       confirmedComplaintIds: new Set<string>(),
       totalEstimatedCredits: 0,
@@ -253,31 +261,91 @@ export async function startAudioGatewayServer(
       let ttsLatencyMs = 0;
       let estimatedTtsCredits = 0;
       let audioWavBase64: string | null = null;
+      let streamedAudio = false;
 
       if (!state.textOnlyFallback && !params.viaFallbackText && options.gradium.enabled) {
         const ttsStart = performance.now();
-        try {
-          const synth = await options.gradium.synthesizeWav({
-            text: turnReply.replyText.slice(0, 500),
-            language: state.language
-          });
-          ttsLatencyMs = Math.round(performance.now() - ttsStart);
-          estimatedTtsCredits = synth.estimatedCredits;
-          if (state.epoch === params.turnEpoch && !state.closed) {
-            audioWavBase64 = synth.buffer.toString('base64');
-          }
-        } catch {
-          // Provider outage degrades smoothly to text fallback WITHOUT losing confirmed complaint state!
-          state.textOnlyFallback = true;
+        if (state.streamPcm && options.gradium.synthesizePcmStream) {
+          streamedAudio = true;
+          const ttsAbort = new AbortController();
+          state.activeTtsAbort = ttsAbort;
+          // Emit assistant text immediately BEFORE audio finishes so UI displays and starts streaming audio right away!
           send({
-            type: 'fallback.text_only',
-            reason: 'gradium_tts_unavailable',
-            confirmedComplaintIds: [...state.confirmedComplaintIds],
-            message:
-              state.language === 'de'
-                ? 'Sprachausgabe ist vorübergehend nicht erreichbar. Ihre bestätigten Vorgangsdaten bleiben gespeichert — Sie können per Text fortfahren.'
-                : 'Voice playback is temporarily unavailable. Your confirmed complaint information is preserved — continue seamlessly in text.'
+            type: 'assistant.reply',
+            turnId: params.turnId,
+            epoch: params.turnEpoch,
+            text: turnReply.replyText,
+            language: state.language,
+            complaintId: turnReply.complaintId ?? null,
+            referenceCode: turnReply.referenceCode ?? null,
+            escalated: Boolean(turnReply.escalated),
+            audioWavBase64: null,
+            audioStreaming: true
           });
+          try {
+            const synth = await options.gradium.synthesizePcmStream({
+              text: turnReply.replyText.slice(0, 500),
+              language: state.language,
+              abortSignal: ttsAbort.signal,
+              onChunk(chunk, sampleRate) {
+                if (state.epoch !== params.turnEpoch || state.closed || ttsAbort.signal.aborted) {
+                  ttsAbort.abort();
+                  return;
+                }
+                send({
+                  type: 'assistant.audio.chunk',
+                  turnId: params.turnId,
+                  epoch: params.turnEpoch,
+                  sampleRate,
+                  pcm16Base64: chunk.toString('base64')
+                });
+              }
+            });
+            ttsLatencyMs = synth.firstChunkMs;
+            estimatedTtsCredits = synth.estimatedCredits;
+            if (state.epoch === params.turnEpoch && !state.closed) {
+              send({ type: 'assistant.audio.end', turnId: params.turnId, epoch: params.turnEpoch });
+            }
+          } catch {
+            if (!ttsAbort.signal.aborted && state.epoch === params.turnEpoch && !state.closed) {
+              state.textOnlyFallback = true;
+              send({
+                type: 'fallback.text_only',
+                reason: 'gradium_tts_unavailable',
+                confirmedComplaintIds: [...state.confirmedComplaintIds],
+                message:
+                  state.language === 'de'
+                    ? 'Sprachausgabe ist vorübergehend nicht erreichbar. Ihre bestätigten Vorgangsdaten bleiben gespeichert — Sie können per Text fortfahren.'
+                    : 'Voice playback is temporarily unavailable. Your confirmed complaint information is preserved — continue seamlessly in text.'
+              });
+            }
+          } finally {
+            if (state.activeTtsAbort === ttsAbort) state.activeTtsAbort = null;
+          }
+        } else {
+          try {
+            const synth = await options.gradium.synthesizeWav({
+              text: turnReply.replyText.slice(0, 500),
+              language: state.language
+            });
+            ttsLatencyMs = Math.round(performance.now() - ttsStart);
+            estimatedTtsCredits = synth.estimatedCredits;
+            if (state.epoch === params.turnEpoch && !state.closed) {
+              audioWavBase64 = synth.buffer.toString('base64');
+            }
+          } catch {
+            // Provider outage degrades smoothly to text fallback WITHOUT losing confirmed complaint state!
+            state.textOnlyFallback = true;
+            send({
+              type: 'fallback.text_only',
+              reason: 'gradium_tts_unavailable',
+              confirmedComplaintIds: [...state.confirmedComplaintIds],
+              message:
+                state.language === 'de'
+                  ? 'Sprachausgabe ist vorübergehend nicht erreichbar. Ihre bestätigten Vorgangsdaten bleiben gespeichert — Sie können per Text fortfahren.'
+                  : 'Voice playback is temporarily unavailable. Your confirmed complaint information is preserved — continue seamlessly in text.'
+            });
+          }
         }
       }
 
@@ -299,17 +367,19 @@ export async function startAudioGatewayServer(
       state.turnsCompleted += 1;
       const endToEndLatencyMs = Math.round(performance.now() - params.startedAt);
 
-      send({
-        type: 'assistant.reply',
-        turnId: params.turnId,
-        epoch: params.turnEpoch,
-        text: turnReply.replyText,
-        language: state.language,
-        complaintId: turnReply.complaintId ?? null,
-        referenceCode: turnReply.referenceCode ?? null,
-        escalated: Boolean(turnReply.escalated),
-        audioWavBase64
-      });
+      if (!streamedAudio) {
+        send({
+          type: 'assistant.reply',
+          turnId: params.turnId,
+          epoch: params.turnEpoch,
+          text: turnReply.replyText,
+          language: state.language,
+          complaintId: turnReply.complaintId ?? null,
+          referenceCode: turnReply.referenceCode ?? null,
+          escalated: Boolean(turnReply.escalated),
+          audioWavBase64
+        });
+      }
 
       send({
         type: 'telemetry.metrics',
@@ -352,6 +422,12 @@ export async function startAudioGatewayServer(
 
       if (!msg || typeof msg !== 'object') return;
       switch (msg.type) {
+        case 'client.capabilities': {
+          state.streamPcm = msg.streamPcm === true;
+          send({ type: 'capabilities.ack', streamPcm: state.streamPcm });
+          break;
+        }
+
         case 'language.select': {
           if (msg.language === 'de' || msg.language === 'en') {
             state.language = msg.language;
@@ -377,6 +453,10 @@ export async function startAudioGatewayServer(
         case 'turn.cancel': {
           state.epoch += 1;
           state.chunkBytes = 0;
+          state.activeTtsAbort?.abort();
+          state.activeTtsAbort = null;
+          state.liveAsr?.handle.abort();
+          state.liveAsr = null;
           send({
             type: 'turn.interrupted',
             epoch: state.epoch,
@@ -386,11 +466,38 @@ export async function startAudioGatewayServer(
           break;
         }
 
+        case 'audio.stream.start': {
+          const turnId = String(msg.turnId || '').trim();
+          if (!turnId || turnId.length > 160) {
+            send({ type: 'error', code: 'INVALID_STREAM', message: 'turnId is required.' });
+            return;
+          }
+          state.liveAsr?.handle.abort();
+          state.liveAsr = null;
+          state.chunkBytes = 0;
+          if (state.textOnlyFallback || !options.gradium.enabled || !options.gradium.openLiveAsrStream) {
+            return;
+          }
+          const streamEpoch = state.epoch;
+          const handle = options.gradium.openLiveAsrStream({
+            language: msg.language ?? state.language,
+            onPartialText(partial) {
+              if (state.epoch === streamEpoch && !state.closed) {
+                send({ type: 'transcript.partial', turnId, text: partial, epoch: streamEpoch });
+              }
+            }
+          });
+          state.liveAsr = { handle, turnId, epoch: streamEpoch, startedAt: performance.now() };
+          break;
+        }
+
         case 'audio.chunk': {
           const chunk = String(msg.audioBase64 || '');
           state.chunkBytes += Math.ceil((chunk.length * 3) / 4);
           if (state.chunkBytes > maxAudioBytes) {
             state.chunkBytes = 0;
+            state.liveAsr?.handle.abort();
+            state.liveAsr = null;
             send({
               type: 'error',
               code: 'AUDIO_TOO_LARGE',
@@ -398,11 +505,61 @@ export async function startAudioGatewayServer(
             });
             return;
           }
-          send({
-            type: 'transcript.partial',
-            status: 'receiving_audio',
-            bufferedBytes: state.chunkBytes,
-            epoch: state.epoch
+          if (state.liveAsr && state.liveAsr.epoch === state.epoch) {
+            state.liveAsr.handle.sendPcm24kBase64(chunk);
+          } else {
+            send({
+              type: 'transcript.partial',
+              status: 'receiving_audio',
+              bufferedBytes: state.chunkBytes,
+              epoch: state.epoch
+            });
+          }
+          break;
+        }
+
+        case 'audio.stream.end': {
+          const active = state.liveAsr;
+          state.liveAsr = null;
+          state.chunkBytes = 0;
+          if (!active) return;
+          const flushStart = performance.now();
+          let transcribedText: string;
+          try {
+            const res = await active.handle.finish();
+            transcribedText = res.text.trim();
+          } catch {
+            if (state.epoch !== active.epoch || state.closed) return;
+            state.textOnlyFallback = true;
+            send({
+              type: 'fallback.text_only',
+              reason: 'gradium_stt_outage',
+              confirmedComplaintIds: [...state.confirmedComplaintIds],
+              message:
+                state.language === 'de'
+                  ? 'Spracherkennung ist vorübergehend gestört. Bereits bestätigte Meldungen bleiben erhalten — bitte fahren Sie per Text fort.'
+                  : 'Voice recognition encountered an outage. Confirmed complaint data is safe — please continue via text fallback.'
+            });
+            return;
+          }
+          if (state.epoch !== active.epoch || state.closed) {
+            send({ type: 'turn.discarded', turnId: active.turnId, epoch: active.epoch, reason: 'interrupted', confirmedComplaintIds: [...state.confirmedComplaintIds] });
+            return;
+          }
+          if (!transcribedText) {
+            send({ type: 'transcript.empty', turnId: active.turnId });
+            return;
+          }
+          const sttLatencyMs = Math.round(performance.now() - flushStart);
+          const estimatedSttCredits = options.gradium.estimateSttCredits(msg.durationSeconds ?? 2);
+          await handleFinalTurn({
+            turnId: active.turnId,
+            text: transcribedText,
+            turnEpoch: active.epoch,
+            sttLatencyMs,
+            estimatedSttCredits,
+            viaFallbackText: false,
+            startedAt: flushStart
           });
           break;
         }
@@ -441,7 +598,8 @@ export async function startAudioGatewayServer(
           try {
             const sttPromise = options.gradium.transcribeAudioBuffer({
               audioBase64,
-              language: state.language
+              language: state.language,
+              inputFormat: msg.inputFormat === 'pcm' ? 'pcm' : 'wav'
             });
             const timeoutPromise = new Promise<never>((_resolve, reject) =>
               setTimeout(() => reject(new Error('STT timeout')), maxTurnDurationMs)
@@ -519,6 +677,10 @@ export async function startAudioGatewayServer(
 
     ws.on('close', () => {
       state.closed = true;
+      state.activeTtsAbort?.abort();
+      state.activeTtsAbort = null;
+      state.liveAsr?.handle.abort();
+      state.liveAsr = null;
       activeSockets.delete(ws);
       void finish(false).catch(() => console.error('Could not save voice disconnect status.'));
     });

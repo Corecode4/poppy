@@ -30,6 +30,12 @@ export interface GeminiAdapter {
   createModelClient(): AgentModelClient;
 }
 
+export interface LiveAsrStreamHandle {
+  sendPcm24kBase64(pcmBase64: string): void;
+  finish(): Promise<{ readonly text: string }>;
+  abort(): void;
+}
+
 export interface GradiumAdapter {
   readonly enabled: boolean;
   getHealth(): ProviderHealth;
@@ -40,10 +46,25 @@ export interface GradiumAdapter {
     readonly contentType: 'audio/wav';
     readonly estimatedCredits: number;
   }>;
+  synthesizePcmStream?(params: {
+    readonly text: string;
+    readonly language?: string;
+    readonly abortSignal?: AbortSignal;
+    readonly onChunk: (pcmChunk: Buffer, sampleRate: number) => void;
+  }): Promise<{
+    readonly sampleRate: number;
+    readonly estimatedCredits: number;
+    readonly firstChunkMs: number;
+  }>;
   transcribeAudioBuffer(params: {
     readonly audioBase64: string;
     readonly language?: string;
+    readonly inputFormat?: 'wav' | 'pcm';
   }): Promise<{ readonly text: string }>;
+  openLiveAsrStream?(params: {
+    readonly language?: string;
+    readonly onPartialText?: (partial: string) => void;
+  }): LiveAsrStreamHandle;
 }
 
 export interface InngestAdapter {

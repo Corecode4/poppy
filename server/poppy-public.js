@@ -29,7 +29,7 @@ export async function createPoppyPublic(db, gradium, env, automation = {}, push 
   router.get("/status", (_req, res) => res.json({ voice: gradium.enabled }));
   router.post("/voice/stt", async (req, res, next) => {
     if (!gradium.enabled) return res.status(503).json({ error: "Voice is temporarily unavailable." });
-    if (!allow(req, "stt", 8, 60000)) return res.status(429).json({ error: "Please wait before recording again." });
+    if (!allow(req, "stt", 20, 60000)) return res.status(429).json({ error: "Please wait before recording again." });
     try {
       const audio = String(req.body?.audio || "");
       if (!audio || audio.length > 5600000) return res.status(400).json({ error: "Recording is empty or too long." });
@@ -37,19 +37,55 @@ export async function createPoppyPublic(db, gradium, env, automation = {}, push 
       const requested = req.body?.language;
       const language = LANGUAGES.has(requested) && requested !== 'auto' ? requested :
         LANGUAGES.has(preferred) && preferred !== 'auto' ? preferred : 'en';
-      const result = await gradium.transcribeAudioBuffer({ audioBase64: audio, inputFormat: "wav", language });
+      const inputFormat = req.body?.inputFormat === 'pcm' ? 'pcm' : 'wav';
+      const result = await gradium.transcribeAudioBuffer({ audioBase64: audio, inputFormat, language });
       res.json(result);
     } catch (error) { next(error); }
   });
   router.post("/voice/tts", async (req, res, next) => {
     if (!gradium.enabled) return res.status(503).json({ error: "Voice is temporarily unavailable." });
-    if (!allow(req, "tts", 12, 60000)) return res.status(429).json({ error: "Please wait before playing more replies." });
+    if (!allow(req, "tts", 30, 60000)) return res.status(429).json({ error: "Please wait before playing more replies." });
     try {
       const text = String(req.body?.text || "").trim();
       if (!text || text.length > 500) return res.status(400).json({ error: "Reply is too long." });
       const result = await gradium.synthesizeWav({ text, language: "en" });
       res.type(result.contentType).send(result.buffer);
     } catch (error) { next(error); }
+  });
+  router.post("/voice/tts-stream", async (req, res, next) => {
+    if (!gradium.enabled || !gradium.synthesizePcmStream) return res.status(503).json({ error: "Voice is temporarily unavailable." });
+    if (!allow(req, "tts", 30, 60000)) return res.status(429).json({ error: "Please wait before playing more replies." });
+    const text = String(req.body?.text || "").trim();
+    if (!text || text.length > 500) return res.status(400).json({ error: "Reply is too long." });
+    const controller = new AbortController();
+    req.on("close", () => controller.abort());
+    try {
+      let headersSent = false;
+      await gradium.synthesizePcmStream({
+        text,
+        language: "en",
+        abortSignal: controller.signal,
+        onChunk(chunk, sampleRate) {
+          if (controller.signal.aborted) return;
+          if (!headersSent) {
+            headersSent = true;
+            res.writeHead(200, {
+              "Content-Type": "application/octet-stream",
+              "X-Audio-Sample-Rate": String(sampleRate),
+              "X-Audio-Format": "pcm_s16le",
+              "Cache-Control": "no-store"
+            });
+            res.flushHeaders?.();
+          }
+          res.write(chunk);
+        }
+      });
+      if (!res.writableEnded) res.end();
+    } catch (error) {
+      if (controller.signal.aborted) { if (!res.writableEnded) res.end(); return; }
+      if (!res.headersSent) next(error);
+      else if (!res.writableEnded) res.end();
+    }
   });
   router.post("/cases", async (req, res, next) => {
     if (!allow(req, "case", 5, 3600000)) return res.status(429).json({ error: "Too many reports. Please contact the office." });

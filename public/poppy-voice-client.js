@@ -196,10 +196,29 @@ export class PoppyVoiceCallController {
     this.emit('cancelled');
   }
 
-  commitAudio(audioBase64, durationSeconds = 2, explicitTurnId = null) {
+  enablePcmStreaming(enabled = true) {
+    this.#sendWs({ type: 'client.capabilities', streamPcm: enabled === true });
+  }
+
+  startAudioStream(explicitTurnId = null) {
+    this.turnCounter += 1;
+    const turnId = explicitTurnId || `stream-${this.sessionId || 'local'}-${this.epoch}-${this.turnCounter}`;
+    this.#sendWs({ type: 'audio.stream.start', turnId, language: this.language });
+    return turnId;
+  }
+
+  sendAudioChunk(pcm24kBase64) {
+    this.#sendWs({ type: 'audio.chunk', audioBase64: pcm24kBase64 });
+  }
+
+  endAudioStream(turnId, durationSeconds = 2) {
+    this.#sendWs({ type: 'audio.stream.end', turnId, durationSeconds });
+  }
+
+  commitAudio(audioBase64, durationSeconds = 2, explicitTurnId = null, inputFormat = 'wav') {
     this.turnCounter += 1;
     const turnId = explicitTurnId || `turn-${this.sessionId || 'local'}-${this.epoch}-${this.turnCounter}`;
-    this.#sendWs({ type: 'audio.commit', turnId, audioBase64, durationSeconds });
+    this.#sendWs({ type: 'audio.commit', turnId, audioBase64, durationSeconds, inputFormat });
     return turnId;
   }
 
