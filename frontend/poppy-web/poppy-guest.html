@@ -44,6 +44,13 @@
     .line.agent { background: #fff; border: 1px solid var(--line); justify-self: start; }
     .line.guest { background: #e4f7c9; justify-self: end; }
     .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 90vw; }
+    .talk { width: 100%; padding: 22px; font-size: 18px; border-radius: 20px; background: #efe8f8; color: var(--deep); touch-action: none; user-select: none; -webkit-user-select: none; }
+    .talk.on { background: var(--purple); color: #fff; box-shadow: 0 0 0 6px rgba(97, 54, 152, .2); }
+    .msgs { display: grid; gap: 10px; }
+    .msg { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: grid; gap: 8px; }
+    .msg.new { border-color: var(--purple); }
+    .msg audio { width: 100%; }
+    .msg small { color: var(--muted); }
     [hidden] { display: none !important; }
   </style>
   <script src="/poppy-transport.js" defer></script>
@@ -74,6 +81,10 @@
         <h1>Hi <span id="hiName">there</span>.</h1>
         <p>Poppy can call you here about your stay, and you can call Poppy at any time.</p>
         <button class="solid big" id="callPoppy">Call Poppy</button>
+        <div class="card" id="msgCard" hidden>
+          <b>Voice messages from Poppy</b>
+          <div class="msgs" id="msgs"></div>
+        </div>
         <div class="card">
           <b>Calls when the app is closed</b>
           <p class="note" id="pushStatus">Turn on notifications so Poppy can ring this phone.</p>
@@ -87,6 +98,7 @@
         <p id="callState">Connecting…</p>
         <p class="timer" id="timer"></p>
         <div class="log" id="log" aria-live="polite"></div>
+        <button class="talk" id="talk" hidden>Hold to talk</button>
         <div class="controls">
           <button class="round hang" id="decline" aria-label="Decline" hidden>✕</button>
           <button class="round accept" id="accept" aria-label="Accept" hidden>✆</button>

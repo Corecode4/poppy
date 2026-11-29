@@ -82,6 +82,22 @@ test('the brain calls a guest by username without either side seeing the other\'
     assert.deepEqual(sessions[0].body, { reservation_id: RSV });
     assert.equal(sessions[0].auth, `Bearer ${TOKEN}`);
     assert.equal(inbound.data.grant.length, 40);
+
+    // a recorded voice message from the brain reaches the guest's app, and only theirs
+    const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE'), Buffer.alloc(40)]).toString('base64');
+    const vm = { reservationId: RSV, text: 'Your technician comes today at 11:30.', audio: wav, seconds: 3 };
+    assert.equal((await send('/api/brain/messages', vm)).status, 401, 'only the brain sends messages');
+    assert.equal((await send('/api/brain/messages', { ...vm, audio: 'bm90IGEgd2F2' }, { brain: true })).status, 400, 'audio must be a WAV');
+    const sent = await send('/api/brain/messages', vm, { brain: true });
+    assert.equal(sent.status, 200);
+    const feed = await send('/api/events?after=0', undefined, { cookie, method: 'GET' });
+    assert.ok(feed.data.events.some((e) => e.type === 'voice-message' && e.message.id === sent.data.messageId));
+    const list = await send('/api/tenant/messages', undefined, { cookie, method: 'GET' });
+    assert.deepEqual(list.data.messages.map((m) => [m.text, m.heard]), [[vm.text, false]]);
+    const audio = await fetch(`${base}/api/tenant/messages/${sent.data.messageId}/audio`, { headers: { cookie } });
+    assert.equal(audio.headers.get('content-type'), 'audio/wav');
+    assert.equal((await audio.arrayBuffer()).byteLength, 52);
+    assert.equal((await fetch(`${base}/api/tenant/messages/${sent.data.messageId}/audio`)).status, 401);
   } finally {
     server?.close();
     db.close();

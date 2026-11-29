@@ -151,5 +151,5 @@ export async function createCalls(db, auth, push = null) {
       res.json({ status: nextStatus });
     } catch (error) { next(error); }
   });
-  return { router, dial, expire, online, announce, setAutomation(value) { automation = value; } };
+  return { router, dial, expire, online, announce, emit, setAutomation(value) { automation = value; } };
 }

@@ -28,7 +28,7 @@ import os
 import time
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from html import escape
 from pathlib import Path
 from typing import ClassVar, get_args
@@ -82,7 +82,9 @@ class OpenMediaTransport:
     """Poppy open media protocol v1 (selfhosted bridges, browser softphone).
 
     client -> server: text {"type":"start","grant":"…","format":"pcm_16000"}, then binary audio frames
-                      (any size; 20 ms recommended), optional text {"type":"stop"}
+                      (any size; 20 ms recommended), optional text {"type":"stop"},
+                      text {"type":"talk","down":true|false} (push-to-talk: press and release; from the first one
+                      on, releasing the button ends the turn instead of a detected pause)
     server -> client: binary audio frames in the same format (20 ms each, real-time paced),
                       text {"type":"clear"} (stop playback now: the guest interrupted),
                       text {"type":"transcript","role":"guest|agent","text":"…"} (if enabled),
@@ -94,6 +96,7 @@ class OpenMediaTransport:
         self.provider = provider
         self.fmt: AudioFormat = fmt
         self.transcripts = transcripts
+        self.on_control: Callable[[dict], Awaitable[None]] | None = None
 
     @classmethod
     async def accept(cls, ws: WebSocket, provider: str, transcripts: bool) -> tuple["OpenMediaTransport", str | None]:
@@ -110,8 +113,15 @@ class OpenMediaTransport:
                 return
             if isinstance(frame, bytes):
                 yield frame
-            elif '"stop"' in frame:
+                continue
+            try:
+                msg = json.loads(frame)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(msg, dict) or msg.get("type") == "stop":
                 return
+            if msg.get("type") == "talk" and self.on_control:
+                await self.on_control({"type": "talk", "down": bool(msg.get("down"))})
 
     async def send_audio(self, frame: bytes) -> None:
         await self.ws.send_bytes(frame)
@@ -573,6 +583,17 @@ class PoppyChannel(ChannelAdapter):
     async def invite(self, reservation_id: str, guest_name: str) -> dict:
         """A one-use link that lets the guest pick a username in the Poppy app, bound to this reservation."""
         return await self._post("/api/brain/passes", {"reservationId": reservation_id, "guestName": guest_name})
+
+    async def send_voice_message(self, reservation_id: str, text: str, wav: bytes, seconds: float) -> str:
+        """A recorded message into the guest's app; Poppy finds their username, we never learn it."""
+        body = {
+            "reservationId": reservation_id,
+            "text": text,
+            "audio": base64.b64encode(wav).decode(),
+            "seconds": seconds,
+        }
+        out = await self._post("/api/brain/messages", body)
+        return str(out.get("messageId") or "")
 
     async def accept(self, ws: WebSocket) -> tuple[Transport, str | None]:
         return await OpenMediaTransport.accept(ws, self.name, transcripts=True)

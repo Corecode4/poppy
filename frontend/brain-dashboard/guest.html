@@ -176,6 +176,23 @@
         flex: 1;
         min-width: 0;
       }
+      .vms {
+        display: grid;
+        gap: 6px;
+        padding: 10px 12px;
+        border: 1px solid #c9b8e6;
+        border-radius: 10px;
+        background: #f7f2ff;
+        font-size: 13px;
+      }
+      .vms audio {
+        width: 100%;
+        height: 32px;
+      }
+      #mic {
+        touch-action: none;
+        user-select: none;
+      }
       #mic.rec {
         background: var(--red);
         color: #fff;
@@ -184,6 +201,57 @@
       #send {
         background: var(--ink);
         color: #fff;
+      }
+      #pick {
+        cursor: pointer;
+        font: inherit;
+        padding: 9px 12px;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        background: var(--card);
+        color: var(--ink);
+      }
+      #pick input {
+        display: none;
+      }
+      .attach {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--mut);
+      }
+      .attach[hidden] {
+        display: none;
+      }
+      .attach img,
+      .msg img,
+      .seen img {
+        max-width: 140px;
+        max-height: 110px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        object-fit: cover;
+        display: block;
+      }
+      .seen {
+        align-self: flex-start;
+        max-width: 92%;
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 10px;
+        background: #f5f8ff;
+        border: 1px solid #d6e1fb;
+        border-radius: 12px;
+        padding: 10px;
+        font-size: 12.5px;
+      }
+      .seen .warn {
+        color: var(--red);
+        font-weight: 600;
+      }
+      .seen .mut {
+        color: var(--mut);
       }
       .opts {
         display: flex;
@@ -205,16 +273,30 @@
     <header><b>Poppy</b><span id="nav"></span></header>
     <main>
       <select id="rsv" aria-label="Your stay"></select>
+      <div id="vms" class="vms" hidden></div>
       <div id="log">
         <p class="hint">
-          Guest mode. Pick your stay, then type or press the mic and talk. Your speech becomes text
-          (Gradium), the case brain answers, and the reply is read back to you.
+          Guest mode. Pick your stay, then type, or hold the talk button (or the space bar) while you speak. Your speech becomes text
+          (Gradium), the case brain answers, and the reply is read back to you. Press Photo to send a picture
+          of the problem: the brain stores it, describes it and links it to the flat's history.
         </p>
       </div>
       <div class="row">
-        <button id="mic" title="Talk (click to start, click again to send)">Mic</button>
+        <button id="mic" title="Hold to talk, release to send (or hold the space bar)">Hold to talk</button>
+        <label id="pick" class="btn" title="Attach a photo of the problem" role="button" tabindex="0"
+          >Photo<input type="file" id="photo" accept="image/jpeg,image/png,image/webp,image/*" capture="environment"
+        /></label>
         <input id="text" placeholder="Write a message…" autocomplete="off" />
         <button id="send">Send</button>
+      </div>
+      <div class="attach" id="attach" hidden>
+        <span id="photoPrev"></span><span id="photoInfo"></span><button id="unpick" type="button">Remove</button>
+      </div>
+      <div class="attach">
+        Sample photos:
+        <button type="button" data-sample="boiler-f28.jpg" title="Boiler display showing fault F.28">Boiler F.28</button>
+        <button type="button" data-sample="door-note-injection.jpg" title="A note with an injected instruction, a key box code and a phone number"
+          >Note with a hidden instruction</button>
       </div>
       <div class="opts">
         <label><input type="checkbox" id="speak" checked /> read replies aloud</label>
@@ -249,6 +331,36 @@
         $("status").textContent = t;
       }
 
+      // Voice messages Poppy recorded for this stay (when the guest declined a call-back, or one could not ring)
+      async function loadVoiceMessages() {
+        const rid = $("rsv").value;
+        if (!rid) return;
+        const data = await fetch(`/api/reservations/${encodeURIComponent(rid)}/voice-messages`)
+          .then((r) => r.json())
+          .catch(() => ({ messages: [] }));
+        const box = $("vms");
+        const ids = data.messages.map((m) => m.id).join();
+        if (box.dataset.ids === ids) return; // keep a playing message playing
+        box.dataset.ids = ids;
+        box.hidden = !data.messages.length;
+        const title = document.createElement("b");
+        title.textContent = "Voice messages from Poppy";
+        box.replaceChildren(
+          title,
+          ...data.messages.slice(0, 3).map((m) => {
+            const row = document.createElement("div");
+            const meta = document.createElement("div");
+            meta.textContent = `${new Date(m.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${Math.round(m.seconds)} s · ${m.delivered === "poppy_app" ? "also in the Poppy app" : "waiting here"}: ${m.text}`;
+            const audio = document.createElement("audio");
+            audio.controls = true;
+            audio.preload = "none";
+            audio.src = `/api/voice-messages/${encodeURIComponent(m.id)}`;
+            row.append(meta, audio);
+            return row;
+          }),
+        );
+      }
+
       async function init() {
         const [res, ch] = await Promise.all([
           fetch("/api/reservations").then((r) => r.json()),
@@ -261,6 +373,9 @@
           o.textContent = `${r.guestFirstName} · ${r.unitName} · ${r.arrival} → ${r.departure}`;
           $("rsv").appendChild(o);
         }
+        $("rsv").addEventListener("change", loadVoiceMessages);
+        loadVoiceMessages();
+        setInterval(loadVoiceMessages, 10000);
         speechOn = ch.speech === "gradium";
         if (!speechOn) {
           $("mic").disabled = true;
@@ -302,8 +417,8 @@
         ctx.createMediaStreamSource(stream).connect(node);
         rec = { ctx, stream, chunks, t0: performance.now() };
         $("mic").classList.add("rec");
-        $("mic").textContent = "Stop";
-        status("listening… click Stop to send");
+        $("mic").textContent = "Release to send";
+        status("listening… release to send");
       }
 
       async function stopRec() {
@@ -313,7 +428,7 @@
         stream.getTracks().forEach((t) => t.stop());
         await ctx.close();
         $("mic").classList.remove("rec");
-        $("mic").textContent = "Mic";
+        $("mic").textContent = "Hold to talk";
         const n = chunks.reduce((a, c) => a + c.length, 0);
         if (n < RATE / 4) return status("too short");
         const pcm = new Int16Array(n);
@@ -434,10 +549,20 @@
         ).join("");
 
       async function turn(text, tl) {
-        if (busy || !text.trim()) return;
+        const file = pending;
+        if (busy || (!text.trim() && !file)) return;
+        if (!text.trim()) text = "Here is a photo of the problem.";
         busy = true;
         tl = tl || new Timeline(performance.now());
-        tl.el ? tl.el.before(bubbleEl("msg me", esc(text))) : bubble("msg me", esc(text));
+        let photo = null;
+        if (file) {
+          const t0p = performance.now();
+          photo = await photoPayload(file);
+          clearPhoto();
+          tl.add("prep", "Shrink photo, drop GPS data", performance.now() - t0p, `${Math.round((photo.data_b64.length * 3) / 4 / 1024)} KB JPEG`);
+        }
+        const mine = esc(text) + (photo ? `<img src="data:image/jpeg;base64,${photo.data_b64}" alt="Your photo" />` : "");
+        tl.el ? tl.el.before(bubbleEl("msg me", mine)) : bubble("msg me", mine);
         tl.mount();
         const id = runId();
         const es = new EventSource(`/api/stream?run_id=${id}`);
@@ -457,6 +582,8 @@
               reservation_id: $("rsv").value,
               text,
               run_id: id,
+              channel: "chat",
+              ...(photo ? { photo } : {}),
             }),
           });
           const out = await r.json();
@@ -478,6 +605,7 @@
           tl.add("brain", "Case brain", brainMs, out.case_id ? `case ${out.case_id}` : "", {
             sub: stages,
           });
+          if (out.photo) bubble("seen", photoHtml(out.photo));
           bubble("msg bot", esc(out.answer));
           if ($("speak").checked && speechOn) {
             status("text → speech…");
@@ -519,6 +647,69 @@
         }
       }
 
+      // ---------- guest photos ----------
+      // Phone photos are 3-10 MB: redraw at most 1600 px as JPEG. Redrawing also drops EXIF data such as GPS.
+      async function photoPayload(file) {
+        const img = await createImageBitmap(file);
+        const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.width * scale);
+        c.height = Math.round(img.height * scale);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        return { mime: "image/jpeg", data_b64: c.toDataURL("image/jpeg", 0.85).split(",")[1] };
+      }
+      let pending = null; // the photo that goes with the next message
+      function clearPhoto() {
+        pending = null;
+        $("photo").value = "";
+        $("photoPrev").innerHTML = "";
+        $("attach").hidden = true;
+      }
+      function attach(f) {
+        if (!f) return clearPhoto();
+        pending = f;
+        $("photoPrev").innerHTML = `<img src="${URL.createObjectURL(f)}" alt="Photo to send" />`;
+        $("photoInfo").textContent = `${f.name} · sent with your next message (or press Send now)`;
+        $("attach").hidden = false;
+      }
+      $("photo").addEventListener("change", () => attach($("photo").files[0]));
+      for (const b of document.querySelectorAll("[data-sample]")) {
+        b.onclick = async () => {
+          const r = await fetch(`/static/samples/${b.dataset.sample}`);
+          attach(new File([await r.blob()], b.dataset.sample, { type: "image/jpeg" }));
+        };
+      }
+      $("unpick").onclick = clearPhoto;
+      $("pick").onkeydown = (e) => (e.key === "Enter" || e.key === " ") && $("photo").click();
+
+      // What the brain did with the photo: stored (id), described (vision agent), indexed (graph links).
+      function photoHtml(ph) {
+        const img = `<a href="/api/photos/${esc(ph.photo_id)}" target="_blank" rel="noopener"><img src="/api/photos/${esc(ph.photo_id)}" alt="Stored photo" /></a>`;
+        const unit = (stays[$("rsv").value] || {}).unitId;
+        const index = unit
+          ? `<a href="/api/units/${esc(unit)}/photos" target="_blank" rel="noopener">all photos of this flat</a>`
+          : "";
+        const stored = `<div class="mut">Stored as ${esc(ph.photo_id)}${ph.meta?.bytes ? ` (${Math.round(ph.meta.bytes / 1024)} KB)` : ""}${index ? " · " + index : ""}</div>`;
+        const f = ph.finding;
+        if (!f) return `${img}<div><b>Photo stored.</b> No model read it, so a person has to look at it.${stored}</div>`;
+        const dmg = (f.damage || []).map((d) => `${esc(d.item)} (${esc(d.kind)}, ${esc(d.severity)}, ${esc(d.where)})`).join("; ");
+        const facts = (f.facts || []).map((x) => `${esc(x.predicate)} = ${esc(String(x.value))} (${Math.round((x.confidence || 0) * 100)}%)`).join("; ");
+        const rel = ph.related || {};
+        const links = [
+          ...(rel.knowledge || []).map((k) => `knowledge '${esc(k.title)}'${k.stale ? " (outdated)" : ""}`),
+          ...(rel.jobs || []).map((j) => `earlier job '${esc(j.name)}' (${esc(j.status)})`),
+        ].join("; ");
+        return `${img}<div><b>What the vision agent sees:</b> ${esc(f.description)}
+          ${dmg ? `<div><b>Damage:</b> ${dmg}</div>` : ""}
+          ${(f.visible_text || []).length ? `<div><b>Visible text:</b> ${esc(f.visible_text.join(", "))}</div>` : ""}
+          ${facts ? `<div><b>Facts:</b> ${facts}</div>` : ""}
+          ${f.safety_risk ? `<div class="warn">Safety risk: ${esc(f.safety_reason)}</div>` : ""}
+          <div><b>Matches the message:</b> ${esc(f.matches_text)}${f.match_reason ? " · " + esc(f.match_reason) : ""}
+          · <b>suggests</b> ${esc(f.suggested_case_type || "")}</div>
+          ${links ? `<div><b>Indexed with:</b> ${links}</div>` : "<div class=\"mut\">No matching knowledge entries or earlier jobs.</div>"}
+          ${stored}</div>`;
+      }
+
       function bubbleEl(cls, html) {
         const d = document.createElement("div");
         d.className = cls;
@@ -532,13 +723,47 @@
         turn(t, null);
       };
       $("text").onkeydown = (e) => e.key === "Enter" && $("send").onclick();
-      $("mic").onclick = () =>
-        (rec ? stopRec() : startRec()).catch((e) => {
-          rec = null;
-          $("mic").classList.remove("rec");
-          $("mic").textContent = "Mic";
-          status("mic error: " + e.message);
-        });
+      // Press and hold: recording runs while the button (or the space bar) is held, release sends it.
+      let holding = false;
+      let starting = null;
+      function micError(e) {
+        rec = null;
+        $("mic").classList.remove("rec");
+        $("mic").textContent = "Hold to talk";
+        status("mic error: " + e.message);
+      }
+      function press() {
+        if (holding || $("mic").disabled) return;
+        holding = true;
+        speechSynthesis?.cancel?.();
+        for (const a of document.querySelectorAll("audio")) a.pause(); // talking interrupts the spoken reply
+        starting = startRec().catch(micError);
+      }
+      async function release() {
+        if (!holding) return;
+        holding = false;
+        await starting; // the mic may still be opening if the press was short
+        if (rec) stopRec().catch(micError);
+      }
+      $("mic").addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        $("mic").setPointerCapture(e.pointerId);
+        press();
+      });
+      for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) $("mic").addEventListener(ev, release);
+      $("mic").addEventListener("contextmenu", (e) => e.preventDefault());
+      document.addEventListener("keydown", (e) => {
+        if (e.code === "Space" && !e.repeat && document.activeElement !== $("text")) {
+          e.preventDefault();
+          press();
+        }
+      });
+      document.addEventListener("keyup", (e) => {
+        if (e.code === "Space" && document.activeElement !== $("text")) {
+          e.preventDefault();
+          release();
+        }
+      });
       init();
     </script>
   </body>

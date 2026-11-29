@@ -54,8 +54,10 @@ async def lifespan(app: FastAPI):
     app.state.eval_task = None
     app.state.eval_last = None
     cycle = asyncio.create_task(_janitor_cycle(app))
+    callbacks = asyncio.create_task(app.state.callbacks.run())  # places booked call-backs when they are due
     yield
     cycle.cancel()
+    callbacks.cancel()
     await app.state.brain.agents.close()
 
 

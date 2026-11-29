@@ -81,6 +81,18 @@
         flex: 1;
         min-width: 0;
       }
+      button.talk {
+        width: 100%;
+        padding: 16px;
+        font-size: 16px;
+        margin-top: 10px;
+        touch-action: none;
+        user-select: none;
+      }
+      button.talk.on {
+        background: var(--green);
+        color: #fff;
+      }
       button.call {
         background: var(--green);
         color: #fff;
@@ -141,6 +153,7 @@
         <p id="state">
           Idle. The browser calls the guest line like a phone would, over the open media protocol.
         </p>
+        <button id="talk" class="talk" hidden>Hold to talk (or hold the space bar)</button>
         <div class="chan mut" id="chan"></div>
       </div>
       <div class="card" id="poppyCard" hidden>
@@ -155,6 +168,7 @@
         </div>
         <p id="poppyState" class="mut"></p>
         <p><a id="inviteLink" target="_blank" rel="noopener" hidden></a></p>
+        <div id="cbs" class="mut"></div>
       </div>
       <div class="card"><div id="log"></div></div>
     </main>
@@ -266,8 +280,10 @@
         ws.binaryType = "arraybuffer";
         ws.onopen = () => {
           ws.send(JSON.stringify({ type: "start", grant: s.grant, format: s.format }));
-          node.port.onmessage = (e) => ws.readyState === 1 && ws.send(e.data);
-          state(`In call ${s.call_id}. Speak normally; talking over the agent interrupts it.`);
+          // push-to-talk: only audio while the button is held counts; silence keeps the stream's clock running
+          node.port.onmessage = (e) => ws.readyState === 1 && ws.send(holding ? e.data : SILENCE);
+          $("talk").hidden = false;
+          state(`In call ${s.call_id}. Hold the button while you speak; release to send. Pressing interrupts the agent.`);
         };
         ws.onmessage = (e) => {
           if (typeof e.data !== "string") return play(e.data);
@@ -293,10 +309,65 @@
         if (ctx) ctx.close();
         mic = ctx = node = null;
         sources = [];
+        talk(false);
+        $("talk").hidden = true;
         $("go").textContent = "Call";
         $("go").className = "call";
         state(msg || "Idle.");
       }
+
+      let holding = false;
+      const SILENCE = new Int16Array(320).buffer;
+      function talk(down) {
+        if (holding === down) return;
+        holding = down;
+        $("talk").classList.toggle("on", down);
+        $("talk").textContent = down ? "Listening… release to send" : "Hold to talk (or hold the space bar)";
+        if (down) clearPlayback();
+        if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "talk", down }));
+      }
+      $("talk").addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        $("talk").setPointerCapture(e.pointerId);
+        talk(true);
+      });
+      for (const ev of ["pointerup", "pointercancel", "lostpointercapture"])
+        $("talk").addEventListener(ev, () => talk(false));
+      document.addEventListener("keydown", (e) => {
+        if (e.code === "Space" && !e.repeat && ws) {
+          e.preventDefault();
+          talk(true);
+        }
+      });
+      document.addEventListener("keyup", (e) => {
+        if (e.code === "Space" && ws) {
+          e.preventDefault();
+          talk(false);
+        }
+      });
+
+      // Booked call-backs (the guest said yes to "shall we call you back?"), with a button to ring one now
+      async function loadCallbacks() {
+        const data = await fetch("/api/callbacks").then((r) => r.json()).catch(() => ({ pending: [] }));
+        const box = $("cbs");
+        box.replaceChildren();
+        if (!data.pending.length) return;
+        const title = document.createElement("b");
+        title.textContent = "Booked call-backs";
+        box.append(title);
+        for (const c of data.pending) {
+          const row = document.createElement("div");
+          const name = $("rsv").querySelector(`option[value="${c.reservation_id}"]`)?.textContent.split(" · ")[0] || c.reservation_id;
+          row.textContent = `${name}: rings in ${Math.ceil(c.due_in_s / 60)} min `;
+          const now = document.createElement("button");
+          now.textContent = "Ring now";
+          now.onclick = () => fetch(`/api/callbacks/${c.callback_id}/now`, { method: "POST" }).then(loadCallbacks);
+          row.append(now);
+          box.append(row);
+        }
+      }
+      loadCallbacks();
+      setInterval(loadCallbacks, 5000);
 
       async function poppyAction(path, body, busy) {
         const rid = $("rsv").value;

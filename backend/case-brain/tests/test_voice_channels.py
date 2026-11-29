@@ -36,8 +36,11 @@ class ScriptedStt:
         await self.queue.put(SttFlushed(flush_id))
 
     async def events(self) -> AsyncIterator:
-        while True:
-            yield await self.queue.get()
+        while True:  # like Gradium: a VAD step every 80 ms when nothing else happens
+            try:
+                yield await asyncio.wait_for(self.queue.get(), 0.08)
+            except TimeoutError:
+                yield SttPause(0.95)
 
     async def close(self) -> None:
         return None

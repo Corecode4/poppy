@@ -18,10 +18,11 @@ import time
 import wave
 
 import httpx
-from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, WebSocket
+from fastapi import APIRouter, FastAPI, HTTPException, Path, Query, Request, WebSocket
 from fastapi.responses import Response
 
 from case_brain.application.voice.call_session import CallContext, CallSession, for_speech, phrase, speech_language
+from case_brain.application.voice.callbacks import CALLBACK_AFTER_S, Callbacks
 from case_brain.application.voice.grants import (
     GRANTS,
     VoiceSettings,
@@ -30,6 +31,8 @@ from case_brain.application.voice.grants import (
     new_grant,
     reservation_for_caller,
 )
+from case_brain.config import SETTINGS
+from case_brain.domain.case import current
 from case_brain.domain.reply_review import LEAK
 from case_brain.infrastructure.data_pack import pack
 from case_brain.infrastructure.speech.gradium import (
@@ -61,6 +64,7 @@ def setup(app: FastAPI) -> None:
     app.state.speech = GradiumBackend(cfg)
     app.state.speech_enabled = cfg.enabled
     app.state.vad_threshold = cfg.vad_threshold
+    app.state.callbacks = _callbacks(app)
 
 
 def _adapter(request: Request | WebSocket, name: str) -> ChannelAdapter:
@@ -80,9 +84,14 @@ def _event(channel: str, event: str, **fields: str | int | bool | None) -> None:
     log.info(json.dumps({"event": event, "channel": channel, **fields}))
 
 
-async def _ask(app: FastAPI, text: str, rid: str) -> tuple[str, str | None]:
+async def _ask(app: FastAPI, text: str, rid: str) -> tuple[str, str | None, set[str]]:
     result = await app.state.brain.handle(text, rid, "guest", channel="voice")
-    return result.answer, result.case_id
+    # Steps done on the case while it is open: a guest still waiting on a technician or the team (from this turn
+    # or an earlier one) is offered a call-back once per call.
+    events = app.state.store.list(case_id=result.case_id) if result.case_id else []
+    closed = current(result.case_id, events).status in ("resolved", "archived") if result.case_id else True
+    steps = set() if closed else {str(e.payload.get("step")) for e in events if e.type == "step.executed"}
+    return result.answer, result.case_id, steps
 
 
 # ---------------- status ----------------
@@ -149,6 +158,7 @@ async def media(channel: str, ws: WebSocket) -> None:
         app.state.store,
         vad_threshold=app.state.vad_threshold,
         barge_in=app.state.voice.barge_in,
+        callbacks=app.state.callbacks,
     )
     await session.run()
     await transport.hangup()
@@ -226,7 +236,7 @@ async def text_message(channel: str, request: Request) -> dict:
     if not rid:
         _event(channel, "channel.message_unmatched")
         return {"reply": None, "case_id": None, "matched": False}
-    reply, case_id = await _ask(request.app, msg.text, rid)
+    reply, case_id, _ = await _ask(request.app, msg.text, rid)
     _event(channel, "channel.message", reservation_id=rid, case_id=case_id)
     return {"reply": reply, "case_id": case_id, "matched": True}
 
@@ -234,34 +244,37 @@ async def text_message(channel: str, request: Request) -> dict:
 # ---------------- outbound ----------------
 
 
-@router.post("/api/calls/outbound")
-async def outbound(body: Outbound, request: Request) -> dict:
-    _admin(request)
-    voice: VoiceSettings = request.app.state.voice
-    if not request.app.state.speech_enabled:
-        raise HTTPException(503, "speech is off: set GRADIUM_API_KEY")
-    res = pack().reservation_view(body.reservation_id)
+class DialError(Exception):
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status, self.detail = status, detail
+
+
+async def place_call(app: FastAPI, reservation_id: str, channel: str | None, message: str | None) -> dict:
+    """Ring a guest about their stay; used by the outbound endpoint and by scheduled call-backs."""
+    voice: VoiceSettings = app.state.voice
+    if not app.state.speech_enabled:
+        raise DialError(503, "speech is off: set GRADIUM_API_KEY")
+    res = pack().reservation_view(reservation_id)
     if not res:
-        raise HTTPException(404, "reservation not found")
-    if body.message and LEAK.search(body.message):
-        raise HTTPException(422, "message must not contain contact data or codes")
+        raise DialError(404, "reservation not found")
+    if message and LEAK.search(message):
+        raise DialError(422, "message must not contain contact data or codes")
     try:
-        adapter = pick_dialer(request.app.state.channels, body.channel, voice.default_channel)
+        adapter = pick_dialer(app.state.channels, channel, voice.default_channel)
     except ChannelError as exc:
-        raise HTTPException(503, str(exc)) from exc
+        raise DialError(503, str(exc)) from exc
     if isinstance(adapter, PoppyChannel):
-        to = body.reservation_id  # the Poppy API maps it to the guest's username; no number anywhere
+        to = reservation_id  # the Poppy API maps it to the guest's username; no number anywhere
     else:
         if not voice.public_url:
-            raise HTTPException(503, "VOICE_PUBLIC_URL is not set")
-        to = destination_for(body.reservation_id, voice)
+            raise DialError(503, "VOICE_PUBLIC_URL is not set")
+        to = destination_for(reservation_id, voice)
         if not to:
-            raise HTTPException(409, "no destination: set VOICE_DEMO_TO_NUMBER or VOICE_DIAL_GUESTS=1")
+            raise DialError(409, "no destination: set VOICE_DEMO_TO_NUMBER or VOICE_DIAL_GUESTS=1")
     lang = speech_language(res.get("language"))
-    opening = phrase(lang, "outbound", name=res.get("guestFirstName") or "") + (
-        f" {body.message}" if body.message else ""
-    )
-    grant, g = new_grant(adapter.name, body.reservation_id, "outbound", opening)
+    opening = phrase(lang, "outbound", name=res.get("guestFirstName") or "") + (f" {message}" if message else "")
+    grant, g = new_grant(adapter.name, reservation_id, "outbound", opening)
     try:
         if isinstance(adapter, PoppyChannel):
             call_ref = await adapter.dial(to, grant, g.call_id, opening)
@@ -270,21 +283,83 @@ async def outbound(body: Outbound, request: Request) -> dict:
     except ChannelError as exc:  # Poppy says why (no username yet, nobody reachable); never a number or a key
         GRANTS.redeem(grant, adapter.name)
         _event(adapter.name, "voice.dial_failed", call_id=g.call_id, error="refused")
-        raise HTTPException(409 if isinstance(adapter, PoppyChannel) else 502, str(exc)[:160]) from exc
+        raise DialError(409 if isinstance(adapter, PoppyChannel) else 502, str(exc)[:160]) from exc
     except Exception as exc:  # provider errors must not leak numbers or keys back to the caller
         GRANTS.redeem(grant, adapter.name)
         _event(adapter.name, "voice.dial_failed", call_id=g.call_id, error=type(exc).__name__)
-        raise HTTPException(502, "the channel refused the call") from exc
-    request.app.state.store.append(
+        raise DialError(502, "the channel refused the call") from exc
+    app.state.store.append(
         "call.dialing",
         run_id=g.call_id,
         actor=f"voice:{adapter.name}",
         summary=f"Calling {res.get('guestFirstName') or 'the guest'} via {adapter.name}",
-        payload={"call_id": g.call_id, "channel": adapter.name, "reservation_id": body.reservation_id},
-        refs=[body.reservation_id],
+        payload={"call_id": g.call_id, "channel": adapter.name, "reservation_id": reservation_id},
+        refs=[reservation_id],
     )
-    _event(adapter.name, "voice.dialing", call_id=g.call_id, reservation_id=body.reservation_id)
+    _event(adapter.name, "voice.dialing", call_id=g.call_id, reservation_id=reservation_id)
     return {"call_id": g.call_id, "channel": adapter.name, "call_ref": call_ref}
+
+
+@router.post("/api/calls/outbound")
+async def outbound(body: Outbound, request: Request) -> dict:
+    _admin(request)
+    try:
+        return await place_call(request.app, body.reservation_id, body.channel, body.message)
+    except DialError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+# ---------------- call-backs and voice messages ----------------
+def _callbacks(app: FastAPI) -> Callbacks:
+    async def dial(rid: str, message: str) -> str:
+        poppy = app.state.channels.get("poppy")
+        channel = "poppy" if poppy and poppy.ready() else None
+        return (await place_call(app, rid, channel, message))["call_id"]
+
+    async def send(rid: str, text: str, wav: bytes, seconds: float) -> str:
+        poppy = app.state.channels.get("poppy")
+        if not (isinstance(poppy, PoppyChannel) and poppy.ready()):
+            raise ChannelError("the Poppy app channel is off")
+        return await poppy.send_voice_message(rid, text, wav, seconds)
+
+    return Callbacks(app.state.store, lambda: app.state.speech, dial, send, SETTINGS.state_dir)
+
+
+@router.get("/api/callbacks")
+def pending_callbacks(request: Request) -> dict:
+    now = time.time()
+    return {
+        "after_s": CALLBACK_AFTER_S,
+        "pending": [
+            {"callback_id": c.callback_id, "reservation_id": c.reservation_id, "case_id": c.case_id,
+             "due_in_s": max(0, round(c.due - now))}
+            for c in request.app.state.callbacks.pending()
+        ],
+    }  # fmt: skip
+
+
+@router.post("/api/callbacks/{callback_id}/now")
+async def callback_now(request: Request, callback_id: str = Path(pattern=r"^cb-[0-9a-f]{12}$")) -> dict:
+    """Demo: place a booked call-back now instead of waiting for it."""
+    _admin(request)
+    cbs: Callbacks = request.app.state.callbacks
+    if not any(c.callback_id == callback_id for c in cbs.pending()):
+        raise HTTPException(404, "no pending call-back with that id")
+    await cbs.tick(now=float("inf"))
+    return {"placed": callback_id}
+
+
+@router.get("/api/reservations/{reservation_id}/voice-messages")
+def voice_messages(request: Request, reservation_id: str = Path(pattern=r"^rsv-[a-z0-9]{6,40}$")) -> dict:
+    return {"messages": request.app.state.callbacks.messages_for(reservation_id)}
+
+
+@router.get("/api/voice-messages/{message_id}")
+def voice_message_audio(request: Request, message_id: str = Path(pattern=r"^vm-[0-9a-f]{20}$")) -> Response:
+    wav = request.app.state.callbacks.audio(message_id)
+    if wav is None:
+        raise HTTPException(404, "voice message not found")
+    return Response(wav, media_type="audio/wav", headers={"cache-control": "private, no-store"})
 
 
 # ---------------- speech layer for the guest page: STT before the brain, TTS after it ----------------

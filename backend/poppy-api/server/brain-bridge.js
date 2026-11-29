@@ -10,6 +10,8 @@
 // guest → accept (POST /api/signal), then GET /api/tenant/calls/:id/media → {wsUrl, grant}, once
 //         the browser streams audio straight to the brain's call engine (open media protocol)
 // guest → POST /api/tenant/call                       the guest calls the brain from the app
+// brain → POST /api/brain/messages {reservationId, text, audio}   a recorded voice message for the guest
+// guest → GET /api/tenant/messages, GET /api/tenant/messages/:id/audio
 import { Router } from 'express';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 
@@ -22,6 +24,7 @@ export async function createBrainBridge(db, auth, calls, push, env, { fetcher = 
   await db.exec(`
     CREATE TABLE IF NOT EXISTS poppy_tenants (user_id TEXT PRIMARY KEY, reservation_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS poppy_guest_passes (token_hash TEXT PRIMARY KEY, reservation_id TEXT NOT NULL, guest_name TEXT, expires_at INTEGER NOT NULL, used_at INTEGER);
+    CREATE TABLE IF NOT EXISTS poppy_voice_messages (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, text TEXT NOT NULL, audio BLOB NOT NULL, seconds REAL NOT NULL, created_at INTEGER NOT NULL, heard_at INTEGER);
     CREATE TABLE IF NOT EXISTS poppy_brain_media (call_id TEXT PRIMARY KEY, ws_url TEXT NOT NULL, grant_token TEXT NOT NULL, created_at INTEGER NOT NULL);
   `);
   const one = (sql, ...args) => db.prepare(sql).get(...args);
@@ -152,6 +155,42 @@ export async function createBrainBridge(db, auth, calls, push, env, { fetcher = 
       const data = await r.json().catch(() => ({}));
       if (!r.ok) return res.status(502).json({ error: data.detail ? `Poppy cannot take the call: ${String(data.detail).slice(0, 80)}` : 'Poppy cannot take the call right now.' });
       res.json({ wsUrl: data.ws_url, grant: data.grant, format: data.format || 'pcm_16000' });
+    } catch (error) { next(error); }
+  });
+
+  router.post('/brain/messages', brainOnly, async (req, res, next) => {
+    try {
+      const reservationId = String(req.body?.reservationId || '');
+      const text = String(req.body?.text || '').trim().slice(0, 1200);
+      const audio = Buffer.from(String(req.body?.audio || ''), 'base64');
+      const isWav = audio.length > 44 && audio.subarray(0, 4).toString() === 'RIFF' && audio.subarray(8, 12).toString() === 'WAVE';
+      if (!RESERVATION.test(reservationId) || !text || !isWav || audio.length > 4 * 1024 * 1024) {
+        return res.status(400).json({ error: 'Invalid voice message.' });
+      }
+      const tenant = await one('SELECT t.user_id, u.handle FROM poppy_tenants t JOIN users u ON u.id=t.user_id WHERE t.reservation_id=?', reservationId);
+      if (!tenant) return res.status(404).json({ error: 'The guest has not joined the Poppy app yet.' });
+      const seconds = Math.max(0, Math.min(600, Number(req.body?.seconds) || 0));
+      const message = { id: randomUUID(), text, seconds, at: Date.now() };
+      await run('INSERT INTO poppy_voice_messages VALUES (?,?,?,?,?,?,?)', message.id, tenant.user_id, text, audio, seconds, message.at, null);
+      await calls.emit(tenant.handle, { type: 'voice-message', message });
+      const pushed = push?.sendVoiceMessage ? await push.sendVoiceMessage(tenant.handle, message.id) : 0;
+      res.json({ messageId: message.id, delivered: true, pushed: pushed > 0 });
+    } catch (error) { next(error); }
+  });
+
+  router.get('/tenant/messages', auth.requireUser, requireTenant, async (req, res, next) => {
+    try {
+      const rows = await db.prepare('SELECT id, text, seconds, created_at, heard_at FROM poppy_voice_messages WHERE user_id=? ORDER BY created_at DESC LIMIT 20').all(req.user.id);
+      res.json({ messages: rows.map((m) => ({ id: m.id, text: m.text, seconds: m.seconds, at: m.created_at, heard: Boolean(m.heard_at) })) });
+    } catch (error) { next(error); }
+  });
+
+  router.get('/tenant/messages/:id/audio', auth.requireUser, async (req, res, next) => {
+    try {
+      const m = await one('SELECT audio, user_id FROM poppy_voice_messages WHERE id=?', String(req.params.id));
+      if (!m || m.user_id !== req.user.id) return res.status(404).json({ error: 'Message not found.' });
+      await run('UPDATE poppy_voice_messages SET heard_at=COALESCE(heard_at, ?) WHERE id=?', Date.now(), String(req.params.id));
+      res.set({ 'content-type': 'audio/wav', 'cache-control': 'private, no-store' }).send(Buffer.from(m.audio));
     } catch (error) { next(error); }
   });
 

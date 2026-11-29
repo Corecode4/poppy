@@ -34,15 +34,23 @@ Allow the microphone and notifications on the phone when asked.
    greet again, does not book a second job, and answers the status question in about 2 seconds.
 2. **What the brain decided** (http://localhost:8000/). The run's decision tree: evidence, precedents, the
    playbook guards, the booked vendor and budget. **Tickets** (http://localhost:8000/tickets) shows the case.
-3. **A photo**: in the dashboard chat, attach a photo of a boiler display; the vision agent reads the error code
-   and links it to earlier jobs in the flat.
+3. **A photo**: on `/guest`, pick Anna and press **Boiler F.28** (or **Photo** for your own), then send. The card
+   under the message shows what the vision agent read, where the photo is stored and what it was linked to.
+   **Note with a hidden instruction** shows that text in an image is never followed and codes never leak.
+   `make -C backend/case-brain photo-check` runs the same use case automatically
+   (`backend/case-brain/docs/PHOTO_USECASE.md`).
 4. **The guest gets the app, without a phone number.** On http://localhost:8000/voice pick the same guest and press
    **Invite guest to the app**. Open the link on the phone (emulator: `make phone LINK='<link>'`, quote it).
    The guest picks a username and turns on call notifications.
 5. **The brain calls the guest.** Back on `/voice`, press **Call guest in the app**. The phone rings (with the app
    closed it rings through a notification). Accept and talk: "is the technician still coming today?". The answer
    comes from the case. Say "thanks, bye" to end. The call and its turns appear in the case's events.
-6. **The guest calls Poppy**: on the phone, **Call Poppy**. The brain greets the guest by name.
+6. **The guest calls Poppy**: on the phone, **Call Poppy**, then hold the talk button while speaking. Report a new
+   problem ("water is leaking under the kitchen sink"). The answer ends with "Would you like us to call you back?":
+   - say **yes**: `/voice` lists the call-back under "Booked call-backs"; it rings after 2 minutes, or press
+     **Ring now**. The call opens with the case's latest status.
+   - say **no**: a voice message with the status arrives in the app (notification, player on the home screen).
+   `make -C backend/case-brain call-check ARGS=--ptt=yes` (or `no`) runs the same flow with a scripted caller.
 7. **The team side** (http://localhost:3100/poppy-staff.html and `/poppy.html`): the Poppy office console and the
    field app from the `poppy` branch: tasks by property code, workers by username, username calls to workers,
    follow-ups. Local sign-in shows the email code on screen; the office email is `POPPY_OFFICE_EMAIL` in
@@ -61,3 +69,4 @@ Allow the microphone and notifications on the phone when asked.
 | phone shows "site can't be reached"       | `make phone` again (it re-runs `adb reverse`)                             |
 | no ring with the app closed               | emulator needs the Google Play image (the default); allow notifications   |
 | mic blocked                               | the page must be on `localhost` or HTTPS; `10.0.2.2` does not count       |
+| the agent talks over you or answers late  | `make -C backend/case-brain call-check` runs a scripted caller and times it; use a headset so the agent's voice does not reach the mic |

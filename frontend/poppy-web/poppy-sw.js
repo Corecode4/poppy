@@ -19,6 +19,15 @@ self.addEventListener('push', (event) => {
     }));
     return;
   }
+  if (payload.type === 'voice-message' && /^[a-f0-9-]{36}$/.test(payload.messageId || '')) {
+    event.waitUntil(self.registration.showNotification('Voice message from Poppy', {
+      body: 'An update about your stay. Tap to listen.',
+      icon: '/poppy-icon-192.png', badge: '/poppy-icon-192.png',
+      tag: `poppy-voice-${payload.messageId}`,
+      data: { url: `/poppy-guest.html?message=${payload.messageId}` }
+    }));
+    return;
+  }
   if (payload.type !== 'call' || !/^[a-f0-9-]{36}$/.test(payload.callId || '')) return;
   event.waitUntil(self.registration.showNotification('Incoming Poppy call', {
     body: 'A property task is waiting. Open Poppy to answer.',

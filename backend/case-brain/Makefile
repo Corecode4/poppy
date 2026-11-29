@@ -37,6 +37,17 @@ dev: env ## run the API with hot reload and keys from .env (start Neo4j/MCP with
 	  PHOENIX_COLLECTOR_ENDPOINT=http://localhost:6006/v1/traces PHOENIX_API_KEY=$$PHOENIX_ADMIN_SECRET \
 	  uv run uvicorn case_brain.interfaces.http.app:app --reload --port $(PORT)
 
+smart-turn: ## download Smart Turn v3.2 (pipecat-ai, BSD-2, 8.7 MB ONNX) for end-of-turn detection on calls
+	curl -fL --proto '=https' -o models/smart-turn-v3.2-cpu.onnx \
+	  https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-cpu.onnx
+	sha256sum models/smart-turn-v3.2-cpu.onnx
+
+call-check: ## live turn-taking check: a scripted caller phones the running stack (needs GRADIUM_API_KEY)
+	unset VIRTUAL_ENV; uv run python scripts/call_check.py --brain $(or $(BRAIN),http://127.0.0.1:8000) $(ARGS)
+
+photo-check: ## photo use cases (resources/photo_cases.yaml) against the running stack with models; BRAIN= to change
+	unset VIRTUAL_ENV; uv run python scripts/photo_check.py --brain $(or $(BRAIN),http://127.0.0.1:8000) $(if $(ONLY),--only $(ONLY))
+
 eval: ## golden eval against a running brain (models, graph); publishes to Phoenix
 	curl -s -m 1500 -X POST $(API)/api/eval/run -H 'content-type: application/json' -d '{"wait":true}' \
 	  | python3 -c "import json,sys;d=json.load(sys.stdin);print('score',d['score'],d['passed'],'/',d['cases'],'low',d['low']);[print(r['id'],r['score'],r['failed']) for r in d['results']]"

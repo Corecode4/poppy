@@ -3,7 +3,8 @@
 const $ = (id) => document.getElementById(id);
 const RATE = 16000;
 const FRAME = 320; // 20 ms
-const state = { transport: null, call: null, ws: null, ctx: null, mic: null, node: null, playAt: 0, sources: [], ring: null, startedAt: 0, timer: null };
+const state = { transport: null, call: null, ws: null, ctx: null, mic: null, node: null, playAt: 0, sources: [], ring: null, startedAt: 0, timer: null, holding: false };
+const SILENCE = new Int16Array(FRAME).buffer;
 
 function toast(text) {
   const el = $("toast");
@@ -58,6 +59,7 @@ async function boot() {
   $("hiName").textContent = localStorage.getItem("poppyGuestName") || "@" + me.handle;
   $("callPoppy").disabled = !me.brain;
   show("home");
+  void loadMessages(new URLSearchParams(location.search).get("message"));
   connect();
   if ("Notification" in window && Notification.permission === "granted") void enablePush(true).catch(() => {});
   const want = new URLSearchParams(location.search).get("call");
@@ -74,6 +76,7 @@ function connect() {
   t.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.type === "call" && m.call.purpose === "brain") onCall(m.call);
+    else if (m.type === "voice-message") { toast("New voice message from Poppy."); void loadMessages(m.message.id); }
   };
 }
 
@@ -187,10 +190,12 @@ function startMedia(media) {
     state.ws = ws;
     ws.onopen = () => {
       ws.send(JSON.stringify({ type: "start", grant: media.grant, format: media.format || "pcm_16000" }));
-      state.node.port.onmessage = (e) => ws.readyState === 1 && ws.send(e.data);
+      // push-to-talk: the mic only counts while the button is held; silence keeps the stream's clock running
+      state.node.port.onmessage = (e) => ws.readyState === 1 && ws.send(state.holding ? e.data : SILENCE);
       $("call").classList.remove("ringing");
       $("callTitle").textContent = "Poppy";
-      $("callState").textContent = "Connected · speak normally";
+      $("callState").textContent = "Connected · hold the button while you speak";
+      $("talk").hidden = false;
       $("accept").hidden = $("decline").hidden = true;
       $("hangup").hidden = false;
       state.startedAt = Date.now();
@@ -254,7 +259,43 @@ function endCall(message) {
   $("timer").textContent = "";
   $("callState").textContent = message || "Call ended.";
   $("hangup").hidden = $("accept").hidden = $("decline").hidden = true;
-  setTimeout(() => show("home"), 1800);
+  talk(false);
+  $("talk").hidden = true;
+  setTimeout(() => { show("home"); void loadMessages(); }, 1800);
+}
+
+// ---------- push-to-talk ----------
+function talk(down) {
+  if (state.holding === down) return;
+  state.holding = down;
+  $("talk").classList.toggle("on", down);
+  $("talk").textContent = down ? "Listening… release to send" : "Hold to talk";
+  if (down) clearPlayback(); // pressing interrupts Poppy at once
+  if (state.ws?.readyState === 1) state.ws.send(JSON.stringify({ type: "talk", down }));
+}
+$("talk").addEventListener("pointerdown", (e) => { e.preventDefault(); $("talk").setPointerCapture(e.pointerId); talk(true); });
+for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) $("talk").addEventListener(ev, () => talk(false));
+$("talk").addEventListener("contextmenu", (e) => e.preventDefault());
+document.addEventListener("keydown", (e) => { if (e.code === "Space" && !e.repeat && state.ws && !$("talk").hidden) { e.preventDefault(); talk(true); } });
+document.addEventListener("keyup", (e) => { if (e.code === "Space" && state.ws) { e.preventDefault(); talk(false); } });
+
+// ---------- voice messages ----------
+async function loadMessages(highlight) {
+  const data = await api("/tenant/messages").catch(() => ({ messages: [] }));
+  $("msgCard").hidden = !data.messages.length;
+  $("msgs").replaceChildren(...data.messages.map((m) => {
+    const el = document.createElement("div");
+    el.className = "msg" + (!m.heard || m.id === highlight ? " new" : "");
+    const meta = document.createElement("small");
+    meta.textContent = `${new Date(m.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} · ${Math.round(m.seconds)} s${m.heard ? "" : " · new"}`;
+    const audio = document.createElement("audio");
+    audio.controls = true; audio.preload = "none";
+    audio.src = `/api/tenant/messages/${encodeURIComponent(m.id)}/audio`;
+    const text = document.createElement("p");
+    text.textContent = m.text;
+    el.append(meta, audio, text);
+    return el;
+  }));
 }
 $("hangup").onclick = () => endCall("You hung up.");
 

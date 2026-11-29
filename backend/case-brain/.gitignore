@@ -10,3 +10,6 @@ ontology/bootstrap.yaml
 arbio-bbh-2026/
 *.sqlite
 .env
+
+# downloaded models (make smart-turn)
+models/*.onnx

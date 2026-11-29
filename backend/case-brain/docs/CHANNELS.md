@@ -27,18 +27,47 @@ browser     ─► softphone /voice ─┘   (one Transport each)  └◄─ 20 
    channel's document, which tells it to open our media WebSocket and present the grant.
 2. **Media.** The WebSocket handshake carries the grant (Vonage: a custom header in the first frame; Twilio: a
    `<Parameter>`; open protocol: the `start` frame). No grant, a used grant or another channel's grant: closed with 1008. Grants never appear in URLs.
-3. **Talk.** Caller audio streams to Gradium STT in 80 ms chunks. When the voice-activity signal says the caller
-   paused (`GRADIUM_VAD_HORIZON_INDEX`, `GRADIUM_VAD_THRESHOLD`), the words so far become one guest message for
-   `Brain.handle`, exactly like chat. Before that, a Gradium `flush` collects the words still inside the
-   model's delay window (about 1 s behind the audio); without it the last words of a sentence fell into the next turn. If the brain needs more than 1.2 s, the agent says a short filler. The reply is
-   stripped of formatting, spoken with a voice in the guest's language (en, de, fr, es, pt; others hear English),
-   and paced in 20 ms frames.
-4. **Barge-in.** New caller speech while the agent talks stops playback at once and clears the channel's buffer.
-5. **Unknown callers** are asked for first and last name; a unique match among current and upcoming stays
+3. **Talk.** Caller audio streams to Gradium STT in 80 ms chunks. A pause in the voice-activity signal
+   (`GRADIUM_VAD_HORIZON_INDEX`, `GRADIUM_VAD_THRESHOLD`) only raises the question whether the caller has
+   finished (see turn-taking below). When they have, a Gradium `flush` collects the words still inside the model's
+   delay window (about 1 s behind the audio) and the words become one guest message for `Brain.handle`, exactly
+   like chat. If the brain needs more than 1.2 s and the caller is quiet, the agent says a short filler. The reply
+   is stripped of formatting, spoken with a voice in the guest's language (en, de, fr, es, pt; others hear
+   English), and paced in 20 ms frames.
+4. **Turn-taking** (`application/voice/turn_taking.py`):
+   - *Let the caller finish.* At a pause, Smart Turn v3.2 (pipecat-ai, BSD-2, 8.7 MB ONNX on CPU, 23 languages)
+     listens to the last 8 s of audio and says whether the caller sounds finished. Without the model file
+     (`make smart-turn` fetches it) a transcript check stands in: a sentence ending in "and", "because", "um",
+     "weil" … is not finished. An unfinished turn is held until more words come or `TURN_MAX_HOLD_S` (1.6 s) of
+     silence passes.
+   - *Only real interruptions stop the agent.* Two or more words that are not acknowledgements stop playback
+     and clear the channel buffer. "mhm", "ok", "ja genau" do not, and they do not become a turn.
+   - *Ignore its own voice.* Words that repeat what the agent is saying, while it speaks and for 1.2 s after (STT
+     lag), are its audio coming back through the caller's speaker and are dropped. Browser clients also ask for
+     echo cancellation.
+   - *Stay in sync.* Turns that arrive while the brain works are answered together. A reply the caller has
+     already talked past is not spoken (`call.reply_dropped`); the case has the message and the next answer
+     builds on it.
+5. **Push-to-talk.** The guest app, the dashboard softphone and the guest page use "hold to talk" (button or
+   space bar). The client sends `{"type":"talk","down":true}` on press and `false` on release; the mic is silent
+   in between. Pressing stops the agent at once, and releasing ends the turn: no pause detection, no guessing.
+   Phone lines (Vonage, Twilio, selfhosted) keep the hands-free turn-taking above.
+6. **Call-back offer.** Once per call, when the open case has work handed to someone else (a booked job,
+   `notify_team`, `escalate_to_human`, `call_out`), the answer ends with "Would you like us to call you back when
+   there is news?". The next turn decides (`application/voice/callbacks.py`):
+   - *yes*: `callback.scheduled`, rung after `CALLBACK_AFTER_S` (120 s for the demo) through the Poppy app. The call
+     opens with the case's latest status and continues as a normal conversation. `GET /api/callbacks` lists the
+     booked ones; `POST /api/callbacks/{id}/now` rings one at once (the "Ring now" button on `/voice`).
+   - *no*: a voice message with the same status is recorded (`voice_message.created`) and sent to the guest's
+     Poppy app (push notification "Voice message from Poppy", player on the home screen). Guests who have not
+     joined the app find it on `/guest` for their stay.
+   - A call-back that cannot ring (app offline, not joined) becomes a voice message, so the guest always hears.
+   - Anything else is answered as a normal turn and the offer lapses.
+7. **Unknown callers** are asked for first and last name; a unique match among current and upcoming stays
    identifies them. They are told only that a booking was found. After three misses the call is handed to the
    guest team (`call.handoff`).
-6. **End.** "Bye" (any supported language), the caller hanging up, or a handoff. The event log gets
-   `call.started`, `call.turn` (linked to the case), `call.ended` (duration, turns, barge-ins, cases).
+8. **End.** "Bye" (any supported language), the caller hanging up, or a handoff. The event log gets
+   `call.started`, `call.turn` (linked to the case), `call.ended` (duration, turns, barge-ins, held turns, dropped replies, end-of-turn source, cases).
 
 Outbound: `POST /api/calls/outbound {"reservation_id": "rsv-…", "channel": "selfhosted", "message": "…"}`. The
 destination is never taken from the request: it is `VOICE_DEMO_TO_NUMBER`, or the guest's own number when

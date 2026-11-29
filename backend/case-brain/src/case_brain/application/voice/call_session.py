@@ -21,6 +21,21 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
+from case_brain.application.voice.callbacks import Callbacks, callback_answer, needs_followup
+from case_brain.application.voice.turn_taking import (
+    COMPLETE_AT,
+    ECHO_TAIL_S,
+    MAX_HOLD_S,
+    AudioWindow,
+    EndOfTurn,
+    echo_prefix,
+    end_of_turn,
+    is_backchannel,
+    is_echo,
+    is_noise,
+    wants_the_floor,
+    words_of,
+)
 from case_brain.infrastructure.data_pack import pack
 from case_brain.infrastructure.event_store import EventStore
 from case_brain.infrastructure.speech.gradium import (
@@ -58,8 +73,9 @@ class Transport(Protocol):
     async def hangup(self) -> None: ...
 
 
-# Answer one guest turn: (text, reservation id) -> (reply, case id). Brain.handle in production.
-AskFn = Callable[[str, str], Awaitable[tuple[str, str | None]]]
+# Answer one guest turn: (text, reservation id) -> (reply, case id) or (reply, case id, steps done on the open case).
+# Brain.handle in production; the steps tell the call whether someone else acts, so a call-back makes sense.
+AskFn = Callable[[str, str], Awaitable[tuple]]
 
 
 PHRASES: dict[str, dict[str, str]] = {
@@ -74,6 +90,9 @@ PHRASES: dict[str, dict[str, str]] = {
         "filler": "One moment, I am checking that for you.",
         "error": "Sorry, something went wrong on my side. A colleague will follow up with you shortly.",
         "goodbye": "Thank you for calling. Goodbye.",
+        "offer_callback": "Would you like us to call you back when there is news?",
+        "callback_booked": "Alright, we will call you back in about {minutes} minutes.",
+        "voice_message": "No problem. I will send you a short voice message with the update instead.",
         "outbound": "Hi {name}, this is Poppy calling about your stay.",
     },
     "de": {
@@ -88,6 +107,9 @@ PHRASES: dict[str, dict[str, str]] = {
         "filler": "Einen Moment, ich schaue nach.",
         "error": "Entschuldigung, bei mir ist ein Fehler aufgetreten. Eine Kollegin meldet sich gleich bei Ihnen.",
         "goodbye": "Danke für Ihren Anruf. Auf Wiederhören.",
+        "offer_callback": "Sollen wir Sie zurückrufen, sobald es Neuigkeiten gibt?",
+        "callback_booked": "Gut, wir rufen Sie in etwa {minutes} Minuten zurück.",
+        "voice_message": "Kein Problem. Ich schicke Ihnen stattdessen eine kurze Sprachnachricht mit dem Stand.",
         "outbound": "Hallo {name}, hier ist Poppy, wir rufen wegen Ihres Aufenthalts an.",
     },
     "fr": {
@@ -100,6 +122,9 @@ PHRASES: dict[str, dict[str, str]] = {
         "filler": "Un instant, je vérifie.",
         "error": "Désolé, une erreur s'est produite. Un collègue vous recontacte rapidement.",
         "goodbye": "Merci de votre appel. Au revoir.",
+        "offer_callback": "Voulez-vous que nous vous rappelions dès qu'il y a du nouveau ?",
+        "callback_booked": "Très bien, nous vous rappelons dans environ {minutes} minutes.",
+        "voice_message": "Pas de souci. Je vous envoie plutôt un court message vocal avec les nouvelles.",
         "outbound": "Bonjour {name}, ici Poppy, nous vous appelons au sujet de votre séjour.",
     },
     "es": {
@@ -112,6 +137,9 @@ PHRASES: dict[str, dict[str, str]] = {
         "filler": "Un momento, lo compruebo.",
         "error": "Lo siento, ha ocurrido un error. Un compañero le contactará en breve.",
         "goodbye": "Gracias por llamar. Adiós.",
+        "offer_callback": "¿Quiere que le llamemos cuando haya novedades?",
+        "callback_booked": "De acuerdo, le llamaremos en unos {minutes} minutos.",
+        "voice_message": "No hay problema. Le enviaré un breve mensaje de voz con la novedad.",
         "outbound": "Hola {name}, le llamamos de Poppy por su estancia.",
     },
     "pt": {
@@ -124,6 +152,9 @@ PHRASES: dict[str, dict[str, str]] = {
         "filler": "Um momento, vou verificar.",
         "error": "Desculpe, ocorreu um erro. Um colega entra em contacto em breve.",
         "goodbye": "Obrigado pela chamada. Adeus.",
+        "offer_callback": "Quer que lhe liguemos de volta quando houver novidades?",
+        "callback_booked": "Muito bem, ligamos de volta dentro de cerca de {minutes} minutos.",
+        "voice_message": "Sem problema. Envio-lhe antes uma curta mensagem de voz com a novidade.",
         "outbound": "Olá {name}, fala a Poppy sobre a sua estadia.",
     },
 }
@@ -190,6 +221,9 @@ class CallStats:
     turns: int = 0
     barge_ins: int = 0
     case_ids: set[str] = field(default_factory=set)
+    turn_checks: int = 0
+    held_turns: int = 0  # pauses where the caller sounded unfinished, so we kept listening
+    dropped_replies: int = 0
     outcome: str = "completed"
     error: str | None = None
 
@@ -209,6 +243,8 @@ class CallSession:
         *,
         vad_threshold: float = 0.6,
         barge_in: bool = True,
+        turns: EndOfTurn | None = None,
+        callbacks: Callbacks | None = None,
     ) -> None:
         self.ctx = ctx
         self.t = transport
@@ -230,6 +266,27 @@ class CallSession:
         self._flush_id = 0
         self._flushing: int | None = None
         self._done = asyncio.Event()
+        # turn-taking state (see turn_taking.py)
+        self.eot = turns or end_of_turn()
+        self._audio = AudioWindow(transport.fmt)
+        self._last_word = 0.0
+        self._judged = False  # end of turn already asked for this silence
+        self._overlap: list[str] = []  # words heard while the agent talks, not yet given to the turn
+        self._agent_text = ""
+        self._agent_until = 0.0  # when the agent's audio ended, for the echo tail
+        self._overlapped = False  # the turn being built started while the agent was talking
+        # push-to-talk: once the client sends {"type":"talk"}, the button decides when a turn starts and ends
+        self.ptt = False
+        self._holding = False
+        self._stt: SttSession | None = None
+        if hasattr(transport, "on_control"):
+            transport.on_control = self._control
+        # call-back offer
+        self.callbacks = callbacks
+        self._offered = False
+        self._offer_case: str | None = None
+        self._offer_open = False
+        self._background: set[asyncio.Task] = set()
 
     # ---------------- event log ----------------
     def _emit(self, type_: str, summary: str, payload: dict, case_id: str | None = None) -> None:
@@ -261,6 +318,7 @@ class CallSession:
         tasks: list[asyncio.Task[None]] = []
         try:
             stt = await self.speech.open_stt(self.t.fmt, self._stt_lang)
+            self._stt = stt
             tasks = [
                 asyncio.create_task(self._pump(stt), name="pump"),
                 asyncio.create_task(self._listen(stt), name="listen"),
@@ -289,6 +347,9 @@ class CallSession:
                     "duration_s": duration,
                     "turns": self.stats.turns,
                     "barge_ins": self.stats.barge_ins,
+                    "held_turns": self.stats.held_turns,
+                    "dropped_replies": self.stats.dropped_replies,
+                    "end_of_turn": self.eot.source,
                     "case_ids": sorted(self.stats.case_ids),
                     "outcome": self.stats.outcome,
                 },
@@ -325,6 +386,7 @@ class CallSession:
         chunk = FRAME_BYTES_20MS[self.t.fmt] * 4
         buf = bytearray()
         async for frame in self.t.audio_in():
+            self._audio.add(frame)
             buf.extend(frame)
             while len(buf) >= chunk:
                 await stt.send(bytes(buf[:chunk]))
@@ -332,31 +394,129 @@ class CallSession:
         self._done.set()
 
     async def _listen(self, stt: SttSession) -> None:
-        """Words accumulate until a pause; then a flush collects the words still in the model's delay window
-        (STT runs ~1 s behind the audio), and the turn is complete when Gradium confirms the flush."""
+        """Words accumulate until a pause. A pause triggers a flush, which collects the words still in the model's
+        delay window (STT runs ~1.3 s behind the audio, so "...and" may not have arrived yet). Only then do we ask
+        whether the caller sounds finished; if not, we keep listening until new words or MAX_HOLD_S of quiet."""
         async for ev in stt.events():
             if isinstance(ev, SttText):
-                self._words.append(ev.text)
-                if self.barge_in and self._playback and not self._playback.done():
-                    await self._interrupt()
+                await self._heard(ev.text)
             elif isinstance(ev, SttPause):
-                if self._words and self._flushing is None and ev.inactivity_prob >= self.vad_threshold:
+                if self.ptt or not self._words or self._flushing is not None or ev.inactivity_prob < self.vad_threshold:
+                    continue
+                if not self._judged:
                     self._flush_id += 1
                     self._flushing = self._flush_id
                     await stt.flush(self._flush_id)
+                elif time.monotonic() - self._last_word >= MAX_HOLD_S:
+                    await self._end_turn()
             elif isinstance(ev, SttFlushed) and ev.flush_id == self._flushing:
                 self._flushing = None
-                text = re.sub(r"\s+", " ", " ".join(self._words)).strip()
-                self._words.clear()
-                if text:
-                    await self._turns.put(text)
+                if self.ptt or await self._turn_is_over():  # with the button, letting go is the end of the turn
+                    await self._end_turn()
         self._done.set()
+
+    async def _control(self, msg: dict) -> None:
+        """Push-to-talk from the client: {"type":"talk","down":true} on press, false on release."""
+        if msg.get("type") != "talk":
+            return
+        self.ptt = True
+        if msg.get("down"):
+            self._holding = True
+            self._overlap.clear()
+            if self._agent_audible():  # pressing the button is an explicit interruption
+                await self._interrupt()
+            return
+        self._holding = False
+        if self._stt and self._flushing is None:
+            self._flush_id += 1
+            self._flushing = self._flush_id
+            await self._stt.flush(self._flush_id)
+
+    async def _end_turn(self) -> None:
+        text = re.sub(r"\s+", " ", " ".join(self._words)).strip()
+        words = words_of(text)
+        overlapped, self._overlapped = self._overlapped, False
+        self._words.clear()
+        self._judged = False
+        if not text or is_noise(words) or (overlapped and is_backchannel(words)):
+            return  # a hum or a cough, or 'mhm' said over the agent: not something to answer
+        await self._turns.put(text)
+
+    def _agent_audible(self) -> bool:
+        return bool(self._playback and not self._playback.done())
+
+    async def _heard(self, text: str) -> None:
+        """A recognised word. While the agent talks, words wait in `_overlap`: a real sentence stops the agent and
+        starts the caller's turn; 'mhm' does not. Just after it stops, its own voice may still come back from the
+        caller's speaker (speech-to-text runs ~1 s behind), so words that only repeat it are dropped."""
+        now = time.monotonic()
+        if self.ptt:  # only what is said while the button is held (or still arriving for it) counts
+            if self._holding or self._flushing is not None:
+                self._words.append(text)
+                self._last_word = now
+            return
+        audible = self._agent_audible()
+        tail = not audible and now - self._agent_until < ECHO_TAIL_S and not self._words
+        if not (audible or tail):
+            self._words.append(text)
+        else:
+            self._overlap.append(text)
+            words = words_of(" ".join(self._overlap))
+            if audible:
+                if not wants_the_floor(words, self._agent_text):
+                    return
+                if self.barge_in:
+                    await self._interrupt()
+                self._overlapped = True
+                self._words.extend(self._overlap)
+            else:
+                if is_echo(words, self._agent_text):
+                    return
+                self._words.extend(self._overlap[echo_prefix(self._overlap, self._agent_text) :])
+            self._overlap.clear()
+        self._last_word, self._judged = now, False
+
+    def _settle_overlap(self) -> None:
+        """When the agent stops: words heard during its speech that were neither acknowledgement nor echo
+        ('bye' on its own) start the caller's turn."""
+        words = words_of(" ".join(self._overlap))
+        if words and not is_backchannel(words) and not is_echo(words, self._agent_text):
+            self._words.extend(self._overlap)
+            self._last_word, self._judged = time.monotonic(), False
+        self._overlap.clear()
+
+    async def _turn_is_over(self) -> bool:
+        """All words of the pause are in: does the caller sound finished? Asked once per pause."""
+        silent = time.monotonic() - self._last_word
+        self._judged = True
+        text = " ".join(self._words)
+        audio = self._audio.samples()
+        p = await asyncio.to_thread(self.eot.probability, audio, text)
+        self.stats.turn_checks += 1
+        if p < COMPLETE_AT:
+            self.stats.held_turns += 1
+        return p >= COMPLETE_AT or silent >= MAX_HOLD_S
+
+    def _caller_is_talking(self) -> bool:
+        """Real words are being collected for a new turn, or one is already waiting."""
+        if not self._turns.empty():
+            return True
+        words = words_of(" ".join(self._words))
+        return bool(words) and not is_backchannel(words)
 
     async def _work(self) -> None:
         while True:
             text = await self._turns.get()
+            while not self._turns.empty():  # the caller said more while we were busy: answer it all at once
+                text = f"{text} {self._turns.get_nowait()}"
             self.stats.turns += 1
             await self.t.notify("guest", text)
+            if self._offer_open and await self._offer_answered(text):
+                if GOODBYE.search(text):
+                    await self._say(phrase(self.lang, "goodbye"))
+                    await self._finish("goodbye")
+                    return
+                continue
             if GOODBYE.search(text) and len(text.split()) <= 6:
                 await self._say(phrase(self.lang, "goodbye"))
                 await self._finish("goodbye")
@@ -393,10 +553,12 @@ class CallSession:
     async def _answer(self, text: str, rid: str) -> None:
         job = asyncio.create_task(self.ask(text, rid))
         done, _ = await asyncio.wait({job}, timeout=FILLER_AFTER_S)
-        if not done:
+        if not done and not self._caller_is_talking():
             await self._say(phrase(self.lang, "filler"))
         try:
-            reply, case_id = await job
+            out = await job
+            reply, case_id = out[0], out[1]
+            steps: set[str] = set(out[2]) if len(out) > 2 else set()
         except Exception as exc:  # the caller must hear something, whatever failed inside the brain
             self.stats.error = type(exc).__name__
             log.warning(
@@ -412,7 +574,39 @@ class CallSession:
             {"turn": self.stats.turns, "words": len(text.split())},
             case_id=case_id,
         )
-        await self._say(for_speech(reply) or phrase(self.lang, "error"))
+        if self._caller_is_talking():
+            # The caller moved on while the brain worked; answering the old sentence now would talk over them and
+            # sound out of sync. The case already has it, and the next turn's answer is built on the same case.
+            self.stats.dropped_replies += 1
+            self._emit("call.reply_dropped", "Reply held back: the caller kept talking", {"turn": self.stats.turns})
+            return
+        spoken = for_speech(reply) or phrase(self.lang, "error")
+        if self.callbacks and not self._offered and needs_followup(steps):
+            # Someone else acts now (a technician, the team): offer to ring back with the news, once per call.
+            self._offered, self._offer_open, self._offer_case = True, True, case_id
+            spoken = f"{spoken} {phrase(self.lang, 'offer_callback')}"
+            self._emit("call.callback_offered", "Offered to call the guest back", {}, case_id=case_id)
+        await self._say(spoken)
+
+    async def _offer_answered(self, text: str) -> bool:
+        """The turn right after the offer: yes books a call-back, no sends a voice message, anything else is a
+        normal turn (the offer lapses)."""
+        self._offer_open = False
+        ans = callback_answer(text)
+        if ans is None or not self.callbacks or not self.ctx.reservation_id:
+            return False
+        rid, case_id = self.ctx.reservation_id, self._offer_case
+        if ans == "yes":
+            delay = self.callbacks.schedule(rid, case_id, self.lang, self.ctx.call_id)
+            await self._say(phrase(self.lang, "callback_booked", minutes=str(max(1, round(delay / 60)))))
+        else:
+            await self._say(phrase(self.lang, "voice_message"))
+            task = asyncio.create_task(self.callbacks.voice_message(rid, case_id, self.lang))
+            self._background.add(task)
+            task.add_done_callback(self._background.discard)
+        self._emit("call.callback_answer", f"Guest answered the call-back offer: {ans}", {"answer": ans},
+                   case_id=case_id)  # fmt: skip
+        return True
 
     async def _finish(self, outcome: str) -> None:
         self.stats.outcome = outcome
@@ -423,9 +617,12 @@ class CallSession:
     async def _say(self, text: str) -> None:
         async with self._speak_lock:
             await self.t.notify("agent", text)
+            self._agent_text, self._overlap = text, []
             self._playback = asyncio.create_task(self._play(text))
             with contextlib.suppress(asyncio.CancelledError):
                 await self._playback
+            self._agent_until = time.monotonic()
+            self._settle_overlap()
 
     async def _play(self, text: str) -> None:
         frame = FRAME_BYTES_20MS[self.t.fmt]
@@ -452,5 +649,6 @@ class CallSession:
     async def _interrupt(self) -> None:
         if self._playback and not self._playback.done():
             self._playback.cancel()
+            self._playback = None  # silent from now on, even before the task has finished cancelling
             self.stats.barge_ins += 1
             await self.t.clear()
