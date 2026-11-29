@@ -190,9 +190,14 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
       ON CONFLICT(job_key) DO UPDATE SET state='waiting',run_at=excluded.run_at,call_id=excluded.call_id,last_result='manual_call',updated_at=excluded.updated_at`,
       key, call.issue_id, 'dispatch', 'waiting', now + 120000, 0, call.id, 'manual_call', now, now);
   }
+  async function wakeWorker(handle) {
+    await run(`UPDATE poppy_automation_jobs SET run_at=?,updated_at=?
+      WHERE state='pending' AND last_result IN ('offline','not_opted_in','no_worker_route','push_failed')
+      AND issue_id IN (SELECT id FROM poppy_issues WHERE worker_handle=? AND state<>'done')`, clock(), clock(), handle);
+  }
   const timer = intervalMs > 0 ? setInterval(() => void tick().catch((error) => console.error('Poppy automation tick failed:', error.message)), intervalMs) : null;
   timer?.unref?.();
-  return { enqueue, tick, onCallResult, attachManualCall, async jobs(ownerId) {
+  return { enqueue, tick, onCallResult, attachManualCall, wakeWorker, async jobs(ownerId) {
     return all(`SELECT j.job_key,j.issue_id,j.kind,j.state,j.run_at,j.attempts,j.last_result
       FROM poppy_automation_jobs j JOIN poppy_issues i ON i.id=j.issue_id WHERE i.owner_id=? ORDER BY j.run_at LIMIT 100`, ownerId);
   }, stop() { if (timer) clearInterval(timer); } };

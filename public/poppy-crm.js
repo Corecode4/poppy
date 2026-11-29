@@ -92,6 +92,56 @@ document.addEventListener('click', event => {
   $(field + 'When').value = localInput(field === 'follow' ? issue.nextFollowupAt : issue.taskScheduledAt);
   $(field + 'Dialog').showModal();
 });
+function openInvite() {
+  const select = $('inviteRoute');
+  select.replaceChildren();
+  for (const role of roles) {
+    const route = snapshot.routes.find(item => item.role === role);
+    const slot = !route ? 'primary' : route.backupHandle ? '' : 'backup';
+    if (slot) select.add(new Option(role + (slot === 'backup' ? ' · backup' : ''), role + '|' + slot));
+  }
+  $('createWorkerInvite').hidden = false;
+  $('createWorkerInvite').disabled = !select.length;
+  $('copyWorkerInvite').hidden = true;
+  $('inviteLinkField').hidden = true;
+  $('workerInviteLink').value = '';
+  $('inviteHint').textContent = select.length ? '' : 'All route slots are filled. Use Edit routing to change an assignment.';
+  select.disabled = false;
+  $('inviteDialog').showModal();
+}
+$('openWorkerInvite').onclick = openInvite;
+document.querySelector('[data-invite-worker]').onclick = openInvite;
+$('inviteForm').onsubmit = async event => {
+  event.preventDefault();
+  const [role,slot] = $('inviteRoute').value.split('|');
+  if (!role) return;
+  $('createWorkerInvite').disabled = true;
+  try {
+    const response = await fetch('/api/auth/invites', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({role,slot})});
+    const invite = await response.json();
+    if (!response.ok) throw new Error(invite.error || 'Could not create the invitation.');
+    const link = new URL('/poppy-staff.html',window.location.origin);
+    link.hash = new URLSearchParams({invite:invite.code,role:invite.role}).toString();
+    $('workerInviteLink').value = link.href;
+    $('inviteLinkField').hidden = false;
+    $('inviteHint').textContent = 'This link works once and expires in 7 days.';
+    $('createWorkerInvite').hidden = true;
+    $('copyWorkerInvite').hidden = false;
+    $('inviteRoute').disabled = true;
+    $('copyWorkerInvite').focus();
+  } catch (error) { $('inviteHint').textContent = error.message; }
+  finally { $('createWorkerInvite').disabled = false; }
+};
+$('copyWorkerInvite').onclick = async () => {
+  const field = $('workerInviteLink');
+  try {
+    await navigator.clipboard.writeText(field.value);
+    $('inviteHint').textContent = 'Link copied. Send it privately to the worker.';
+  } catch {
+    field.focus(); field.select();
+    $('inviteHint').textContent = 'Copy the selected link and share it privately.';
+  }
+};
 $('routeEditor').onsubmit = async event => {
   event.preventDefault();
   try {

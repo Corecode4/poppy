@@ -1,6 +1,7 @@
 package app.poppy.ops;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -18,6 +19,14 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
+import org.json.JSONObject;
+
 import androidx.browser.customtabs.CustomTabsClient;
 import androidx.browser.customtabs.CustomTabsServiceConnection;
 import androidx.browser.customtabs.CustomTabsSession;
@@ -31,6 +40,9 @@ public class Home extends Activity {
 
     private TextView status;
     private CustomTabsServiceConnection browserConnection;
+    private boolean checkingUpdate;
+    private long lastUpdateCheck;
+    private int offeredVersion;
 
     @Override
     protected void onCreate(Bundle savedState) {
@@ -70,6 +82,59 @@ public class Home extends Activity {
             if ("app.poppy.ops.OPEN_GUEST".equals(action)) open("/");
             else if ("app.poppy.ops.OPEN_WORKER".equals(action)) open("/poppy-staff.html");
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (checkingUpdate || (lastUpdateCheck != 0 && now - lastUpdateCheck < 15 * 60_000)) return;
+        lastUpdateCheck = now;
+        checkingUpdate = true;
+        new Thread(this::checkForUpdate, "Poppy update check").start();
+    }
+
+    private void checkForUpdate() {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(BuildConfig.ORIGIN + "/android/update.json").openConnection();
+            connection.setConnectTimeout(4500);
+            connection.setReadTimeout(6500);
+            connection.setInstanceFollowRedirects(false);
+            connection.setUseCaches(false);
+            if (connection.getResponseCode() != 200) return;
+            JSONObject release;
+            try (InputStream in = connection.getInputStream();
+                 ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
+                byte[] bytes = new byte[1024];
+                for (int length; (length = in.read(bytes)) != -1;) {
+                    if (buffer.size() + length > 4096) return;
+                    buffer.write(bytes, 0, length);
+                }
+                release = new JSONObject(new String(buffer.toByteArray(), StandardCharsets.UTF_8));
+            }
+            int version = release.getInt("versionCode");
+            if (version <= BuildConfig.VERSION_CODE ||
+                    !release.getString("sha256").matches("[a-f0-9]{64}")) return;
+            runOnUiThread(() -> offerUpdate(version));
+        } catch (Exception unavailable) {
+            // Server or network downtime must not block guest support.
+        } finally {
+            if (connection != null) connection.disconnect();
+            runOnUiThread(() -> checkingUpdate = false);
+        }
+    }
+
+    private void offerUpdate(int version) {
+        if (isFinishing() || isDestroyed() || offeredVersion >= version) return;
+        offeredVersion = version;
+        Uri packageUrl = Uri.parse(BuildConfig.ORIGIN + "/android/releases/poppy-1.0." + version + ".apk");
+        new AlertDialog.Builder(this)
+                .setTitle("Poppy update available")
+                .setMessage("Poppy 1.0." + version + " is ready. Download it, then confirm the update in Android.")
+                .setPositiveButton("Get update", (dialog, which) -> openBrowser(packageUrl))
+                .setNegativeButton("Later", null)
+                .show();
     }
 
     @SuppressWarnings("deprecation")

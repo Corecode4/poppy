@@ -7,6 +7,8 @@ const ROLE_NAMES = ["Heating & HVAC", "Plumbing", "Electrical", "Field operation
 let toastTimer;
 const alertedCalls = new Set();
 let askedForVisit = false;
+const invite = new URLSearchParams(location.hash.slice(1));
+const joinedInvite = /^[A-Za-z0-9_-]{32}$/.test(invite.get("invite") || "");
 const recognition = $("voiceLanguage");
 try { recognition.value = localStorage.getItem("poppy_recognition") || "en"; } catch {}
 recognition.onchange = () => { try { localStorage.setItem("poppy_recognition", recognition.value); } catch {} };
@@ -51,9 +53,9 @@ async function refresh({ notify = false } = {}) {
   state.snapshot = next; render();
 }
 async function enableClosedAppCalls() {
-  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) throw new Error("This browser cannot receive closed-app alerts.");
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) throw new Error("Open the worker link in Chrome to turn on call alerts.");
   const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
-  if (permission !== "granted") throw new Error("Allow Poppy notifications to receive closed-app calls.");
+  if (permission !== "granted") throw new Error("Allow Poppy notifications in Chrome, then tap Enable calls again.");
   const config = await api("/push/config");
   if (!config.enabled) throw new Error("Closed-app calls are not configured on this Poppy server.");
   await navigator.serviceWorker.register("/poppy-sw.js", { scope: "/" });
@@ -93,13 +95,21 @@ async function bootSignedIn(user) {
 }
 async function init() {
   state.authConfig = await api("/auth/config").catch(() => ({ production: false }));
-  try { const result = await api("/auth/me"); if (result.user) return await bootSignedIn(result.user); } catch {}
+  if (!joinedInvite) try { const result = await api("/auth/me"); if (result.user) return await bootSignedIn(result.user); } catch {}
   $("authView").hidden = false; $("connection").innerHTML = "<i></i> Sign in for voice";
   $("emailForm").hidden = Boolean(state.authConfig.production);
   $("passwordForm").hidden = !state.authConfig.production || !state.authConfig.officeReady;
   $("registerForm").hidden = !state.authConfig.production || !state.authConfig.officeReady;
   $("setupForm").hidden = !state.authConfig.production || state.authConfig.officeReady;
   if (state.authConfig.officeEmail) $("setupEmail").value = state.authConfig.officeEmail;
+  if (joinedInvite && state.authConfig.officeReady) {
+    $("registerForm").hidden = false;
+    $("passwordForm").hidden = true;
+    $("joinHelp").hidden = false;
+    $("joinTitle").textContent = "Join Poppy as a worker";
+    $("inviteCode").value = invite.get("invite");
+    $("inviteCodeField").hidden = true;
+  }
 }
 function connectCalls() {
   if (state.transport) return;
@@ -202,7 +212,43 @@ $("emailForm").onsubmit = async (event) => { event.preventDefault(); try { const
 $("codeForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/email/verify", { email: $("email").value, code: $("code").value, handle: $("handle").value || undefined }); if (result.needsHandle) return toast("Enter a username for this new Poppy account."); await bootSignedIn(result.user); } catch (error) { toast(error.message); } };
 $("passwordForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/password", { email: $("loginEmail").value, password: $("loginPassword").value }); await bootSignedIn(result.user); } catch (error) { toast(error.message); } };
 $("setupForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/setup", { email: $("setupEmail").value, handle: $("setupHandle").value, password: $("setupPassword").value, setupToken: $("setupToken").value }); await bootSignedIn(result.user); } catch (error) { toast(error.message); } };
-$("registerForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/register", { email: $("registerEmail").value, handle: $("registerHandle").value, password: $("registerPassword").value, inviteCode: $("inviteCode").value }); await bootSignedIn(result.user); } catch (error) { toast(error.message); } };
+$("registerEmail").oninput = () => {
+  const handle = $("registerHandle");
+  if (handle.dataset.edited) return;
+  const suggested = $("registerEmail").value.split("@")[0].toLowerCase().replace(/[^a-z0-9_]/g,"_").slice(0,24);
+  handle.value = suggested.length >= 3 ? suggested : "";
+};
+$("registerHandle").oninput = () => { $("registerHandle").dataset.edited = "true"; };
+$("registerForm").onsubmit = async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    const result = await api("/auth/register", { email: $("registerEmail").value, handle: $("registerHandle").value,
+      password: $("registerPassword").value, inviteCode: $("inviteCode").value });
+    if (joinedInvite) history.replaceState(null, "", location.pathname);
+    $("registerForm").reset();
+    await bootSignedIn(result.user);
+    if (result.role) {
+      $("joinCalls").hidden = false;
+      $("joinCallStatus").textContent = "You joined as @" + result.user.handle + " for " + result.role + ". Allow notifications to receive tasks.";
+    }
+  } catch (error) { toast(error.message); }
+  finally { button.disabled = false; }
+};
+$("activateWorkerCalls").onclick = async () => {
+  const button = $("activateWorkerCalls");
+  button.disabled = true;
+  try {
+    await enableClosedAppCalls();
+    await api("/settings", {allowAI:true}, "PATCH");
+    $("allowAI").checked = true;
+    $("joinCallStatus").textContent = "Calls are enabled on this device.";
+    button.hidden = true;
+  } catch (error) {
+    $("joinCallStatus").textContent = error.message;
+  } finally { button.disabled = false; }
+};
 $("talkButton").onclick = async () => { if (state.voiceBusy) return; if (!state.voiceEnabled) return toast("Sign in and connect Gradium to use live voice."); state.voiceBusy = true; $("voiceTitle").textContent = "Listening with Gradium…"; document.querySelector(".voice-card").classList.add("listening"); $("stopVoice").hidden = false; try { const text = await window.GradiumVoice.listen({ language: recognitionLanguage(), onPartial: (partial) => $("transcript").textContent = partial }); if (text) await voiceTurn(text); else $("voiceTitle").textContent = "I didn’t catch that. Try again."; } catch (error) { toast(error.message); $("voiceTitle").textContent = "Tap to try again"; } finally { state.voiceBusy = false; $("stopVoice").hidden = true; document.querySelector(".voice-card").classList.remove("listening"); } };
 $("stopVoice").onclick = () => window.GradiumVoice.stopListening();
 $("speakReply").onclick = () => { if (state.lastReply) void window.GradiumVoice.speak(state.lastReply, { language: "en" }); };

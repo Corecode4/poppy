@@ -112,6 +112,7 @@ export async function createCalls(db, auth, push = null) {
     try {
       const allow = req.body?.allowAI === true;
       await run('UPDATE users SET allow_ai=? WHERE id=?', allow ? 1 : 0, req.user.id);
+      if (allow) await automation?.wakeWorker(req.user.handle);
       res.json({ allowAI: allow });
     } catch (error) { next(error); }
   });

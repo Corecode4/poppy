@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
 
-const ROLES = ["Heating & HVAC", "Plumbing", "Electrical", "Field operations"];
+export const ROLES = ["Heating & HVAC", "Plumbing", "Electrical", "Field operations"];
 const CODE = /^[A-Z]{2,5}-\d{2,6}$/;
 const HANDLE = /^[a-z0-9_]{3,24}$/;
 
