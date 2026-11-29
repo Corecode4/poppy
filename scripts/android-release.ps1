@@ -1,7 +1,8 @@
 param(
   [Parameter(Mandatory)][int]$Version,
   [Parameter(Mandatory)][string]$Origin,
-  [Parameter(Mandatory)][string]$Gradle
+  [Parameter(Mandatory)][string]$Gradle,
+  [string]$OutputDirectory
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot
@@ -20,6 +21,13 @@ try {
   if (!$fingerprint) { throw 'Missing signing fingerprint' }
   $identity = ($fingerprint.ToUpper() -replace '(..)(?!$)', '$1:')
   $links = @(@{relation=@('delegate_permission/common.handle_all_urls');target=@{namespace='android_app';package_name='app.poppy.ops';sha256_cert_fingerprints=@($identity)}})
+  if ($OutputDirectory) {
+    New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
+    $destination = Join-Path $OutputDirectory "Poppy-1.0.$Version.apk"
+    Copy-Item -LiteralPath $apk -Destination $destination -Force
+    Write-Output $destination
+    return
+  }
   $assets = Join-Path $project public
   New-Item -ItemType Directory -Force "$assets/android","$assets/.well-known" | Out-Null
   Copy-Item $apk "$assets/android/poppy.apk" -Force

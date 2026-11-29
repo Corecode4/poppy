@@ -10,6 +10,10 @@ android {
         versionName '1.0.' + versionCode
         def origin = providers.gradleProperty('poppyOrigin').getOrElse('https://poppy-property-ops.vercel.app')
         if (!(origin ==~ /https:\/\/[a-z0-9.-]+/)) throw new GradleException('Expected HTTPS Poppy origin')
+        resValue 'string', 'asset_statements', groovy.json.JsonOutput.toJson([[
+            relation: ['delegate_permission/common.handle_all_urls'],
+            target: [namespace: 'web', site: origin]
+        ]]).replace('"', '\\"')
         buildConfigField 'String', 'ORIGIN', '"' + origin + '"'
     }
     buildFeatures { buildConfig true }
