@@ -17,6 +17,15 @@ export function createVoiceTurnHandler(pg: PostgresExecutor, foundation: Platfor
     const key = 'voice:' + session.sessionId + ':' + createHash('sha256').update(turnId).digest('hex').slice(0, 32);
     const provider = foundation.adapters.gemini;
     if (provider.getHealth().status === 'live' && !foundation.killSwitches.getState().ai) {
+      // A call and a conversation have separate database records. Reuse the call ID
+      // as the stable conversation ID so later turns and concurrent retries share it.
+      await pg.asActor(actor.userId, async tx => {
+        await tx.query(
+          `INSERT INTO public.conversations (id, organization_id, complaint_id, participant_user_id, channel, language)
+           VALUES ($1, $2, $3, $4, 'in_app_voice', $5) ON CONFLICT (id) DO NOTHING`,
+          [session.sessionId, actor.organizationId, call.complaint_id, actor.userId, language]
+        );
+      });
       const result = await runMasterAgent({ executor: pg, foundation, modelClient: provider.createModelClient(), actorUserId: actor.userId,
         organizationId: actor.organizationId, userMessage: text, language, complaintId: call.complaint_id,
         conversationId: session.sessionId, idempotencyKey: key });
