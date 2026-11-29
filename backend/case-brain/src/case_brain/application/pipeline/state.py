@@ -18,6 +18,7 @@ class GuestCase:
     memory: Memory
     chain: list[dict]
     budget_eur: float | None = None
+    channel: str = "chat"  # "voice": spoken on a call that already greeted the guest
     now: datetime | None = None
     # triage
     category: Category | None = None
@@ -26,8 +27,10 @@ class GuestCase:
     priority: str = ""
     priority_reason: str = ""
     guest_open_cases: list[dict] = field(default_factory=list)
+    turn_kind: str = "new_problem"  # domain.conversation.TurnKind
     # case manager
     case_id: str = ""
+    followup: bool = False  # the message continues an open case (same conversation)
     precedents: list[dict] = field(default_factory=list)
     money_total: float = 0.0
     money_left: float = 0.0

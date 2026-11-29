@@ -13,7 +13,7 @@ It is a Python service in `backend/case-brain`, next to the Poppy API (`backend/
   every proposal against the playbook, the budget and the evidence before anything happens.
 - **Everything is an event.** Each step appends to an event log; cases, tickets, the decision tree and the knowledge
   graph are built from it. Any run can be replayed and traced.
-- **Runs without keys.** Every model step has a deterministic fallback, so the service, its 72 tests and the
+- **Runs without keys.** Every model step has a deterministic fallback, so the service, its 89 tests and the
   offline evaluation work with no API keys and no containers.
 
 Further reading: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (layers, layout, design choices),
@@ -30,7 +30,7 @@ Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), and the Arbio data 
 cd backend/case-brain
 make setup                      # uv sync
 make env                        # .env from the example; all keys are optional
-make test                       # 72 tests, no keys, no containers
+make test                       # 89 tests, no keys, no containers
 make run                        # API and dashboard on http://localhost:8000 (in-memory graph, no models)
 make dev                        # same with hot reload and the keys from .env (needs Neo4j, or GRAPH_ENABLED=0)
 ```
@@ -48,6 +48,8 @@ make down
 | ---------------------------- | ----------------------------------------------------------- |
 | http://localhost:8000        | dashboard: scenarios, chat, decision tree, knowledge graph  |
 | http://localhost:8000/tickets | ticket board                                               |
+| http://localhost:8000/guest   | guest mode: speech-to-text → brain → text-to-speech, timed  |
+| http://localhost:8000/voice   | softphone (live call); channels in docs/CHANNELS.md         |
 | http://localhost:8000/trace  | decision trace of one run                                   |
 | http://localhost:8000/docs   | interactive API (OpenAPI)                                   |
 | http://localhost:6006        | Arize Phoenix traces                                        |
@@ -102,6 +104,10 @@ message (+ photo) → intake → vision agent → classifier → triage agent �
 8. **Reply**: the writer drafts; code checks every time, amount and promise against the facts; the reviewer agent
    rewrites unsupported claims; a template is the fallback; a filter stops contact data and codes.
 
+A case is the guest's conversation until an operator archives it. Status questions and goodbyes on an open case are
+answered from the case in about 2 s without a new plan; corrections and requests run the pipeline, and actions the
+case already has are not repeated. Details: `docs/AGENTIC_SYSTEM.md`, "Conversations".
+
 Operator questions go straight to the investigator and open no case. A vendor drop-out releases the money, books a
 replacement (never the same vendor again), tells the supervisor and updates the guest.
 
@@ -149,7 +155,7 @@ prune and restore nodes from the dashboard.
 
 | Command             | What                                                                          |
 | ------------------- | ----------------------------------------------------------------------------- |
-| `make test`         | 72 tests: domain rules, pipeline end to end, API, layer rules (no keys)       |
+| `make test`         | 89 tests: domain rules, pipeline end to end, API, layer rules (no keys)       |
 | `make bench`        | live latency, throughput and cost per reasoning profile (`PROFILES=`, `REPEAT=`) |
 | `make lint`         | ruff check and format check                                                   |
 | `make eval-offline` | 12 golden scenarios on the deterministic path (score 0.917 today)             |

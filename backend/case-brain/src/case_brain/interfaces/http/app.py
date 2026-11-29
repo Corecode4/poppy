@@ -34,6 +34,7 @@ from case_brain.interfaces.http.routers import (
     scenarios,
     system,
     versions,
+    voice,
 )
 from case_brain.interfaces.http.routers import graph as graph_routes
 
@@ -49,6 +50,7 @@ async def lifespan(app: FastAPI):
     graph().gv = store.active_version()["id"]
     app.state.brain = Brain(store)
     asyncio.get_running_loop().run_in_executor(None, classifier.warm_up)  # Jev connection ready before message one
+    voice.setup(app)
     app.state.eval_task = None
     app.state.eval_last = None
     cycle = asyncio.create_task(_janitor_cycle(app))
@@ -77,11 +79,26 @@ def create_app() -> FastAPI:
             CORSMiddleware,
             allow_origins=list(SETTINGS.cors_origins),
             allow_methods=["GET", "POST", "PUT", "DELETE"],
-            allow_headers=["Content-Type"],
+            allow_headers=["Content-Type", "Authorization"],
+            # the guest page reads the speech step timings from these response headers
+            expose_headers=["x-tts-ms", "x-tts-first-audio-ms", "x-audio-ms"],
         )
     app.mount("/static", StaticFiles(directory=pages.STATIC), name="static")
     app.middleware("http")(wide_event)
-    for module in (messages, photos, metrics, cases, events, graph_routes, scenarios, evals, versions, system, pages):
+    for module in (
+        messages,
+        photos,
+        metrics,
+        cases,
+        events,
+        graph_routes,
+        scenarios,
+        evals,
+        versions,
+        system,
+        voice,
+        pages,
+    ):
         app.include_router(module.router)
     return app
 

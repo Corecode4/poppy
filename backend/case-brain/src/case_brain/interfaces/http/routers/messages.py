@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from case_brain.application.pipeline import DISRUPTION_WORDS
 from case_brain.application.pipeline.photo import Photo
+from case_brain.application.timings import brain_timings
 from case_brain.interfaces.http.routers.photos import photo_bytes
 from case_brain.interfaces.http.schemas import (
     Ask,
@@ -19,11 +20,20 @@ async def ask(body: Ask, request: Request) -> dict:
         raise HTTPException(422, "a guest message needs a reservation_id")
     if body.photo and body.role != "guest":
         raise HTTPException(422, "only a guest message can carry a photo")
+    store = request.app.state.store
+    if body.run_id and store.list(run_id=body.run_id):
+        raise HTTPException(409, "run_id already used")
     photo = Photo(photo_bytes(body.photo), body.photo.mime) if body.photo else None
     result = await request.app.state.brain.handle(
-        body.text, body.reservation_id, body.role, body.budget_eur, photo=photo
+        body.text,
+        body.reservation_id,
+        body.role,
+        body.budget_eur,
+        photo=photo,
+        run_id=body.run_id,
+        channel=body.channel,
     )
-    return result.__dict__
+    return result.__dict__ | {"timings": brain_timings(store.list(run_id=result.run_id))}
 
 
 @router.post("/api/jobs/{job_id}/disruption")

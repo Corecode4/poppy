@@ -89,6 +89,12 @@ TEMPLATES = {
     "it": "Grazie {name}, ce ne stiamo occupando. {what} Ti aggiorniamo entro {when}.",
     "fr": "Merci {name}, nous nous en occupons. {what} Nous vous tenons au courant d'ici {when}.",
 }
+FOLLOWUP = {
+    "en": "{what} We'll update you by {when}.",
+    "de": "{what} Wir melden uns bis {when}.",
+    "it": "{what} Ti aggiorniamo entro {when}.",
+    "fr": "{what} Nous vous tenons au courant d'ici {when}.",
+}
 WHAT = {
     "create_job": {
         "en": "A technician request is open.",
@@ -105,7 +111,9 @@ WHAT = {
 }
 
 
-def fallback_reply(lang: str, name: str, executed: list[str], when: str) -> str:
+def fallback_reply(lang: str, name: str, executed: list[str], when: str, *, first: bool = True) -> str:
+    """The safe reply when no model writes one. Later turns of a conversation do not greet again."""
     lang = lang if lang in TEMPLATES else "en"
     what = " ".join(WHAT[s][lang] for s in executed if s in WHAT)
-    return TEMPLATES[lang].format(name=name or "", what=what, when=when).replace("  ", " ")
+    text = (TEMPLATES if first else FOLLOWUP)[lang].format(name=name or "", what=what, when=when)
+    return text.replace("  ", " ").strip()

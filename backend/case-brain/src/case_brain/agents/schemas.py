@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from case_brain.domain.conversation import TurnKind
+
 CaseTypeName = Literal[
     "heating_hot_water",
     "access",
@@ -30,6 +32,12 @@ class Triage(BaseModel):
     vulnerable_guest: bool = Field(description="child, baby, illness, elderly or similar mentioned")
     language: str = Field(description="ISO code of the guest's language")
     facts: list[ExtractedFact] = Field(default_factory=list)
+    turn_kind: TurnKind = Field(
+        default="new_problem",
+        description="new_problem (first message or an unrelated issue), more_details, correction (the guest "
+        "corrects something we got wrong), status_question (when, ETA, any news), request (asks us to do "
+        "something new), closing (thanks, ok, bye)",
+    )
     continues_case_id: str | None = Field(
         default=None,
         description="id of the guest's open case this message asks about or adds to (same problem, its "

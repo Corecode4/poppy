@@ -142,6 +142,35 @@ A guest photo goes through the same evidence path as text, with one model step i
 Without a model (no `GEMINI_API_KEY`, `USE_LLM=0` or a run limit hit) the photo is stored and attached and
 `photo.unread` says a person has to look at it.
 
+## Conversations
+
+One case is one conversation, on chat or on a call, from the guest's first message until an operator archives the
+case. Resolving a case does not end it: if the guest writes again, the message continues the case and puts it back
+in progress. After `archive`, the next message opens a new case.
+
+Every follow-up gets a turn kind from the triage agent (`domain/conversation.py`; keywords when no model runs):
+
+| Turn kind         | Example                                     | What runs                                               |
+| ----------------- | ------------------------------------------- | ------------------------------------------------------- |
+| `status_question` | "When does the technician come?"            | reply from the case (jobs, arrival, next update), ~2 s  |
+| `closing`         | "Thanks, bye"                               | reply from the case, ~2 s                               |
+| `correction`      | "It's the bathroom, not the bedroom"        | full pipeline; the team is alerted again                |
+| `request`         | "Call me", "can someone come after 18:00"   | full pipeline; the team is always alerted               |
+| `more_details`    | "The kitchen tap is lukewarm too"           | full pipeline                                           |
+
+A message that asks for an action (call me, send, cancel, refund) is a request whatever the model called it, so a
+promise never comes from the reply writer alone. Steps that change the world happen once per case: safety advice,
+alerts and jobs are recorded as `step.skipped` when the case already has them, and a problem gets one live job per
+case (a job a vendor dropped no longer counts). The planner is told what is already done.
+
+The writer greets only on the first turn of a chat; on a call (`channel: "voice"`) the call opening has already
+greeted, so it never does. Later turns answer the latest message first in one to three spoken sentences and do not
+repeat the safety advice, the technician or the update time unless something changed or the guest asks.
+
+Replayed live (balanced), the five turns of a reported call: the first message 11 s, the correction 10 s with no
+second job, the ETA question and the goodbye 2 s each, "call me" 12 s with the team alerted. Before, every turn took
+24 to 30 s, greeted the guest by name and repeated the safety advice.
+
 ## Models, latency and metrics
 
 ### Reasoning profiles

@@ -93,6 +93,10 @@ def case_action(case_id: str, body: CaseAction, request: Request) -> dict:
         )
     elif body.action == "resolve":
         put("case.resolved", f"Resolved by {body.by}" + (f": {body.note}" if body.note else ""), {"note": body.note})
+    elif body.action == "archive":
+        if view.status != "resolved":
+            raise HTTPException(409, "resolve the case before archiving it")
+        put("case.archived", f"Archived by {body.by}; the conversation is closed", {"note": body.note})
     elif body.action == "reopen":
         put("case.reopened", f"Reopened by {body.by}" + (f": {body.note}" if body.note else ""), {"note": body.note})
     else:

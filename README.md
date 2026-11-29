@@ -18,6 +18,7 @@ deploy/
   cloud/             cloud deployment (not set up yet)
 docs/
   POPPY_UI_ENDPOINTS.md   Poppy UI ↔ API contract and integration gaps
+  BRAIN_VOICE_UI_ENDPOINTS.md  case brain conversation, speech and call endpoints for UIs
 Makefile             build, test and run everything
 ```
 
@@ -51,6 +52,8 @@ make down
 | http://localhost:3100/poppy-staff.html | employee sign-in and staff app                       |
 | http://localhost:3100/poppy.html | office console (signed in)                                 |
 | http://localhost:8000/         | case brain dashboard                                         |
+| http://localhost:8000/guest    | guest mode: type or talk to the brain, every step timed      |
+| http://localhost:8000/voice    | softphone: live call to the guest line                       |
 | http://localhost:8000/docs     | case brain API (OpenAPI)                                     |
 | http://localhost:6006          | Phoenix traces (`make up` only)                              |
 | http://localhost:7474          | Neo4j browser (`make up` only)                               |
@@ -61,7 +64,7 @@ make down
 | ----------------- | -------------------------------------------------------------------------- |
 | `make setup`      | install dependencies of both backends and create the `.env` files          |
 | `make env`        | create `backend/poppy-api/.env` and `backend/case-brain/.env` from examples |
-| `make test`       | Node tests and the case brain's 72 tests                                   |
+| `make test`       | Node tests and the case brain's 89 tests                                   |
 | `make lint`       | ruff on the case brain, syntax check of the Node sources                   |
 | `make run`        | both backends side by side (`run-api`, `run-brain` start one)              |
 | `make build`      | build the Docker images `poppy-api:dev` and `poppy-case-brain:dev`         |

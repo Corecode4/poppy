@@ -17,8 +17,13 @@ All ports bind to 127.0.0.1.
 
 A web app on another origin must be listed in `CORS_ORIGINS` (comma separated, for example
 `CORS_ORIGINS=http://localhost:5173`). With the variable unset, no CORS headers are sent and browsers block
-cross-origin calls. Allowed methods are GET, POST, PUT and DELETE; the only allowed request header is
-`Content-Type`. The API uses no cookies and no credentials.
+cross-origin calls. Allowed methods are GET, POST, PUT and DELETE; allowed request headers are `Content-Type`
+and `Authorization`; the speech timing headers `x-tts-*` and `x-audio-ms` are exposed. The API uses no cookies.
+
+Conversation, speech and call endpoints for UIs (`/api/speech/*`, `/api/channels/*`, `/api/calls/outbound`, the
+`run_id` and `timings` of `/api/ask`) are documented in
+[`docs/BRAIN_VOICE_UI_ENDPOINTS.md`](../../../docs/BRAIN_VOICE_UI_ENDPOINTS.md) at the repository root; phone channels
+in [`CHANNELS.md`](CHANNELS.md).
 
 Other settings, all read from the environment or `backend/case-brain/.env`:
 
@@ -67,6 +72,7 @@ Other settings, all read from the environment or `backend/case-brain/.env`:
 | Ops questions            | `POST /api/ask` with `role: "operator"`                                                |
 | Ticket board             | `GET /api/tickets`, `POST /api/cases/{id}/action`, `POST /api/cases/{id}/budget`       |
 | Vendor drop-out          | `POST /api/jobs/{job_id}/disruption`                                                   |
+| Speech and calls         | `/api/speech/stt`, `/api/speech/tts`, `/api/channels/*`, `/api/calls/outbound` (see BRAIN_VOICE_UI_ENDPOINTS.md) |
 | Case detail              | `GET /api/cases`, `GET /api/cases/{id}/branches`, `/decisions`, `/evolution`           |
 | Knowledge graph          | `GET /api/graph`, `GET /api/graph/node/{id}`, `GET /api/graph/stats`                   |
 | Graph hygiene            | `/api/graph/tag`, `/prune`, `/restore`, `/candidates`, `/prune/auto`, `/janitor`       |
@@ -90,6 +96,8 @@ seconds with the LLM on); watch `/api/stream` to show progress meanwhile.
 | `reservation_id` | string or null            | required for `guest`; must match the reservation pattern |
 | `budget_eur`     | number or null            | 0 to 10000; sets the ticket budget when a case is opened |
 | `photo`          | object or null            | guest only: `{"mime": "image/jpeg"\|"image/png"\|"image/webp", "data_b64": "..."}`; at most 5 MB, bytes must match the type |
+| `run_id`         | string or null            | 12 hex; chosen by the client to follow `/api/stream?run_id=` live; reuse → 409 |
+| `channel`        | `"chat"` or `"voice"`     | default `"chat"`; `"voice"`: the reply is spoken on a call that already greeted the guest |
 
 ```json
 {
@@ -125,6 +133,9 @@ Response:
 `mode` is `case` (a case was opened or continued), `question` (an operator question, no case) or `fallback`
 (the LLM was off or a run limit tripped; the rule-based path answered). A follow-up from the same guest about the
 same problem continues the open case instead of opening a new one.
+
+The response also carries `timings`: `{total_ms, stages: [{stage, label, ms, model_ms, tools, events}]}`, where
+the brain spent its time, computed from the run's events.
 
 With a photo, the response also has `photo`: `{photo_id, meta, finding, related, note}`. `finding` is the vision
 agent's `PhotoFinding` (null when no model read it), `related` lists matching knowledge entries and earlier jobs in
@@ -169,13 +180,17 @@ Every case in the active graph version, as case views (see [Case view](#case-vie
 
 | Field    | Type                                         | Rules                                              |
 | -------- | -------------------------------------------- | -------------------------------------------------- |
-| `action` | `approve`, `resolve`, `reopen`, `wait_guest` | required                                           |
+| `action` | `approve`, `resolve`, `reopen`, `wait_guest`, `archive` | required                                |
 | `step`   | string or null                               | `approve` only; defaults to the first blocked step |
 | `note`   | string                                       | up to 300 chars                                    |
 | `by`     | person                                       | default `ops`                                      |
 
 `approve` runs a step the rules blocked (for example a job over budget) and records a decision with
 `ref_source: "human"`. Returns the updated case view. `409` if there is no blocked step to approve.
+
+A case is the guest's conversation until it is archived. A resolved case stays open: a new guest message continues
+it and puts it back in progress. `archive` (only on a resolved case, else `409`) ends the conversation; the guest's
+next message opens a new case.
 
 ### POST /api/cases/{case_id}/budget
 
@@ -271,13 +286,16 @@ Events of the active graph version, filtered by run or case (both optional, at m
 `refs` are graph node ids the event used. `payload._prev_seq` links an event to the one before it in the same run.
 The guest message (`message.received`) is logged before triage, so it has no `case_id`; fetch it by `run_id`.
 
-### GET /api/stream?after=0
+### GET /api/stream?after=0&run_id=
 
 Server-sent events. Each brain event arrives as `event: brain` with the event JSON as `data` and `seq` as `id`;
 `event: ping` every 15 seconds keeps the connection open. `after` replays events with a higher `seq` first; pass a
 large number to receive only new events. For a chat, start a run with `/api/ask`, then show events whose `run_id`
 matches. The first event of a new run is `message.received` (or `job.disrupted`), which tells you the run id
 before `/api/ask` returns.
+
+Simpler: choose a `run_id` (12 hex), open `/api/stream?run_id=<it>` (only that run's events, no replay of
+others), then call `/api/ask` with the same `run_id`.
 
 ### Event types
 
@@ -317,7 +335,9 @@ before `/api/ask` returns.
 | `photo.attached`, `photo.matched`                                                 | vision_agent             | photo linked to the case; knowledge entries and jobs it relates to      |
 | `run.completed`                                                                   | brain                    | `duration_ms`, `trace_id`, `mode`                                       |
 | `guardrail.tripped`                                                               | brain                    | a run limit (time, tokens, cost, tool calls) was hit                    |
-| `human.approved`, `case.resolved`, `case.reopened`, `case.waiting`, `case.closed` | human                    | ticket actions                                                          |
+| `human.approved`, `case.resolved`, `case.reopened`, `case.waiting`, `case.archived` | human                  | ticket actions; `case.archived` ends the conversation                   |
+| `conversation.turn`                                                               | case_manager             | a status question or closing remark answered from the case, no new plan |
+| `step.skipped`                                                                    | guards                   | a planned step the case already has (safety advice, a live job)         |
 | `graph.tagged`, `graph.pruned`, `graph.restored`                                  | human or janitor         | graph hygiene                                                           |
 | `janitor.started`, `janitor.completed`                                            | janitor                  | a hygiene cycle                                                         |
 | `memory.compacted`                                                                | memory                   | old chat lines summarised                                               |
@@ -512,4 +532,5 @@ Returned by `/api/cases` and the case write routes.
 ## Pages served by the brain
 
 `/` dashboard (chat, scenarios, decision tree, case map, graph versions), `/tickets` board, `/trace?run=<id>`
-decision trace of one run, `/static/*` assets.
+decision trace of one run, `/guest` guest mode (speech in, brain, speech out, every step timed), `/voice` softphone,
+`/static/*` assets.

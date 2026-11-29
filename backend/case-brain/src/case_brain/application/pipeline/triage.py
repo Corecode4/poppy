@@ -17,6 +17,7 @@ from case_brain.application import memory
 from case_brain.application.pipeline.context import RunContext
 from case_brain.application.pipeline.state import GuestCase
 from case_brain.config import SETTINGS
+from case_brain.domain import conversation
 from case_brain.domain.priority import decide_priority
 from case_brain.infrastructure.observability import tracing
 
@@ -71,6 +72,8 @@ async def triage(ctx: RunContext, case: GuestCase, open_cases: list[dict]) -> No
         result = parse(Triage, raw)
     case.triage = result
     case.case_type = result.case_type if result else cat.case_type
+    if case.guest_open_cases:
+        case.turn_kind = conversation.settle_turn_kind(result.turn_kind if result else "", case.text)
     case.priority, case.priority_reason = decide_priority(
         case.case_type,
         case.text,

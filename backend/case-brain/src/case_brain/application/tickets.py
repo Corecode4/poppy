@@ -44,7 +44,7 @@ def board(store: EventStore, now: datetime | None = None, include_pruned: bool =
         opened, last = _t(v.opened_at), _t(v.last_event_at)
         sla_min = sla.get(v.priority or "P4", 1440) or rails.tickets.first_reply_target_minutes
         due = opened.timestamp() + sla_min * 60 if opened else None
-        resolved = v.status == "resolved"
+        resolved = v.status in ("resolved", "archived")
         idle = _mins(last, now)
         stuck = (not resolved) and v.pending != "waiting_guest" and (idle or 0) >= rails.tickets.stuck_after_minutes
         state = "resolved" if resolved else "stuck" if stuck else (v.pending or "active")

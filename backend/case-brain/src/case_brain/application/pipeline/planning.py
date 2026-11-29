@@ -23,7 +23,9 @@ async def plan(ctx: RunContext, case: GuestCase) -> None:
     if ctx.may_call("planner_agent"):
         ctx.emit("agent.started", "planner_agent", f"Planner picks from {len(steps)} allowed steps", {"allowed": steps})
         with tracing.stage("plan"):
-            raw = await ctx.agents.run("planner_agent", _prompt(case, steps), ctx.on_agent_event(), ctx.budget)
+            raw = await ctx.agents.run(
+                "planner_agent", _prompt(case, steps, _done_on_case(ctx, case)), ctx.on_agent_event(), ctx.budget
+            )
         result = parse(Plan, raw)
         if result:  # job category is set by code only (lock detector, case type); drop what the model wrote
             result = result.model_copy(
@@ -33,11 +35,32 @@ async def plan(ctx: RunContext, case: GuestCase) -> None:
     job_team = playbook()["case_types"][case.case_type]["job_team"]
     result = with_required_steps(result, case.case_type, job_team, ctx.emit)
     result = with_lock_job(result, case.lock_alerts, case.evidence_index, ctx.emit)
+    result = with_team_for_request(result, case, steps, ctx.emit)
     ctx.emit("agent.output", agent_actor("planner_agent"), result.summary[:200], {"plan": result.model_dump()})
     case.plan = result
 
 
-def _prompt(case: GuestCase, steps: list[str]) -> str:
+def _done_on_case(ctx: RunContext, case: GuestCase) -> list[str]:
+    if not case.followup:
+        return []
+    events = ctx.store.list(case_id=case.case_id)
+    return sorted({str(e.payload.get("step")) for e in events if e.type == "step.executed"})
+
+
+def with_team_for_request(plan: Plan, case: GuestCase, allowed: list[str], emit: Emit) -> Plan:
+    """A guest asking for something new (a call back, a time) on an open case: the team always gets it."""
+    if not (case.followup and case.turn_kind == "request") or "notify_team" not in allowed:
+        return plan
+    if any(s.step == "notify_team" for s in plan.steps):
+        return plan
+    step = PlannedStep(step="notify_team", why="The guest asked for something new on the open case")
+    rest = [s for s in plan.steps if s.step != "reply_guest"]
+    tail = [s for s in plan.steps if s.step == "reply_guest"]
+    emit("plan.amended", "guards", "Added notify_team: the guest made a new request", {"added": ["notify_team"]})
+    return plan.model_copy(update={"steps": [*rest, step, *tail]})
+
+
+def _prompt(case: GuestCase, steps: list[str], done: list[str] | None = None) -> str:
     _, options = vendors.search(
         case.case_type, case.city, snapshot_now(), priority=case.priority, budget_left=case.money_left
     )
@@ -46,7 +69,13 @@ def _prompt(case: GuestCase, steps: list[str]) -> str:
     return (
         f"Case type: {case.case_type}, priority {case.priority}, scope "
         f"{'building incident' if case.incident_cases else 'unit'}.\nAllowed steps: {steps}\n"
-        f"Required steps: {required_steps(case.case_type)}\n"
+        + (
+            f"This message continues the open case ({case.turn_kind.replace('_', ' ')}). Already done on it: "
+            f"{done or 'nothing'}; do not repeat those, plan only what this message adds.\n"
+            if case.followup
+            else ""
+        )
+        + f"Required steps: {required_steps(case.case_type)}\n"
         f"Teams: {[t['name'] for t in pack().teams()]}\nFindings: {case.findings}\n"
         f"Evidence ids (cite in refs):\n"
         + "\n".join(f"- {k}: {v}" for k, v in list(case.evidence_index.items())[:24])

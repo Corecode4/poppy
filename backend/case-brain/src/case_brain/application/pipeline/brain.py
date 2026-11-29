@@ -24,7 +24,7 @@ from case_brain.application.pipeline.question import answer_question
 from case_brain.application.pipeline.reply import ReplyBrief, write_reply
 from case_brain.application.pipeline.state import GuestCase
 from case_brain.config import SETTINGS
-from case_brain.domain import vendors
+from case_brain.domain import conversation, vendors
 from case_brain.domain.case import current
 from case_brain.domain.guardrails import RunBudget, scaled
 from case_brain.domain.schedule import next_update, when_text
@@ -42,11 +42,13 @@ class Brain:
         self.record_graph = record_graph  # False for golden evals: they read the graph but never write to it
 
     def open_cases(self) -> list[dict]:
+        """Cases whose conversation is still open. A resolved case stays open (the guest may come back to it and
+        a new message reopens it); only an archived case ends the conversation."""
         out: dict[str, dict] = {}
         for ev in self.store.list():
             if ev.type == "case.opened":
                 out[ev.case_id] = {"case_id": ev.case_id, "opened_at": ev.at, **ev.payload}
-            elif ev.type in ("case.closed", "case.resolved"):
+            elif ev.type in ("case.closed", "case.archived"):
                 out.pop(ev.case_id, None)
         return list(out.values())
 
@@ -58,17 +60,24 @@ class Brain:
         role: str,
         budget_eur: float | None = None,
         photo: Photo | None = None,
+        run_id: str | None = None,
+        channel: str = "chat",
     ) -> RunResult:
         """A guest message (opens or continues a case) or an operator question (answered, no case).
 
-        `photo` is an already validated guest photo; it is read before the message is classified."""
+        `photo` is an already validated guest photo; it is read before the message is classified.
+        `run_id` lets a caller pick the id up front so it can follow the run's events live. `channel` is "voice"
+        when the reply is spoken on a call that has already greeted the guest."""
         if role == "operator" or not reservation_id:
-            return await self._run("brain.run", "question", None, lambda ctx: self._question(ctx, text), role=role)
+            return await self._run(
+                "brain.run", "question", None, lambda ctx: self._question(ctx, text), run_id=run_id, role=role
+            )
         result = await self._run(
             "brain.run",
             "case",
             None,
-            lambda ctx: self._guest_case(ctx, text, reservation_id, budget_eur, photo),
+            lambda ctx: self._guest_case(ctx, text, reservation_id, budget_eur, photo, channel),
+            run_id=run_id,
             role=role,
         )
         if photo is not None and photo.meta:
@@ -92,9 +101,15 @@ class Brain:
 
     # ---------------- one run: tracing, meter, result ----------------
     async def _run(
-        self, span: str, mode: str, case_id: str | None, work: Callable[[RunContext], Awaitable[str]], **attrs: str
+        self,
+        span: str,
+        mode: str,
+        case_id: str | None,
+        work: Callable[[RunContext], Awaitable[str]],
+        run_id: str | None = None,
+        **attrs: str,
     ) -> RunResult:
-        run_id = uuid.uuid4().hex[:12]
+        run_id = run_id or uuid.uuid4().hex[:12]
         emit = Emitter(self.store, run_id, case_id, record_graph=self.record_graph)
         prof = models.profile()
         rails = scaled(guardrails(), time_scale=prof.time_scale, cost_scale=prof.cost_scale)
@@ -167,12 +182,19 @@ class Brain:
 
     # ---------------- the guest case pipeline ----------------
     async def _guest_case(
-        self, ctx: RunContext, text: str, rid: str, budget_eur: float | None, shot: Photo | None = None
+        self,
+        ctx: RunContext,
+        text: str,
+        rid: str,
+        budget_eur: float | None,
+        shot: Photo | None = None,
+        channel: str = "chat",
     ) -> str:
         with ctx.timed("intake"):
             case = intake.resolve(ctx, text, rid, self.open_cases(), budget_eur)
         if case is None:
             return "Unknown reservation."
+        case.channel = channel
         if shot is not None:
             with ctx.timed("vision"):
                 await photo.read(ctx, case, shot)
@@ -187,6 +209,20 @@ class Brain:
             case_manager.widen_to_building(ctx, case, self.open_cases())
             if shot is not None:
                 photo.attach(ctx, case, shot)
+        if conversation.answer_from_state(case.followup, case.turn_kind):
+            # a status question or a closing remark: the case already knows the answer, so no new
+            # investigation, plan or actions; the conversation stays on the same case
+            ctx.emit(
+                "conversation.turn",
+                "case_manager",
+                f"{case.turn_kind.replace('_', ' ').capitalize()}: answered from the case, no new plan",
+                {"turn_kind": case.turn_kind},
+            )
+            case.executed = ["reply_guest"]
+            with ctx.timed("reply"):
+                reply = await self._reply(ctx, case)
+            self._case_state(ctx, case.case_id)
+            return reply
         with ctx.timed("detectors"):
             detection.run_detectors(ctx, case)
         with ctx.timed("investigate"):
@@ -207,12 +243,10 @@ class Brain:
         )
         snap = snapshot_now()
         upd = next_update(case.priority, snap)
-        facts = [f"{s.step}: {s.why}" for s in case.plan.steps if s.step in case.executed] + [case.plan.summary]
-        facts += [
-            f"technician {v.name} arrives {vendors.fmt_when(datetime.fromisoformat(v.eta), snap)}"
-            for v in case.booked
-            if v.eta
-        ]
+        facts = []
+        if case.plan:
+            facts = [f"{s.step}: {s.why}" for s in case.plan.steps if s.step in case.executed] + [case.plan.summary]
+        facts += self._case_facts(case.case_id, snap)
         facts.append(f"next update to the guest: {vendors.fmt_when(upd, snap)}")
         scope_note = "building-wide issue, other guests affected" if case.incident_cases else "this flat"
         brief = ReplyBrief(
@@ -224,8 +258,28 @@ class Brain:
             case.evidence,
             scope_note,
             when_text(upd, snap, case.reservation["language"]),
+            first_turn=not case.followup and case.channel != "voice",
+            turn_kind=case.turn_kind,
+            spoken=case.channel == "voice",
         )
         return await write_reply(ctx, brief)
+
+    def _case_facts(self, case_id: str, snap: datetime) -> list[str]:
+        """What the case already has, from its events: live jobs with their arrival, steps done, status."""
+        view = current(case_id, self.store.list(case_id=case_id))
+        replaced = {j.get("replaces") for j in view.jobs}
+        facts = []
+        for j in view.jobs:
+            if j.get("job_id") in replaced or j.get("status") in ("cancelled", "sick", "no_show"):
+                continue
+            who = j.get("vendor") or j.get("team") or "the team"
+            when = vendors.fmt_when(datetime.fromisoformat(j["eta"]), snap) if j.get("eta") else "time to be confirmed"
+            facts.append(f"technician {who} ({j.get('team')}) for {j.get('title')} arrives {when}")
+        done = sorted({s["step"] for s in view.steps if s.get("status") == "done" and s.get("step") != "reply_guest"})
+        if done:
+            facts.append("already done on this case: " + ", ".join(done))
+        facts.append(f"case status: {view.status}")
+        return facts
 
     def _case_state(self, ctx: RunContext, case_id: str) -> None:
         view = current(case_id, self.store.list(case_id=case_id))

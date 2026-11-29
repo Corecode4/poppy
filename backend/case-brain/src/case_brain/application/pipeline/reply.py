@@ -24,18 +24,27 @@ class ReplyBrief:
     evidence: str
     scope_note: str
     when: str
+    first_turn: bool = True
+    turn_kind: str = "new_problem"
+    spoken: bool = False
 
 
 async def write_reply(ctx: RunContext, b: ReplyBrief) -> str:
     lang = b.reservation["language"] or "en"
     name = b.reservation["guestFirstName"]
-    template = fallback_reply(lang, name, b.executed, b.when)
+    template = fallback_reply(lang, name, b.executed, b.when, first=b.first_turn)
+    turn = (
+        "Turn: first message of this conversation; greet once."
+        if b.first_turn
+        else f"Turn: the conversation continues ({b.turn_kind.replace('_', ' ')}); no greeting, no name, answer "
+        "the latest message directly."
+    ) + (" Channel: live phone call, read aloud; plain spoken sentences only." if b.spoken else "")
     reply = ""
     if "reply_guest" in b.executed and ctx.may_call("writer_agent"):
         ctx.emit("agent.started", "writer_agent", "Writer drafts the guest reply", {})
         reply = await ctx.agents.run(
             "writer_agent",
-            f"Guest first name: {name}, language: {lang}.\n"
+            f"Guest first name: {name}, language: {lang}. {turn}\n"
             f"Conversation so far:\n{b.memory.transcript(6, 200)}\nLatest message: {b.text}\n"
             f"Executed steps: {b.executed}. Scope: {b.scope_note}.\n"
             "Facts you may state (nothing else):\n- "

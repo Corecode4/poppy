@@ -448,6 +448,10 @@ class Graph:
                 st="resolved" if ev.type == "case.resolved" else "open",
                 at=ev.at if ev.type == "case.resolved" else None,
             )
+        elif ev.type == "case.archived":
+            self.run(
+                "MATCH (c:Case {id: $case}) SET c.status = 'archived', c.archived_at = $at", case=ev.case_id, at=ev.at
+            )
         elif ev.type == "job.created":
             self.run(
                 "MERGE (j:Entity:Job {id: $jid}) SET j.name = $name, j.status = 'todo', j.department = $team "

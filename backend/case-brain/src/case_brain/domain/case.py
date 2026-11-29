@@ -118,6 +118,8 @@ def apply(view: CaseView, ev: Event) -> CaseView:
         case "case.resolved":
             view.status, view.pending, view.resolved_at = "resolved", None, ev.at
             view.because.append(ev.summary)
+        case "case.archived":
+            view.status, view.pending = "archived", None
         case "case.reopened":
             view.status, view.resolved_at = "in_progress", None
             view.because.append(ev.summary)

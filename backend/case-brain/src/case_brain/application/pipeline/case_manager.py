@@ -24,6 +24,7 @@ def open_or_continue(ctx: RunContext, case: GuestCase) -> None:
         existing = mine[-1]
         reason = "follow-up wording" if memory.is_follow_up(case.text) else "no new topic"
     if existing:
+        case.followup = True
         case.case_id = ctx.emit.case_id = existing["case_id"]
         if existing.get("case_type") and existing["case_type"] != case.case_type:
             case.case_type = existing["case_type"]
@@ -31,11 +32,13 @@ def open_or_continue(ctx: RunContext, case: GuestCase) -> None:
         ctx.emit(
             "case.updated",
             "case_manager",
-            f"Follow-up on open case {existing['case_id']} ({reason}); continues as {case.case_type}",
-            {"reason": reason, "case_type": case.case_type, "followup": True},
+            f"Follow-up on open case {existing['case_id']} ({reason}, {case.turn_kind.replace('_', ' ')}); "
+            f"continues as {case.case_type}",
+            {"reason": reason, "case_type": case.case_type, "followup": True, "turn_kind": case.turn_kind},
             [case.reservation_id],
         )
         return
+    case.turn_kind = "new_problem"
     case.case_id = ctx.emit.case_id = f"case-{uuid.uuid4().hex[:8]}"
     ctx.emit(
         "case.opened",

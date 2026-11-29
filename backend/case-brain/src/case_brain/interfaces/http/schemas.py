@@ -24,6 +24,10 @@ class Ask(BaseModel):
     reservation_id: str | None = Field(default=None, pattern=ID_PATTERN)
     budget_eur: float | None = Field(default=None, ge=0, le=10_000)
     photo: PhotoIn | None = None
+    # Optional, chosen by the client so it can follow the run live on /api/stream?run_id=… while it runs.
+    run_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{12}$")
+    # "voice" when the reply is spoken (phone call, talk mode): no greeting on a call that already greeted.
+    channel: Literal["chat", "voice"] = "chat"
 
 
 class PhotoExtract(BaseModel):
@@ -45,7 +49,7 @@ class Budget(BaseModel):
 
 
 class CaseAction(BaseModel):
-    action: Literal["approve", "resolve", "reopen", "wait_guest"]
+    action: Literal["approve", "resolve", "reopen", "wait_guest", "archive"]
     step: str | None = Field(default=None, pattern=r"^[a-z_]{2,40}$")
     note: str = Field(default="", max_length=300)
     by: str = Field(default="ops", pattern=WHO)
@@ -154,3 +158,34 @@ class NewScenario(BaseModel):
         if any(not re.fullmatch(r"[\w -]{1,24}", tag) for tag in self.tags):
             raise ValueError("tags are short words")
         return self
+
+
+# ---------------- voice and channels ----------------
+CHANNEL = r"^[a-z]{2,20}$"
+
+
+class BrowserSession(BaseModel):
+    reservation_id: str | None = Field(default=None, pattern=ID_PATTERN)
+
+
+class TextIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    sender: str | None = Field(default=None, max_length=40)
+    reservation_id: str | None = Field(default=None, pattern=ID_PATTERN)
+
+    @model_validator(mode="after")
+    def who(self) -> "TextIn":
+        if not (self.sender or self.reservation_id):
+            raise ValueError("sender or reservation_id is required")
+        return self
+
+
+class Outbound(BaseModel):
+    reservation_id: str = Field(pattern=ID_PATTERN)
+    channel: str | None = Field(default=None, pattern=CHANNEL)
+    message: str | None = Field(default=None, min_length=5, max_length=400)
+
+
+class Speak(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    language: str = Field(default="en", pattern=r"^[a-z]{2}$")

@@ -9,6 +9,7 @@ from case_brain.application import detectors
 from case_brain.application.pipeline.booking import book_vendor, job_payload
 from case_brain.application.pipeline.context import RunContext, agent_actor
 from case_brain.application.pipeline.state import GuestCase
+from case_brain.domain import conversation
 from case_brain.domain.playbook import guard, playbook
 from case_brain.infrastructure.data_pack import snapshot_now
 
@@ -49,7 +50,16 @@ class StepExecutor:
             e.type == "job.created" and e.case_id in case.incident_cases for e in ctx.store.list()
         )
         self.precedent_ids = {x["id"] for x in case.precedents}
-        self.job_categories: set[str] = set()
+        earlier = ctx.store.list(case_id=case.case_id) if case.case_id else []
+        replaced = {e.payload.get("replaces") for e in earlier if e.type == "job.created"}
+        dropped = {e.payload.get("job_id") for e in earlier if e.type == "job.disrupted"}
+        # one live job per problem per case, across every turn of the conversation
+        self.job_categories: set[str] = {
+            str(e.payload.get("category"))
+            for e in earlier
+            if e.type == "job.created" and e.payload.get("job_id") not in replaced | dropped
+        }
+        self.done_before = {str(e.payload.get("step")) for e in earlier if e.type == "step.executed"}
 
     def run(self) -> None:
         for st in self.case.plan.steps:
@@ -76,6 +86,10 @@ class StepExecutor:
         self.ctx.emit("guard.blocked", "guards", summary, {"step": st.step, **payload})
         self._decide(st, "blocked", why, refs, source)
 
+    def _skip(self, st: PlannedStep, why: str) -> None:
+        """A step the conversation already covered: recorded, not repeated, not a block for a human."""
+        self.ctx.emit("step.skipped", "guards", f"Skipped {st.step}: {why}", {"step": st.step, "reason": why})
+
     def _step(self, st: PlannedStep) -> None:
         ctx, case = self.ctx, self.case
         args = {"team": st.team, "amount_eur": st.amount_eur}
@@ -101,6 +115,10 @@ class StepExecutor:
             return self._block(
                 st, f"Blocked {st.step}: {verdict.reason}", {"reason": verdict.reason}, verdict.reason, refs, source
             )
+        if conversation.is_once_per_case(st.step, case.turn_kind) and st.step in self.done_before:
+            return self._skip(st, f"{st.step} was already done on this case")
+        if is_job and category in self.job_categories and self.done_before:
+            return self._skip(st, f"this case already has a live {category} job")
         if is_job and self.incident_job_exists and category == case.case_type:
             return self._block(
                 st,

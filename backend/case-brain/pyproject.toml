@@ -17,6 +17,8 @@ dependencies = [
   "openinference-instrumentation-google-adk>=1.1.9",
   "arize-phoenix-otel>=0.14",
   "httpx>=0.28",
+  "websockets>=15",
+  "pyjwt[crypto]>=2.10",
 ]
 
 [dependency-groups]
