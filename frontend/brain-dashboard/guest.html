@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Poppy · guest</title>
+    <style>
+      :root {
+        --bg: #f4f4f1;
+        --card: #fff;
+        --ink: #121212;
+        --mut: #6b6b6b;
+        --line: #e2e2dc;
+        --brand: #ddf299;
+        --red: #c8372d;
+        --green: #16794f;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        margin: 0;
+        font:
+          14px/1.45 Inter,
+          system-ui,
+          sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--line);
+        background: var(--card);
+        flex-wrap: wrap;
+      }
+      a.nav {
+        color: var(--mut);
+        text-decoration: none;
+        padding: 4px 8px;
+        border-radius: 6px;
+      }
+      a.nav.cur {
+        background: var(--brand);
+        color: var(--ink);
+      }
+      main {
+        flex: 1;
+        min-height: 0;
+        width: 100%;
+        max-width: 640px;
+        margin: 0 auto;
+        padding: 12px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      select,
+      input,
+      button {
+        font: inherit;
+        padding: 9px 12px;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        background: var(--card);
+        color: var(--ink);
+      }
+      select {
+        width: 100%;
+      }
+      #log {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 4px 0;
+      }
+      .msg {
+        max-width: 85%;
+        padding: 9px 12px;
+        border-radius: 12px;
+        white-space: pre-wrap;
+      }
+      .me {
+        align-self: flex-end;
+        background: var(--brand);
+      }
+      .bot {
+        align-self: flex-start;
+        background: var(--card);
+        border: 1px solid var(--line);
+      }
+      .tl {
+        align-self: stretch;
+        font-size: 11px;
+        color: var(--mut);
+        background: var(--card);
+        border: 1px dashed var(--line);
+        border-radius: 10px;
+        padding: 8px 10px;
+        display: grid;
+        gap: 3px;
+      }
+      .tl .sum {
+        color: var(--ink);
+        margin-bottom: 2px;
+      }
+      .tl .r {
+        display: grid;
+        grid-template-columns: minmax(90px, 34%) 1fr 46px;
+        gap: 8px;
+        align-items: center;
+      }
+      .tl .r.sub {
+        padding-left: 12px;
+        font-size: 10.5px;
+      }
+      .tl .r.sub .bar i {
+        opacity: 0.6;
+      }
+      .tl .lab {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--ink);
+      }
+      .tl .r.sub .lab {
+        color: var(--mut);
+      }
+      .tl .bar {
+        height: 8px;
+        background: var(--bg);
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .tl .bar i {
+        display: block;
+        height: 100%;
+        background: var(--green);
+        border-radius: 4px;
+      }
+      .tl .bar i.slow {
+        background: #c27c0e;
+      }
+      .tl .bar i.vslow {
+        background: var(--red);
+      }
+      .tl .ms {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        color: var(--ink);
+      }
+      .tl .note {
+        padding-left: 12px;
+        font-size: 10.5px;
+      }
+      .tl .live {
+        color: var(--ink);
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+      }
+      #text {
+        flex: 1;
+        min-width: 0;
+      }
+      #mic.rec {
+        background: var(--red);
+        color: #fff;
+        border-color: var(--red);
+      }
+      #send {
+        background: var(--ink);
+        color: #fff;
+      }
+      .opts {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        color: var(--mut);
+        font-size: 12px;
+        flex-wrap: wrap;
+      }
+      .hint {
+        color: var(--mut);
+        text-align: center;
+        margin: auto;
+        max-width: 420px;
+      }
+    </style>
+  </head>
+  <body>
+    <header><b>Poppy</b><span id="nav"></span></header>
+    <main>
+      <select id="rsv" aria-label="Your stay"></select>
+      <div id="log">
+        <p class="hint">
+          Guest mode. Pick your stay, then type or press the mic and talk. Your speech becomes text
+          (Gradium), the case brain answers, and the reply is read back to you.
+        </p>
+      </div>
+      <div class="row">
+        <button id="mic" title="Talk (click to start, click again to send)">Mic</button>
+        <input id="text" placeholder="Write a message…" autocomplete="off" />
+        <button id="send">Send</button>
+      </div>
+      <div class="opts">
+        <label><input type="checkbox" id="speak" checked /> read replies aloud</label>
+        <span id="status"></span>
+      </div>
+    </main>
+    <script src="/static/common.js"></script>
+    <script>
+      const RATE = 16000;
+      let stays = {},
+        speechOn = false,
+        rec = null,
+        busy = false;
+
+      $("nav").innerHTML = nav("/guest");
+
+      const lang = () => (stays[$("rsv").value] || {}).language || "en";
+      const secs = (ms) => (ms / 1000).toFixed(1) + "s";
+
+      function bubble(cls, text) {
+        const hint = document.querySelector("#log .hint");
+        if (hint) hint.remove();
+        const d = document.createElement("div");
+        d.className = cls;
+        d.innerHTML = text;
+        $("log").appendChild(d);
+        $("log").scrollTop = $("log").scrollHeight;
+        return d;
+      }
+
+      function status(t) {
+        $("status").textContent = t;
+      }
+
+      async function init() {
+        const [res, ch] = await Promise.all([
+          fetch("/api/reservations").then((r) => r.json()),
+          fetch("/api/channels").then((r) => r.json()),
+        ]);
+        for (const r of res.reservations) {
+          stays[r.id] = r;
+          const o = document.createElement("option");
+          o.value = r.id;
+          o.textContent = `${r.guestFirstName} · ${r.unitName} · ${r.arrival} → ${r.departure}`;
+          $("rsv").appendChild(o);
+        }
+        speechOn = ch.speech === "gradium";
+        if (!speechOn) {
+          $("mic").disabled = true;
+          $("speak").checked = false;
+          $("speak").disabled = true;
+          status("speech off: set GRADIUM_API_KEY");
+        }
+      }
+
+      // ---------- 1. speech-to-text: record 16 kHz PCM, send the clip ----------
+      const WORKLET = `
+        class Tap extends AudioWorkletProcessor {
+          process(inputs) {
+            const ch = inputs[0][0];
+            if (ch) {
+              const out = new Int16Array(ch.length);
+              for (let i = 0; i < ch.length; i++) {
+                const s = Math.max(-1, Math.min(1, ch[i]));
+                out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+              }
+              this.port.postMessage(out.buffer, [out.buffer]);
+            }
+            return true;
+          }
+        }
+        registerProcessor("tap", Tap);`;
+
+      async function startRec() {
+        const ctx = new AudioContext({ sampleRate: RATE });
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+        });
+        await ctx.audioWorklet.addModule(
+          URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" })),
+        );
+        const node = new AudioWorkletNode(ctx, "tap");
+        const chunks = [];
+        node.port.onmessage = (e) => chunks.push(new Int16Array(e.data));
+        ctx.createMediaStreamSource(stream).connect(node);
+        rec = { ctx, stream, chunks, t0: performance.now() };
+        $("mic").classList.add("rec");
+        $("mic").textContent = "Stop";
+        status("listening… click Stop to send");
+      }
+
+      async function stopRec() {
+        const { ctx, stream, chunks, t0 } = rec;
+        const stoppedAt = performance.now();
+        rec = null;
+        stream.getTracks().forEach((t) => t.stop());
+        await ctx.close();
+        $("mic").classList.remove("rec");
+        $("mic").textContent = "Mic";
+        const n = chunks.reduce((a, c) => a + c.length, 0);
+        if (n < RATE / 4) return status("too short");
+        const pcm = new Int16Array(n);
+        let o = 0;
+        for (const c of chunks) {
+          pcm.set(c, o);
+          o += c.length;
+        }
+        const tl = new Timeline(stoppedAt);
+        tl.add("rec", "Your recording", stoppedAt - t0, `${secs((n / RATE) * 1000)} of audio`, {
+          wait: false,
+        });
+        tl.live("stt", "Speech → text (Gradium)");
+        status("speech → text…");
+        const r = await fetch(`/api/speech/stt?language=${lang()}`, {
+          method: "POST",
+          headers: { "content-type": "application/octet-stream" },
+          body: pcm.buffer,
+        });
+        const sttMs = performance.now() - stoppedAt;
+        if (!r.ok) {
+          tl.add("stt", "Speech → text (Gradium)", sttMs, "failed");
+          return status("speech-to-text failed");
+        }
+        const stt = await r.json();
+        tl.add("stt", "Speech → text (Gradium)", sttMs, "", {
+          sub: [
+            ["Connect to Gradium", stt.connect_ms],
+            ["Transcribe and flush", stt.transcribe_ms],
+            ["Upload and network", Math.max(0, sttMs - stt.ms)],
+          ],
+        });
+        if (!stt.text) return status("did not catch that, try again");
+        await turn(stt.text, tl);
+      }
+
+      // ---------- timeline: one card per turn, every step timed ----------
+      class Timeline {
+        constructor(startedAt) {
+          this.startedAt = startedAt;
+          this.rows = [];
+          this.liveRow = null;
+          this.el = null;
+        }
+        mount() {
+          if (!this.el) this.el = bubble("tl", "");
+          this.render();
+        }
+        add(key, label, ms, detail, opts = {}) {
+          this.rows = this.rows.filter((r) => r.key !== key);
+          this.rows.push({
+            key,
+            label,
+            ms,
+            detail,
+            sub: opts.sub || [],
+            wait: opts.wait !== false,
+          });
+          if (this.liveRow && this.liveRow.key === key) this.stopLive();
+          this.mount();
+        }
+        live(key, label) {
+          this.stopLive();
+          this.liveRow = { key, label, t0: performance.now(), now: "" };
+          this.timer = setInterval(() => this.render(), 100);
+          this.mount();
+        }
+        setNow(text) {
+          if (this.liveRow) this.liveRow.now = text;
+        }
+        stopLive() {
+          clearInterval(this.timer);
+          this.liveRow = null;
+        }
+        heard(at) {
+          this.heardAt = at;
+          this.render();
+        }
+        render() {
+          if (!this.el) return;
+          const rows = [...this.rows];
+          if (this.liveRow)
+            rows.push({ ...this.liveRow, ms: performance.now() - this.liveRow.t0, live: true });
+          const max = Math.max(1, ...rows.map((r) => r.ms));
+          const bar = (ms) => {
+            const cls = ms > 8000 ? "vslow" : ms > 3000 ? "slow" : "";
+            return `<span class="bar"><i class="${cls}" style="width:${Math.max(1, (ms / max) * 100)}%"></i></span>`;
+          };
+          const waited = rows.filter((r) => r.wait).reduce((a, r) => a + r.ms, 0);
+          const slowest = rows.filter((r) => r.wait).sort((a, b) => b.ms - a.ms)[0];
+          let html = `<div class="sum">${
+            this.heardAt
+              ? `You heard the answer after <b>${secs(this.heardAt - this.startedAt)}</b>`
+              : `Waiting <b>${secs(waited)}</b>`
+          }${slowest && !this.liveRow ? ` · slowest: ${esc(slowest.label)} (${secs(slowest.ms)})` : ""}</div>`;
+          for (const r of rows) {
+            html += `<div class="r"><span class="lab${r.live ? " live" : ""}">${esc(r.label)}${
+              r.live ? " …" : ""
+            }</span>${bar(r.ms)}<span class="ms">${secs(r.ms)}</span></div>`;
+            if (r.live && r.now) html += `<div class="note live">now: ${esc(r.now)}</div>`;
+            for (const [label, ms, extra] of r.sub) {
+              html += `<div class="r sub"><span class="lab">${esc(label)}${extra ? " · " + esc(extra) : ""}</span>${bar(
+                ms,
+              )}<span class="ms">${secs(ms)}</span></div>`;
+            }
+            if (r.detail) html += `<div class="note">${esc(r.detail)}</div>`;
+          }
+          this.el.innerHTML = html;
+          $("log").scrollTop = $("log").scrollHeight;
+        }
+      }
+
+      // ---------- 2. brain (followed live on the event stream), 3. text-to-speech ----------
+      const runId = () =>
+        Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) =>
+          b.toString(16).padStart(2, "0"),
+        ).join("");
+
+      async function turn(text, tl) {
+        if (busy || !text.trim()) return;
+        busy = true;
+        tl = tl || new Timeline(performance.now());
+        tl.el ? tl.el.before(bubbleEl("msg me", esc(text))) : bubble("msg me", esc(text));
+        tl.mount();
+        const id = runId();
+        const es = new EventSource(`/api/stream?run_id=${id}`);
+        es.addEventListener("brain", (e) => {
+          const ev = JSON.parse(e.data);
+          tl.setNow(ev.summary);
+        });
+        tl.live("brain", "Case brain");
+        status("brain is working…");
+        const t0 = performance.now();
+        try {
+          const r = await fetch("/api/ask", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              role: "guest",
+              reservation_id: $("rsv").value,
+              text,
+              run_id: id,
+            }),
+          });
+          const out = await r.json();
+          if (!r.ok) throw new Error(out.detail || r.status);
+          const brainMs = performance.now() - t0;
+          const stages = (out.timings?.stages || [])
+            .filter((s) => s.ms >= 20)
+            .map((s) => [
+              s.label,
+              s.ms,
+              [
+                s.model_ms ? `model ${secs(s.model_ms)}` : "",
+                s.tools ? `${s.tools} tool calls` : "",
+              ]
+                .filter(Boolean)
+                .join(", "),
+            ]);
+          stages.push(["Network and API", Math.max(0, brainMs - (out.timings?.total_ms || 0))]);
+          tl.add("brain", "Case brain", brainMs, out.case_id ? `case ${out.case_id}` : "", {
+            sub: stages,
+          });
+          bubble("msg bot", esc(out.answer));
+          if ($("speak").checked && speechOn) {
+            status("text → speech…");
+            tl.live("tts", "Text → speech (Gradium)");
+            const t1 = performance.now();
+            const a = await fetch("/api/speech/tts", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ text: out.answer, language: lang() }),
+            });
+            const ttsMs = performance.now() - t1;
+            if (a.ok) {
+              const first = Number(a.headers.get("x-tts-first-audio-ms") || 0);
+              const synth = Number(a.headers.get("x-tts-ms") || 0);
+              const audioMs = Number(a.headers.get("x-audio-ms") || 0);
+              const url = URL.createObjectURL(await a.blob());
+              tl.add("tts", "Text → speech (Gradium)", ttsMs, `${secs(audioMs)} of speech`, {
+                sub: [
+                  ["First audio from Gradium", first],
+                  ["Rest of the synthesis", Math.max(0, synth - first)],
+                  ["Download and network", Math.max(0, ttsMs - synth)],
+                ],
+              });
+              const audio = new Audio(url);
+              audio.onplaying = () => tl.heard(performance.now());
+              audio.onended = () => URL.revokeObjectURL(url);
+              audio.play();
+            } else {
+              tl.add("tts", "Text → speech (Gradium)", ttsMs, "failed");
+            }
+          }
+          status("");
+        } catch (e) {
+          tl.add("brain", "Case brain", performance.now() - t0, "failed: " + e.message);
+          status("error: " + e.message);
+        } finally {
+          es.close();
+          busy = false;
+        }
+      }
+
+      function bubbleEl(cls, html) {
+        const d = document.createElement("div");
+        d.className = cls;
+        d.innerHTML = html;
+        return d;
+      }
+
+      $("send").onclick = () => {
+        const t = $("text").value;
+        $("text").value = "";
+        turn(t, null);
+      };
+      $("text").onkeydown = (e) => e.key === "Enter" && $("send").onclick();
+      $("mic").onclick = () =>
+        (rec ? stopRec() : startRec()).catch((e) => {
+          rec = null;
+          $("mic").classList.remove("rec");
+          $("mic").textContent = "Mic";
+          status("mic error: " + e.message);
+        });
+      init();
+    </script>
+  </body>
+</html>

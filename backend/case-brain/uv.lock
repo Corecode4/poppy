@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 2
 requires-python = ">=3.12, <3.14"
 resolution-markers = [
     "python_full_version >= '3.13'",
@@ -1326,10 +1326,12 @@ dependencies = [
     { name = "neo4j" },
     { name = "openinference-instrumentation-google-adk" },
     { name = "pydantic" },
+    { name = "pyjwt", extra = ["crypto"] },
     { name = "pyyaml" },
     { name = "sse-starlette" },
     { name = "tavily-python" },
     { name = "uvicorn" },
+    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
@@ -1349,10 +1351,12 @@ requires-dist = [
     { name = "neo4j", specifier = ">=6.4.1" },
     { name = "openinference-instrumentation-google-adk", specifier = ">=1.1.9" },
     { name = "pydantic", specifier = ">=2.13" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "sse-starlette", specifier = ">=3.7.1" },
     { name = "tavily-python", specifier = ">=0.8.5" },
     { name = "uvicorn", specifier = ">=0.55.0" },
+    { name = "websockets", specifier = ">=15" },
 ]
 
 [package.metadata.requires-dev]

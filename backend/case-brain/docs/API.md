@@ -17,8 +17,13 @@ All ports bind to 127.0.0.1.
 
 A web app on another origin must be listed in `CORS_ORIGINS` (comma separated, for example
 `CORS_ORIGINS=http://localhost:5173`). With the variable unset, no CORS headers are sent and browsers block
-cross-origin calls. Allowed methods are GET, POST, PUT and DELETE; the only allowed request header is
-`Content-Type`. The API uses no cookies and no credentials.
+cross-origin calls. Allowed methods are GET, POST, PUT and DELETE; allowed request headers are `Content-Type`
+and `Authorization`; the speech timing headers `x-tts-*` and `x-audio-ms` are exposed. The API uses no cookies.
+
+Conversation, speech and call endpoints for UIs (`/api/speech/*`, `/api/channels/*`, `/api/calls/outbound`, the
+`run_id` and `timings` of `/api/ask`) are documented in
+[`docs/BRAIN_VOICE_UI_ENDPOINTS.md`](../../../docs/BRAIN_VOICE_UI_ENDPOINTS.md) at the repository root; phone channels
+in [`CHANNELS.md`](CHANNELS.md).
 
 Other settings, all read from the environment or `backend/case-brain/.env`:
 
@@ -65,6 +70,7 @@ Other settings, all read from the environment or `backend/case-brain/.env`:
 | Ops questions            | `POST /api/ask` with `role: "operator"`                                                |
 | Ticket board             | `GET /api/tickets`, `POST /api/cases/{id}/action`, `POST /api/cases/{id}/budget`       |
 | Vendor drop-out          | `POST /api/jobs/{job_id}/disruption`                                                   |
+| Speech and calls         | `/api/speech/stt`, `/api/speech/tts`, `/api/channels/*`, `/api/calls/outbound` (see BRAIN_VOICE_UI_ENDPOINTS.md) |
 | Case detail              | `GET /api/cases`, `GET /api/cases/{id}/branches`, `/decisions`, `/evolution`           |
 | Knowledge graph          | `GET /api/graph`, `GET /api/graph/node/{id}`, `GET /api/graph/stats`                   |
 | Graph hygiene            | `/api/graph/tag`, `/prune`, `/restore`, `/candidates`, `/prune/auto`, `/janitor`       |
@@ -87,6 +93,7 @@ seconds with the LLM on); watch `/api/stream` to show progress meanwhile.
 | `role`           | `"guest"` or `"operator"` | default `"guest"`                                        |
 | `reservation_id` | string or null            | required for `guest`; must match the reservation pattern |
 | `budget_eur`     | number or null            | 0 to 10000; sets the ticket budget when a case is opened |
+| `run_id`         | string or null            | 12 hex; chosen by the client to follow `/api/stream?run_id=` live; reuse → 409 |
 
 ```json
 {
@@ -122,6 +129,9 @@ Response:
 `mode` is `case` (a case was opened or continued), `question` (an operator question, no case) or `fallback`
 (the LLM was off or a run limit tripped; the rule-based path answered). A follow-up from the same guest about the
 same problem continues the open case instead of opening a new one.
+
+The response also carries `timings`: `{total_ms, stages: [{stage, label, ms, model_ms, tools, events}]}`, where
+the brain spent its time, computed from the run's events.
 
 ### POST /api/jobs/{job_id}/disruption
 
@@ -249,13 +259,16 @@ Events of the active graph version, filtered by run or case (both optional, at m
 `refs` are graph node ids the event used. `payload._prev_seq` links an event to the one before it in the same run.
 The guest message (`message.received`) is logged before triage, so it has no `case_id`; fetch it by `run_id`.
 
-### GET /api/stream?after=0
+### GET /api/stream?after=0&run_id=
 
 Server-sent events. Each brain event arrives as `event: brain` with the event JSON as `data` and `seq` as `id`;
 `event: ping` every 15 seconds keeps the connection open. `after` replays events with a higher `seq` first; pass a
 large number to receive only new events. For a chat, start a run with `/api/ask`, then show events whose `run_id`
 matches. The first event of a new run is `message.received` (or `job.disrupted`), which tells you the run id
 before `/api/ask` returns.
+
+Simpler: choose a `run_id` (12 hex), open `/api/stream?run_id=<it>` (only that run's events, no replay of
+others), then call `/api/ask` with the same `run_id`.
 
 ### Event types
 
@@ -470,4 +483,5 @@ Returned by `/api/cases` and the case write routes.
 ## Pages served by the brain
 
 `/` dashboard (chat, scenarios, decision tree, case map, graph versions), `/tickets` board, `/trace?run=<id>`
-decision trace of one run, `/static/*` assets.
+decision trace of one run, `/guest` guest mode (speech in, brain, speech out, every step timed), `/voice` softphone,
+`/static/*` assets.

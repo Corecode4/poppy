@@ -48,13 +48,27 @@ class Brain:
 
     # ---------------- entry points ----------------
     async def handle(
-        self, text: str, reservation_id: str | None, role: str, budget_eur: float | None = None
+        self,
+        text: str,
+        reservation_id: str | None,
+        role: str,
+        budget_eur: float | None = None,
+        run_id: str | None = None,
     ) -> RunResult:
-        """A guest message (opens or continues a case) or an operator question (answered, no case)."""
+        """A guest message (opens or continues a case) or an operator question (answered, no case).
+
+        `run_id` lets a caller pick the id up front so it can follow the run's events live."""
         if role == "operator" or not reservation_id:
-            return await self._run("brain.run", "question", None, lambda ctx: answer_question(ctx, text), role=role)
+            return await self._run(
+                "brain.run", "question", None, lambda ctx: answer_question(ctx, text), run_id=run_id, role=role
+            )
         return await self._run(
-            "brain.run", "case", None, lambda ctx: self._guest_case(ctx, text, reservation_id, budget_eur), role=role
+            "brain.run",
+            "case",
+            None,
+            lambda ctx: self._guest_case(ctx, text, reservation_id, budget_eur),
+            run_id=run_id,
+            role=role,
         )
 
     async def handle_disruption(self, job_id: str, kind: str, note: str, by: str) -> RunResult:
@@ -74,9 +88,15 @@ class Brain:
 
     # ---------------- one run: tracing, meter, result ----------------
     async def _run(
-        self, span: str, mode: str, case_id: str | None, work: Callable[[RunContext], Awaitable[str]], **attrs: str
+        self,
+        span: str,
+        mode: str,
+        case_id: str | None,
+        work: Callable[[RunContext], Awaitable[str]],
+        run_id: str | None = None,
+        **attrs: str,
     ) -> RunResult:
-        run_id = uuid.uuid4().hex[:12]
+        run_id = run_id or uuid.uuid4().hex[:12]
         emit = Emitter(self.store, run_id, case_id, record_graph=self.record_graph)
         ctx = RunContext(self.store, self.agents, emit, RunBudget(guardrails()))
         t0 = time.perf_counter()

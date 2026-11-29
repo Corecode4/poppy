@@ -12,11 +12,12 @@ router = APIRouter()
 
 
 @router.get("/api/stream")
-async def stream(request: Request, after: int = 0):
+async def stream(request: Request, after: int = 0, run_id: str | None = Query(None, pattern=r"^[\w-]{1,40}$")):
+    """Every new event as SSE; with `run_id`, only that run's events (the guest page follows its own run live)."""
     store: EventStore = request.app.state.store
 
     async def gen():
-        for ev in store.list(after=after):
+        for ev in store.list(after=after, run_id=run_id):
             yield {"event": "brain", "id": str(ev.seq), "data": json.dumps(ev.to_dict(), default=str)}
         q = store.subscribe()
         try:
@@ -27,6 +28,8 @@ async def stream(request: Request, after: int = 0):
                     ev = await asyncio.wait_for(q.get(), timeout=15)
                 except TimeoutError:
                     yield {"event": "ping", "data": "{}"}
+                    continue
+                if run_id and ev.run_id != run_id:
                     continue
                 yield {"event": "brain", "id": str(ev.seq), "data": json.dumps(ev.to_dict(), default=str)}
         finally:

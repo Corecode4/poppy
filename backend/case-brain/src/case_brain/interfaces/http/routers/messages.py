@@ -3,6 +3,7 @@
 from fastapi import APIRouter, HTTPException, Request
 
 from case_brain.application.pipeline import DISRUPTION_WORDS
+from case_brain.application.timings import brain_timings
 from case_brain.interfaces.http.schemas import (
     Ask,
     Disruption,
@@ -15,8 +16,13 @@ router = APIRouter()
 async def ask(body: Ask, request: Request) -> dict:
     if body.role == "guest" and not body.reservation_id:
         raise HTTPException(422, "a guest message needs a reservation_id")
-    result = await request.app.state.brain.handle(body.text, body.reservation_id, body.role, body.budget_eur)
-    return result.__dict__
+    store = request.app.state.store
+    if body.run_id and store.list(run_id=body.run_id):
+        raise HTTPException(409, "run_id already used")
+    result = await request.app.state.brain.handle(
+        body.text, body.reservation_id, body.role, body.budget_eur, run_id=body.run_id
+    )
+    return result.__dict__ | {"timings": brain_timings(store.list(run_id=result.run_id))}
 
 
 @router.post("/api/jobs/{job_id}/disruption")
