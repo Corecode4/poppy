@@ -60,6 +60,7 @@
           </form>
         </section>
       </div>
+      <section id="ticketProgress" class="ticket-progress" aria-label="Your ticket progress" hidden></section>
       <nav class="actions" aria-label="Case actions">
         <button id="reportButton" type="button"><span class="action-icon report-icon" aria-hidden="true"></span>Report an issue</button>
         <button id="trackButton" type="button"><span class="action-icon track-icon" aria-hidden="true"></span>Check my case</button>
@@ -92,6 +93,7 @@
       <label>Case reference<input id="trackReference" required placeholder="P-1234ABCD" autocapitalize="characters" spellcheck="false"></label>
       <label>Private access code<input id="trackToken" type="password" required placeholder="Your access code" autocomplete="off"></label>
       <button class="submit" type="submit">Show update</button>
+      <div id="lookupProgress" class="ticket-progress" aria-label="Ticket progress" hidden></div>
       <div id="trackResult" role="status" aria-live="polite"></div>
     </form>
   </dialog>
@@ -105,6 +107,13 @@
       <button class="submit" type="submit">Send message</button>
     </form>
   </dialog>
+  <template id="ticketTemplate">
+    <div class="ticket-head"><h2>Ticket progress</h2><span class="ticket-reference"></span></div>
+    <div class="ticket-steps" role="progressbar" aria-label="Ticket progress" aria-valuemin="0" aria-valuemax="3">
+      <span>Received</span><span>In progress</span><span>Resolved</span>
+    </div>
+    <p class="ticket-status" role="status"></p>
+  </template>
   <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

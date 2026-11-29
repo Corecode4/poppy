@@ -68,10 +68,61 @@ async function speak(text, epoch = voiceEpoch) {
     if (playback === turn) playback = null;
   }
 }
-async function showCase(reference, token) { const result = await api('/cases/lookup', { reference, token }); $('trackResult').innerHTML = `<strong>${safe(result.reference)} · ${safe(result.propertyCode)} · ${safe(result.status)}</strong>${result.updates.map((u) => `<div class="item">${safe(u.body)}<br><small>${new Date(u.created_at).toLocaleString()}</small></div>`).join('')}`; return result; }
+const ticketStages = new Map([
+  ['waiting', [1, 'Your report is saved and waiting for the team.']],
+  ['progress', [2, 'Your property team is working on your issue.']],
+  ['done', [3, 'Your case is marked resolved.']]
+]);
+let ticketRevision = 0;
+function drawTicket(card, reference, status) {
+  const stage = status === 'Received' ? 'waiting' : status;
+  if (!card.hidden && card.dataset.reference === reference && card.dataset.stage === stage) return;
+  if (!card.firstElementChild) card.append($('ticketTemplate').content.cloneNode(true));
+  const [step, description] = ticketStages.get(stage) || [0, 'A progress update is not available yet.'];
+  card.dataset.reference = reference;
+  card.dataset.stage = stage;
+  card.querySelector('.ticket-reference').textContent = reference;
+  const bar = card.querySelector('.ticket-steps');
+  bar.hidden = !step;
+  bar.setAttribute('aria-valuenow', String(step));
+  Array.from(bar.children).forEach((label, i) => {
+    label.classList.toggle('reached', i < step);
+    label.classList.toggle('current', i + 1 === step);
+  });
+  if (step) bar.setAttribute('aria-valuetext', bar.children[step - 1].textContent);
+  card.hidden = false;
+  card.querySelector('.ticket-status').textContent = description;
+}
+function clearLookup() {
+  $('lookupProgress').hidden = true;
+  $('trackResult').replaceChildren();
+}
+function updateTicket(reference, status) {
+  drawTicket($('ticketProgress'), reference, status);
+  if (!$('lookupProgress').hidden && $('lookupProgress').dataset.reference === reference) {
+    drawTicket($('lookupProgress'), reference, status);
+  }
+}
+async function showCase(reference, token) {
+  const result = await api('/cases/lookup', { reference, token });
+  if ($('trackDialog').open && ($('trackReference').value.trim().toUpperCase() !== reference || $('trackToken').value.trim() !== token)) return result;
+  remember({ reference, token }, result.status);
+  if ($('trackDialog').open) {
+    drawTicket($('lookupProgress'), reference, result.status);
+    $('trackResult').innerHTML = `<strong>${safe(result.propertyCode)} · Case updates</strong>${result.updates.map((u) => `<div class="item">${safe(u.body)}<br><small>${new Date(u.created_at).toLocaleString()}</small></div>`).join('')}`;
+  }
+  return result;
+}
 function savedCase() { try { return JSON.parse(localStorage.getItem('poppy_case') || 'null'); } catch { return null; } }
 function openMessage(message = '') { const record = state.latest || savedCase(); if (record) { $('messageReference').value = record.reference; $('messageToken').value = record.token; } if (message) $('workerMessage').value = message; $('messageDialog').showModal(); }
-function remember(record) {
+function remember(record, status) {
+  ticketRevision++;
+  state.latest = record;
+  if (status) updateTicket(record.reference, status);
+  else if ($('ticketProgress').dataset.reference !== record.reference) {
+    $('ticketProgress').hidden = true;
+    void checkCaseUpdates();
+  }
   try { localStorage.setItem('poppy_case',JSON.stringify(record)); return true; }
   catch { state.latest = record; return false; }
 }
@@ -99,14 +150,17 @@ async function executeTurn(turn) {
   }
   if (turn.effect === 'feedback') {
     const result = await api('/cases/feedback',{reference:record.reference,token:record.token,outcome:turn.outcome,note:turn.note});
+    if (record.reference === (state.latest || savedCase())?.reference) {
+      ticketRevision++;
+      updateTicket(record.reference, result.state);
+    }
     return result.state === 'done' ? 'Thanks for confirming. Your case is closed.' :
       'I saved your feedback. The case is open and I’ll follow up with the worker.';
   }
   if (turn.effect === 'create') {
     const data = await api('/cases',{propertyCode:turn.draft.propertyCode,guestName:turn.draft.name,
       problem:turn.draft.problem,imageData:await readPhoto(state.photo?.[0])});
-    state.latest = { reference:data.reference,token:data.token };
-    const saved = remember(state.latest);
+    const saved = remember({ reference:data.reference, token:data.token }, data.status);
     draft=blankDraft(); clearPhoto();
     $('trackReference').value=data.reference; $('trackToken').value=data.token;
     return (data.officeConnected?'Your report reached the office.':'Your report was saved and is waiting for the office connection.')+
@@ -141,8 +195,11 @@ async function checkCaseUpdates() {
   const current = state.latest || savedCase();
   if (document.hidden || pollingCase || busy || !current) return;
   pollingCase = true;
+  const revision = ticketRevision;
   try {
-    const { updates } = await api('/cases/lookup', current);
+    const { updates, status } = await api('/cases/lookup', current);
+    if (revision !== ticketRevision || current.reference !== (state.latest || savedCase())?.reference) return;
+    updateTicket(current.reference, status);
     if (caseReference !== current.reference) {
       caseReference = current.reference;
       caseCursor = '';
@@ -158,6 +215,9 @@ async function checkCaseUpdates() {
   finally { pollingCase = false; }
 }
 window.setInterval(checkCaseUpdates, 20000);
+document.addEventListener('visibilitychange', checkCaseUpdates);
+$('trackForm').addEventListener('input', clearLookup);
+$('trackDialog').addEventListener('close', clearLookup);
 void checkCaseUpdates();
 async function readPhoto(file) { if (!file?.size) return undefined; if (file.size > 2 * 1024 * 1024) throw new Error('Choose a photo under 2 MB.'); if (!['image/jpeg','image/png','image/webp'].includes(file.type)) throw new Error('Choose a JPEG, PNG or WebP photo.'); return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('Could not read the photo.')); reader.readAsDataURL(file); }); }
 function pcm16k(chunks, sampleRate) {
@@ -294,7 +354,7 @@ function withSubmit(action) {
     finally { button.disabled = false; button.textContent = label; }
   };
 }
-$('reportForm').onsubmit = withSubmit(async (event) => { const form = new FormData(event.target); try { const photo = form.get('image')?.size ? form.get('image') : state.photo?.[0]; const imageData = await readPhoto(photo); const result = await api('/cases', { propertyCode: form.get('propertyCode'), guestName: form.get('guestName'), problem: form.get('problem'), imageData }); remember(state.latest = {reference:result.reference, token:result.token}); draft=blankDraft(); $('reportDialog').close(); event.target.reset(); clearPhoto(); const reply = result.officeConnected ? `Report received. Your private case reference is ${result.reference}. I saved it on this device so you can ask for an update later.` : `Your report was saved as ${result.reference}. The office connection is still being set up, so the team has not received it yet. Keep this reference for updates.`; bubble(reply,'poppy'); $('voiceTranscript').textContent = reply; void speak(reply); } catch (error) { toast(error.message); } });
-$('trackForm').onsubmit = withSubmit(async (event) => { try { const reference = $('trackReference').value.trim().toUpperCase(), token = $('trackToken').value.trim(); const result = await showCase(reference,token); remember(state.latest = {reference,token}); bubble(`Case ${reference} is ${result.status}. ${result.updates[0]?.body || ''}`,'poppy'); } catch (error) { toast(error.message); } });
-$('messageForm').onsubmit = withSubmit(async (event) => { try { const reference = $('messageReference').value.trim().toUpperCase(), token = $('messageToken').value.trim(), message = $('workerMessage').value.trim(); const result = await api('/cases/message', { reference, token, message }); remember(state.latest = {reference,token}); $('messageDialog').close(); $('workerMessage').value = ''; const reply = result.workerAssigned ? 'Your message is saved for the assigned worker and property office. Poppy will include it in the next worker call.' : 'Your message is saved for the office. The worker will see it when assigned.'; bubble(reply, 'poppy'); $('voiceTranscript').textContent = reply; void speak(reply); } catch (error) { toast(error.message); } });
+$('reportForm').onsubmit = withSubmit(async (event) => { const form = new FormData(event.target); try { const photo = form.get('image')?.size ? form.get('image') : state.photo?.[0]; const imageData = await readPhoto(photo); const result = await api('/cases', { propertyCode: form.get('propertyCode'), guestName: form.get('guestName'), problem: form.get('problem'), imageData }); remember({reference:result.reference, token:result.token}, result.status); draft=blankDraft(); $('reportDialog').close(); event.target.reset(); clearPhoto(); const reply = result.officeConnected ? `Report received. Your private case reference is ${result.reference}. I saved it on this device so you can ask for an update later.` : `Your report was saved as ${result.reference}. The office connection is still being set up, so the team has not received it yet. Keep this reference for updates.`; bubble(reply,'poppy'); $('voiceTranscript').textContent = reply; void speak(reply); } catch (error) { toast(error.message); } });
+$('trackForm').onsubmit = withSubmit(async (event) => { try { const reference = $('trackReference').value.trim().toUpperCase(), token = $('trackToken').value.trim(); const result = await showCase(reference,token); bubble(`Case ${reference} is ${STATUS[result.status] || result.status}. ${result.updates[0]?.body || ''}`,'poppy'); } catch (error) { toast(error.message); } });
+$('messageForm').onsubmit = withSubmit(async (event) => { try { const reference = $('messageReference').value.trim().toUpperCase(), token = $('messageToken').value.trim(), message = $('workerMessage').value.trim(); const result = await api('/cases/message', { reference, token, message }); remember({reference,token}); $('messageDialog').close(); $('workerMessage').value = ''; const reply = result.workerAssigned ? 'Your message is saved for the assigned worker and property office. Poppy will include it in the next worker call.' : 'Your message is saved for the office. The worker will see it when assigned.'; bubble(reply, 'poppy'); $('voiceTranscript').textContent = reply; void speak(reply); } catch (error) { toast(error.message); } });
 void api('/status').then((result) => { state.voice = result.voice; $('voiceStatus').textContent = result.voice ? 'Gradium voice ready' : 'Voice unavailable · chat is ready'; }).catch(() => { $('voiceStatus').textContent = 'Voice unavailable · chat is ready'; });

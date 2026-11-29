@@ -84,6 +84,21 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .guest .bubble.user, .guest .send, .guest .submit { background: var(--ui-accent); }
 .guest .send:hover, .guest .submit:hover { background: var(--ui-accent-dark); }
 .guest .actions { margin-top: .95rem; }
+.guest .ticket-progress {
+  margin-top: 1rem; padding: clamp(1rem, 2vw, 1.5rem);
+  border: 1px solid var(--ui-line); border-radius: 1.2rem; background: white;
+}
+.guest .ticket-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: .35rem 1rem; justify-content: space-between; }
+.guest .ticket-head h2 { margin: 0; font-size: 1.1rem; }
+.guest .ticket-reference { color: var(--ui-muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
+.guest .ticket-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; margin-top: 1rem; }
+.guest .ticket-steps span { color: var(--ui-muted); font-size: .875rem; }
+.guest .ticket-steps span::before { content: ""; display: block; height: .42rem; margin-bottom: .45rem; background: var(--ui-line); border-radius: 1rem; }
+.guest .ticket-steps .reached::before { background: var(--ui-accent); }
+.guest .ticket-steps .current { color: var(--ui-accent-dark); font-weight: 700; }
+.guest .ticket-progress[data-stage="done"] .reached::before { background: #287254; }
+.guest .ticket-progress[data-stage="done"] .current { color: #266345; }
+.guest .ticket-status { margin: .8rem 0 0; color: var(--ui-text); font-size: .92rem; }
 .guest .actions button { min-height: 3.4rem; background: #fff; border-color: var(--ui-line); font-weight: 650; }
 .guest .actions button:hover { background: #f1eafb; border-color: #c9bafa; }
 .guest .photo-preview { display: flex; align-items: center; gap: .55rem; }
