@@ -23,6 +23,7 @@ export interface AgentModelTurnOutput {
   readonly modelName: string;
   readonly mode: 'live' | 'mock';
   readonly text: string;
+  readonly modelContent?: Content;
   readonly functionCalls: readonly AgentModelToolCall[];
   readonly usage: {
     readonly inputTokens: number;
@@ -158,6 +159,7 @@ export function createLiveGeminiModelClient(params: {
         modelName: response.modelVersion ?? params.model,
         mode: 'live',
         text: response.text ?? '',
+        modelContent: response.candidates?.[0]?.content,
         functionCalls,
         usage: { inputTokens, outputTokens }
       };

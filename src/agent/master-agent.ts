@@ -477,8 +477,8 @@ export async function runMasterAgent(req: MasterAgentRequest): Promise<MasterAge
         });
       }
 
-      // Append model's requested function calls to conversation history
-      contents.push({
+      // Gemini authenticates subsequent tool turns using the original signed model parts.
+      contents.push(turn.modelContent ?? {
         role: 'model',
         parts: turn.functionCalls.map((call) => ({
           functionCall: {
