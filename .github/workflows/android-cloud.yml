@@ -1,0 +1,13 @@
+name: Android cloud verification
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  signed-update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Boot Android and test the published update
+        shell: bash
+        run: bash tests/android/cloud-update.sh
