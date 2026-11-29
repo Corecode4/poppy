@@ -105,6 +105,11 @@ export async function createCalls(db, auth, push = null, { timezone, interpretWo
   router.get('/events', auth.requireUser, async (req, res, next) => {
     try {
       await recordPresence(req.user.handle);
+      res.set('Cache-Control', 'private, no-store');
+      if (req.query.latest === '1') {
+        const row = await one('SELECT MAX(id) AS id FROM poppy_call_events WHERE handle=?', req.user.handle);
+        return res.json({ cursor: Number(row?.id || 0), events: [] });
+      }
       const after = Math.max(0, Number(req.query.after) || 0);
       const events = await all('SELECT id,payload FROM poppy_call_events WHERE handle=? AND id>? ORDER BY id LIMIT 100', req.user.handle, after);
       const cursor = events.length ? Number(events.at(-1).id) : after;

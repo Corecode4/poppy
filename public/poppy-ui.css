@@ -167,6 +167,12 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .field .panel, .field .issue, .field .tile, .field .auth-form { border-color: var(--ui-line); box-shadow: var(--ui-shadow); }
 .field .bottom-nav button { min-height: 46px; border-radius: .85rem; }
 .field .bottom-nav button.selected { color: var(--ui-accent-dark); background: var(--ui-soft); }
+.field .passkey-form { margin-top: 1rem; }
+.field .passkey-form .text-button { display: block; padding: .75rem 0; font-size: .875rem; }
+.field .passkey-form .form-note { color: var(--ui-muted); font-size: .875rem; }
+.field #accountButton { min-height: 40px; white-space: nowrap; }
+.field .browser-calls h2 { margin-bottom: .4rem; }
+.field .browser-calls p { margin-bottom: 0; font-size: .875rem; }
 .field .ask-bar button { min-width: 44px; height: 44px; }
 .field .issue-photo { max-width: 100%; height: auto; aspect-ratio: 4/3; object-fit: cover; }
 .field .dialog-actions { position: sticky; bottom: 0; background: white; z-index: 1; }

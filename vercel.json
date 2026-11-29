@@ -60,6 +60,10 @@
       "dest": "/poppy-app.html"
     },
     {
+      "src": "/worker/?",
+      "dest": "/poppy-staff.html"
+    },
+    {
       "handle": "filesystem"
     }
   ],

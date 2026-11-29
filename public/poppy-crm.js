@@ -194,7 +194,7 @@ function openInvite() {
 $('openWorkerInvite').onclick = openInvite;
 document.querySelector('[data-invite-worker]').onclick = openInvite;
 function showSetup(handle,setupCode) {
-  $('workerInviteLink').value = `Poppy worker username: @${handle}\nOne-time setup code: ${setupCode}\nIn Poppy for Android, open Worker calls and tasks → Set up my passkey.`;
+  $('workerInviteLink').value = `Poppy worker username: @${handle}\nOne-time setup code: ${setupCode}\nOn the web, open ${location.origin}/worker and choose “First time? Set up your passkey.”\nOn Android, open Poppy Worker and choose “Set up my passkey.”`;
   $('inviteLinkField').hidden = false;
   $('inviteHint').textContent = 'This setup code expires in 7 days.';
   $('createWorkerInvite').hidden = true;

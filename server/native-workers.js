@@ -11,6 +11,7 @@ const handleOf = value => String(value || '').trim().toLowerCase().replace(/^@/,
 const signingDigest = '01fd88b2f3cf0f429428cb703b2947e22468d7b6383c097e1310efa1fca5377f';
 const androidOrigin = 'android:apk-key-hash:' + Buffer.from(signingDigest,'hex').toString('base64url');
 const rpID = 'poppy-property-ops.vercel.app';
+const browserOrigin = 'https://' + rpID;
 
 export async function createNativeWorkers(db, auth, env, hooks) {
   await db.exec(`
@@ -98,7 +99,7 @@ export async function createNativeWorkers(db, auth, env, hooks) {
     return worker && !worker.credential_id && CODE.test(code) &&
       Number(worker.setup_expires_at)>Date.now() && worker.setup_hash===digest(code);
   }
-  router.post('/options', async (req,res,next) => {
+  router.post(['/options', '/web/options'], async (req,res,next) => {
     try {
       if (!auth.throttle(req)) return res.status(429).json({error:'Please wait before trying again.'});
       const handle = handleOf(req.body?.handle);
@@ -118,9 +119,11 @@ export async function createNativeWorkers(db, auth, env, hooks) {
       res.json({ options,ticket });
     } catch(error) {next(error);}
   });
-  router.post('/verify', async (req,res,next) => {
+  router.post(['/verify', '/web/verify'], async (req,res,next) => {
     try {
       if (!auth.throttle(req)) return res.status(429).json({error:'Please wait before trying again.'});
+      const isWeb = req.path === '/web/verify';
+      if (isWeb && req.get('Origin') !== browserOrigin) return wrong(res);
       const ticket = String(req.body?.ticket||''), setupCode = String(req.body?.setupCode||'');
       if (!CODE.test(ticket) || !req.body?.credential) return wrong(res);
       const worker = await lookup(handleOf(req.body?.handle));
@@ -132,7 +135,7 @@ export async function createNativeWorkers(db, auth, env, hooks) {
       const {credential:response} = req.body;
       let verified;
       try {
-        const checks = {response,expectedChallenge:pending.challenge,expectedOrigin:androidOrigin,expectedRPID:rpID,requireUserVerification:true};
+        const checks = {response,expectedChallenge:pending.challenge,expectedOrigin:isWeb ? browserOrigin : androidOrigin,expectedRPID:rpID,requireUserVerification:true};
         verified = setupCode ? await verifyRegistrationResponse(checks) : await verifyAuthenticationResponse({...checks,
           credential:{id:worker.credential_id,publicKey:Buffer.from(worker.public_key,'base64url'),counter:Number(worker.signature_counter)}});
       } catch { return wrong(res); }
