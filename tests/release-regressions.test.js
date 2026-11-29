@@ -28,6 +28,16 @@ test('a clean server boots and keeps worker polling and CRM history scoped', asy
       assert.equal(response.status,302);
       assert.equal(response.headers.get('location'),'/operator-login');
     }
+    for (const alias of ['/workers', '/worker-console', '/staff']) {
+      const r = await fetch(base + alias, { redirect: 'manual' });
+      assert.equal(r.status, 302);
+      assert.equal(r.headers.get('location'), '/worker');
+    }
+    for (const alias of ['/console', '/office']) {
+      const r = await fetch(base + alias, { redirect: 'manual' });
+      assert.equal(r.status, 302);
+      assert.equal(r.headers.get('location'), '/poppy.html');
+    }
     assert.equal((await fetch(base+'/poppy.html',{headers:auth('office')})).status,200);
     const writeCase = (id, owner, worker, status, updated) => query('INSERT INTO poppy_issues VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(id,owner,'BER-204','Guest',null,'Sink leaking','Plumbing',worker,'normal',status,null,null,now,updated);

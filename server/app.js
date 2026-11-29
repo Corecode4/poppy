@@ -370,6 +370,8 @@ app.use('/api/poppy', ops);
 app.use('/api/poppy-public', publicAgent);
 app.get('/', (_req, res) => res.sendFile(resolve(root, 'public/poppy-app.html')));
 app.get(['/worker', '/poppy-staff.html'], (_req, res) => res.sendFile(resolve(root, 'public/poppy-staff.html')));
+app.get(['/workers', '/worker-console', '/staff', '/staff-console'], (_req, res) => res.redirect(302, '/worker'));
+app.get(['/console', '/office', '/office-console', '/operator'], (_req, res) => res.redirect(302, '/poppy.html'));
 app.get('/operator-login', (_req, res) => res.sendFile(resolve(root, 'public/poppy-office-login.html')));
 app.get('/poppy.html', async (req, res, next) => {
   try {

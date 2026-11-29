@@ -13,6 +13,7 @@ test('Poppy production office setup and one-use worker invitation', async () => 
     const auth = await createAuth(db, { NODE_ENV: 'production', POPPY_OFFICE_EMAIL: 'office@poppy.test', POPPY_SETUP_TOKEN: 'a'.repeat(48) });
     await createPoppyOps(db,auth);
     const app = express(); app.use(express.json()); app.use('/api/auth', auth.router);
+    app.get('/api/portal/check', auth.requirePortalSession, (_req, res) => res.json({ ok: true }));
     app.use((error,_req,res,_next) => res.status(error.status || 500).json({error:error.message}));
     server = app.listen(0, '127.0.0.1');
     await new Promise((resolve) => server.once('listening', resolve));
@@ -41,7 +42,11 @@ test('Poppy production office setup and one-use worker invitation', async () => 
     assert.equal((await readRoute()).backup_handle,'plumber3');
     assert.equal((await post('/api/auth/register', { email: 'worker2@poppy.test', handle: 'plumber2', password: 'worker-password-123', inviteCode: invite.data.code })).status, 403);
     assert.equal((await post('/api/auth/password', { email: 'worker@poppy.test', password: 'wrong-password' })).status, 401);
-    assert.equal((await post('/api/auth/password', { email: 'worker@poppy.test', password: 'worker-password-123' })).status, 200);
+    const pwWorker = await post('/api/auth/password', { email: 'worker@poppy.test', password: 'worker-password-123' });
+    assert.equal(pwWorker.status, 200);
+    // When transactional email delivery is off, password sign-in grants a verified portal session.
+    const portalRes = await fetch(base + '/api/portal/check', { headers: { cookie: pwWorker.cookie } });
+    assert.equal(portalRes.status, 200);
   } finally { if (server) await new Promise((resolve) => server.close(resolve)); db.close(); }
 });
 

@@ -314,6 +314,47 @@ $("workerSetupToggle").onclick = () => {
   $("workerPasskeySubmit").textContent = show ? "Create passkey" : "Sign in with passkey";
   $("workerAuthStatus").hidden = true;
 };
+function b64urlToBytes(value) {
+  const pad = '='.repeat((4 - (value.length % 4)) % 4);
+  const bin = atob(String(value).replace(/-/g, '+').replace(/_/g, '/') + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function bytesToB64url(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function parseCreationOpts(opts) {
+  if (window.PublicKeyCredential?.parseCreationOptionsFromJSON) return window.PublicKeyCredential.parseCreationOptionsFromJSON(opts);
+  return {
+    ...opts,
+    challenge: b64urlToBytes(opts.challenge),
+    user: { ...opts.user, id: b64urlToBytes(opts.user.id) },
+    excludeCredentials: (opts.excludeCredentials || []).map(c => ({ ...c, id: b64urlToBytes(c.id) }))
+  };
+}
+function parseRequestOpts(opts) {
+  if (window.PublicKeyCredential?.parseRequestOptionsFromJSON) return window.PublicKeyCredential.parseRequestOptionsFromJSON(opts);
+  return {
+    ...opts,
+    challenge: b64urlToBytes(opts.challenge),
+    allowCredentials: (opts.allowCredentials || []).map(c => ({ ...c, id: b64urlToBytes(c.id) }))
+  };
+}
+function serializeCredential(cred) {
+  if (typeof cred.toJSON === 'function') return cred.toJSON();
+  const r = cred.response;
+  const response = { clientDataJSON: bytesToB64url(r.clientDataJSON) };
+  if (r.attestationObject) response.attestationObject = bytesToB64url(r.attestationObject);
+  if (r.authenticatorData) response.authenticatorData = bytesToB64url(r.authenticatorData);
+  if (r.signature) response.signature = bytesToB64url(r.signature);
+  if (r.userHandle) response.userHandle = bytesToB64url(r.userHandle);
+  if (typeof r.getTransports === 'function') response.transports = r.getTransports();
+  return { id: cred.id, rawId: bytesToB64url(cred.rawId), type: cred.type, response, clientExtensionResults: cred.getClientExtensionResults?.() || {} };
+}
 $("passkeyForm").onsubmit = async event => {
   event.preventDefault();
   const status = $("workerAuthStatus");
@@ -324,16 +365,15 @@ $("passkeyForm").onsubmit = async event => {
   status.textContent = "Getting your passkey ready…";
   status.hidden = false;
   try {
-    const passkey = window.PublicKeyCredential;
-    if (!passkey?.parseCreationOptionsFromJSON || !passkey.parseRequestOptionsFromJSON || !navigator.credentials) {
+    if (!window.PublicKeyCredential || !navigator.credentials) {
       throw new Error("Use an up-to-date browser with passkey support, or open Poppy Worker on Android.");
     }
     const { options, ticket } = await api("/native-workers/web/options", { handle, setupCode });
     const credential = setupCode
-      ? await navigator.credentials.create({ publicKey: passkey.parseCreationOptionsFromJSON(options) })
-      : await navigator.credentials.get({ publicKey: passkey.parseRequestOptionsFromJSON(options) });
+      ? await navigator.credentials.create({ publicKey: parseCreationOpts(options) })
+      : await navigator.credentials.get({ publicKey: parseRequestOpts(options) });
     if (!credential) throw new Error("No passkey was selected. Try again.");
-    const { user } = await api("/native-workers/web/verify", { handle, setupCode, ticket, credential: credential.toJSON() });
+    const { user } = await api("/native-workers/web/verify", { handle, setupCode, ticket, credential: serializeCredential(credential) });
     $("passkeyForm").reset();
     await bootSignedIn(user);
   } catch (error) {

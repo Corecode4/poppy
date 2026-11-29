@@ -76,8 +76,39 @@
       "dest": "/poppy-staff.html"
     },
     {
-      "src": "/portal(?:/(?:tenant|contractor|manager))?/?",
-      "dest": "/poppy-portal.html"
+      "src": "/(?:workers|worker-console|staff|staff-console)/?",
+      "status": 302,
+      "headers": {
+        "Location": "/worker"
+      }
+    },
+    {
+      "src": "/(?:console|office|office-console|operator)/?",
+      "status": 302,
+      "headers": {
+        "Location": "/poppy.html"
+      }
+    },
+    {
+      "src": "/portal/?",
+      "status": 302,
+      "headers": {
+        "Location": "https://poppy-arbio-staging.vercel.app/portal"
+      }
+    },
+    {
+      "src": "/portal/(tenant|contractor|manager)/?",
+      "status": 302,
+      "headers": {
+        "Location": "https://poppy-arbio-staging.vercel.app/portal/$1"
+      }
+    },
+    {
+      "src": "/poppy-voice-call\\.html",
+      "status": 302,
+      "headers": {
+        "Location": "https://poppy-arbio-staging.vercel.app/poppy-voice-call.html"
+      }
     },
     {
       "handle": "filesystem"

@@ -155,7 +155,7 @@ export async function createAuth(db, env, sendEmail = createMailer(env)) {
       if (await one('SELECT id FROM users WHERE email=?', email)) return res.status(409).json({ error: 'The office account is already set up.' });
       const user = { id: randomUUID(), email, handle };
       await run('INSERT INTO users (id,email,handle,password_hash) VALUES (?,?,?,?)', user.id, email, handle, passwordHash(password));
-      res.json({ user: await issueSession(res, user) });
+      res.json({ user: await issueSession(res, user, !sendEmail) });
     } catch (error) { next(error); }
   });
   router.post(['/password', '/office-password'], async (req, res, next) => {
@@ -168,7 +168,7 @@ export async function createAuth(db, env, sendEmail = createMailer(env)) {
       if (!user || (req.path === '/office-password' && !isOffice(user)) || !passwordMatches(password, user.password_hash)) {
         return res.status(401).json({ error: 'Invalid email or password.' });
       }
-      res.json({ user: await issueSession(res, user) });
+      res.json({ user: await issueSession(res, user, !sendEmail) });
     } catch (error) { next(error); }
   });
   router.post('/invites', requireUser, requireOffice, async (req, res, next) => {
