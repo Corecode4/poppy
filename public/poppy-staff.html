@@ -14,7 +14,7 @@
   <script src="/poppy-web-install.js" defer></script>
   <script src="/poppy-transport.js" defer></script>
   <script src="/poppy-voice.js" defer></script>
-  <script type="module" src="/poppy-staff.js"></script>
+  <script type="module" src="/poppy-staff.js?v=worker-entry-2"></script>
 </head>
 <body class="field">
   <div class="shell">
@@ -22,6 +22,7 @@
     <main>
       <section id="authView" class="auth-view" hidden>
         <div class="auth-art"><span aria-hidden="true">✳</span><h1>Poppy Worker</h1><p>Answer Poppy calls, check your schedule, and report progress on assigned tasks.</p></div>
+        <p class="form-note" id="workerSessionNote" role="status" hidden>This browser is signed in to the office. Use your worker account to open your assignments.</p>
         <form id="passkeyForm" class="auth-form passkey-form" hidden>
           <h2>Sign in with a passkey</h2>
           <label>Worker username<input id="workerUsername" autocomplete="username" required maxlength="25" placeholder="@username" autocapitalize="none" spellcheck="false"></label>
@@ -34,7 +35,6 @@
         <form id="codeForm" class="auth-form" hidden><label>Six-digit code<input id="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="000000"></label><button class="solid" type="submit">Continue to Poppy</button></form>
         <form id="passwordForm" class="auth-form" hidden><h2>Worker sign in</h2><label>Email address<input id="loginEmail" type="email" autocomplete="email" required></label><label>Password<input id="loginPassword" type="password" autocomplete="current-password" required></label><button class="solid" type="submit">Sign in</button></form>
         <form id="registerForm" class="auth-form" hidden><h2 id="joinTitle">Join with an office invitation</h2><p id="joinHelp" hidden>Create your account, then turn on call alerts.</p><label>Your email<input id="registerEmail" type="email" autocomplete="email" required></label><label>Your worker username<input id="registerHandle" autocomplete="username" required></label><label>New password (at least 12 characters)<input id="registerPassword" type="password" autocomplete="new-password" minlength="12" required></label><label id="inviteCodeField">Your invitation code<input id="inviteCode" required></label><button class="solid" type="submit">Join Poppy</button></form>
-        <p class="form-note"><a href="/operator-login">Operator sign-in</a></p>
       </section>
       <div id="workspace" hidden>
         <section class="panel browser-calls" id="browserCalls" hidden><h2>Username calls</h2><p>Keep this tab open to receive calls here. For alerts when the browser is closed, use the Poppy Worker Android app.</p></section>

@@ -106,7 +106,8 @@ async function enableClosedAppCalls() {
 }
 async function bootSignedIn(user) {
   if (user.email.toLowerCase() === state.authConfig?.officeEmail) {
-    location.replace('/poppy.html');
+    showWorkerSignIn();
+    $("workerSessionNote").hidden = false;
     return;
   }
   state.user = user; $("authView").hidden = true; $("workspace").hidden = false; $("bottomNav").hidden = false;
@@ -134,8 +135,17 @@ async function bootSignedIn(user) {
   setInterval(() => { if (!document.hidden) void refresh({ notify: true }).catch(() => {}); }, 20000);
 }
 async function init() {
-  state.authConfig = await api("/auth/config").catch(() => ({ production: false }));
+  try {
+    state.authConfig = await api("/auth/config");
+  } catch {
+    $("connection").textContent = "Worker sign-in unavailable";
+    toast("Could not load worker sign-in. Reload the page to try again.");
+    return;
+  }
   if (!joinedInvite) try { const result = await api("/auth/me"); if (result.user) return await bootSignedIn(result.user); } catch {}
+  showWorkerSignIn();
+}
+function showWorkerSignIn() {
   $("authView").hidden = false; $("connection").innerHTML = "<i></i> Sign in for voice";
   $("passkeyForm").hidden = joinedInvite || !state.authConfig.officeReady;
   $("emailForm").hidden = Boolean(state.authConfig.production);

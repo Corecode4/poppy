@@ -6,7 +6,7 @@ self.addEventListener('push', (event) => {
       body: 'A guest left an update for your assigned property task. Open Poppy to read it.',
       icon: '/poppy-icon-192.png', badge: '/poppy-icon-192.png',
       tag: `poppy-message-${payload.issueId}`,
-      data: { url: '/poppy-staff.html' }
+      data: { url: '/worker' }
     }));
     return;
   }
@@ -15,16 +15,18 @@ self.addEventListener('push', (event) => {
     body: 'A property task is waiting. Open Poppy to answer.',
     icon: '/poppy-icon-192.png', badge: '/poppy-icon-192.png',
     tag: `poppy-call-${payload.callId}`, requireInteraction: true, renotify: true, vibrate: [180, 120, 180],
-    data: { url: `/poppy-staff.html?call=${payload.callId}` }
+    data: { url: `/worker?call=${payload.callId}` }
   }));
 });
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const path = event.notification.data?.url || '/poppy-staff.html';
+  const target = new URL('/worker', self.location.origin);
+  const callId = new URL(event.notification.data?.url || '/worker', self.location.origin).searchParams.get('call');
+  if (/^[a-f0-9-]{36}$/.test(callId || '')) target.searchParams.set('call', callId);
   event.waitUntil((async () => {
     const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const existing = windows.find((client) => new URL(client.url).pathname === '/poppy-staff.html');
-    if (existing) { await existing.navigate(path); return existing.focus(); }
-    return clients.openWindow(path);
+    const existing = windows.find(client => ['/worker', '/worker/', '/poppy-staff.html'].includes(new URL(client.url).pathname));
+    if (existing) { await existing.navigate(target.href); return existing.focus(); }
+    return clients.openWindow(target.href);
   })());
 });
