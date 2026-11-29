@@ -4,7 +4,7 @@ This file lists account identifiers and ownership boundaries only. Never add pas
 
 | Service | Poppy resource | Account / owner | Access and separation |
 | --- | --- | --- | --- |
-| GitHub | `Corecode4/poppy`, branch `poppy` | `Corecode4`; account email and exclusivity still need owner verification | Private repository required while calling logic is confidential. Check repository visibility and collaborator list before sharing. |
+| GitHub | `Corecode4/poppy`, branch `poppy` | `Corecode4`; requested Poppy email `abhishekarora9872@gmail.com` is the local Git author email, but the GitHub account email and exclusivity still need owner verification | Private repository required while calling logic is confidential. Check repository visibility and collaborator list before sharing. |
 | Netlify | `poppy-arbio-ops`, site ID `ab590b8c-119e-4c36-b8fe-dbed37cbbb6d` | `abhishekarora.germany@gmail.com` | Poppy site, functions, deployment settings, and private environment variables. Guest site is public; management routes require Poppy sign-in. No GitHub connection. |
 | Turso | `poppy` organization, `poppy-live` database, Frankfurt | `abhishekarora.germany@gmail.com` | Poppy case and call data. The database token belongs only in Netlify secret settings and ignored local configuration. |
 | Gradium | Poppy voice API key | Confirmed by owner as Poppy-only; account login is not recorded here | Key belongs only in Netlify secret settings and ignored local configuration. Confirm the Gradium account has no other projects before granting team access. |
