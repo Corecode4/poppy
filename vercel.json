@@ -24,7 +24,7 @@
       }
     },
     {
-      "src": "/android/(guest/)?update\\.json",
+      "src": "/android/(?:(?:guest|worker)/)?update\\.json",
       "headers": {
         "Cache-Control": "no-store"
       },

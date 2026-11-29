@@ -5,7 +5,6 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.app.Person;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -58,13 +57,8 @@ public final class NativeCallAlerts extends FirebaseMessagingService {
                 .setAutoCancel(true)
                 .setTimeoutAfter(110_000);
 
-        if (Build.VERSION.SDK_INT >= 31) {
-            Person caller = new Person.Builder().setName("Poppy").setImportant(true).build();
-            alert.setStyle(Notification.CallStyle.forIncomingCall(caller, decline, answer));
-        } else {
-            alert.addAction(new Notification.Action.Builder(null, "Decline", decline).build());
-            alert.addAction(new Notification.Action.Builder(null, "Answer", answer).build());
-        }
+        alert.addAction(new Notification.Action.Builder(null, "Decline", decline).build());
+        alert.addAction(new Notification.Action.Builder(null, "Answer", answer).build());
         manager.notify(callId, 1, alert.build());
     }
 

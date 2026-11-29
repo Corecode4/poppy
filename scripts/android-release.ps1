@@ -35,7 +35,7 @@ try {
       throw 'This version has already been staged. Use a higher version code.'
     }
     if (!(Test-Path $releasePath)) { Copy-Item -LiteralPath $apk -Destination $releasePath }
-    $manifestDirectory = if ($Audience -eq 'guest') { Join-Path $UpdateDirectory 'guest' } else { $UpdateDirectory }
+    $manifestDirectory = Join-Path $UpdateDirectory $Audience
     New-Item -ItemType Directory -Force $manifestDirectory | Out-Null
     @{ versionCode = $Version; sha256 = $digest } | ConvertTo-Json | Set-Content (Join-Path $manifestDirectory 'update.json')
   }

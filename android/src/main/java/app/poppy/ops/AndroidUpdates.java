@@ -41,7 +41,7 @@ final class AndroidUpdates {
     private void checkForUpdate() {
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) new URL(BuildConfig.ORIGIN + "/android/" + (BuildConfig.WORKER_APP ? "" : "guest/") + "update.json").openConnection();
+            connection = (HttpURLConnection) new URL(BuildConfig.ORIGIN + "/android/" + (BuildConfig.WORKER_APP ? "worker/" : "guest/") + "update.json").openConnection();
             connection.setConnectTimeout(4500);
             connection.setReadTimeout(6500);
             connection.setInstanceFollowRedirects(false);
