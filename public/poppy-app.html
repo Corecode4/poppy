@@ -1,11 +1,114 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#30194f"><link rel="manifest" href="/poppy-manifest.webmanifest"><link rel="stylesheet" href="/poppy-app.css"><title>Poppy · Your property contact</title><script src="/poppy-web-install.js" defer></script><script src="/poppy-app.js" defer></script></head>
-<body><div class="shell"><header><div class="mark">p</div><div class="brand"><b>poppy<span>.</span></b><small>Your property contact</small></div><span class="no-signin">No sign-in needed</span></header><main>
-<p class="eyebrow">✳ &nbsp; HERE WHEN YOU NEED HELP</p><h1>Tell Poppy what’s going on<span>.</span></h1><p class="intro">One conversation for guests and property teams. Report a problem, share a photo, or check a follow-up.</p>
-<section class="voice"><div class="voice-status">✳ &nbsp; <span id="voiceStatus">Checking voice…</span></div><button id="talkButton" class="orb" aria-label="Talk to Poppy">✳</button><h2 id="voiceTitle">Tap to talk to Poppy</h2><p>Tell me about a problem or ask for an update.</p><p id="voiceTranscript" class="transcript" aria-live="polite"></p><button id="stopButton" class="stop" hidden>Finish speaking</button></section>
-<section class="chat"><div class="section-head"><h2>Chat with Poppy</h2><span>Voice or text, your choice</span></div><div id="messages" class="messages" aria-live="polite"><div class="bubble poppy">Hi, I’m Poppy. Tell me what happened, or give me your private case reference for an update.</div></div><form id="chatForm" class="composer"><label for="chatPhoto" class="attach" title="Add a photo">＋</label><input id="chatPhoto" type="file" accept="image/jpeg,image/png,image/webp" hidden><input id="chatInput" aria-label="Message Poppy" maxlength="1200" placeholder="Message Poppy…"><button aria-label="Send message">➤</button></form><div id="photoPreview" class="photo-preview" hidden></div></section>
-<div class="actions"><button id="reportButton">Report an issue <span>↗</span></button><button id="trackButton">Check my case <span>↗</span></button><button id="messageButton">Message the worker <span>↗</span></button></div><p class="privacy">Keep your private case reference to see updates and leave a message without creating an account.</p></main><footer><b>poppy<span>.</span></b><button id="installPoppy" type="button">Add to home screen</button><a href="/poppy-staff.html">Worker calls</a><a href="/poppy.html">Management office</a></footer></div>
-<dialog id="installHelp"><div class="dialog-head"><h2>Add Poppy to Android</h2><button type="button" data-close="installHelp" aria-label="Close">×</button></div><p>In Chrome, open the menu and choose <strong>Add to home screen</strong>. If offered, choose <strong>Install</strong>.</p><p>Workers can open <a href="/poppy-staff.html">Worker calls</a>, sign in, and enable call notifications.</p></dialog>
-<dialog id="reportDialog"><form id="reportForm"><div class="dialog-head"><h2>Tell Poppy what happened</h2><button type="button" data-close="reportDialog" aria-label="Close">×</button></div><p>We’ll send this to the property office and keep a follow-up record.</p><label>Property code<input id="propertyCode" name="propertyCode" required placeholder="BER-204" maxlength="10"></label><label>Your name<input name="guestName" required maxlength="100" placeholder="Your name"></label><label>Issue or complaint<textarea id="problem" name="problem" required maxlength="1200" placeholder="What happened? Where is it?"></textarea></label><label>Photo <small>optional, up to 2 MB</small><input id="reportPhoto" name="image" type="file" accept="image/jpeg,image/png,image/webp"></label><button class="submit">Send to Poppy</button></form></dialog>
-<dialog id="trackDialog"><form id="trackForm"><div class="dialog-head"><h2>Check your case</h2><button type="button" data-close="trackDialog" aria-label="Close">×</button></div><p>Your case is saved on this device. You can also enter its private reference and access code.</p><label>Case reference<input id="trackReference" required placeholder="P-1234ABCD"></label><label>Private access code<input id="trackToken" required placeholder="Your private code"></label><button class="submit">Show update</button><div id="trackResult"></div></form></dialog>
-<dialog id="messageDialog"><form id="messageForm"><div class="dialog-head"><h2>Leave a message for the worker</h2><button type="button" data-close="messageDialog" aria-label="Close">×</button></div><p>Speak to Poppy or type your message, then review it before sending. The property office also receives it.</p><label>Case reference<input id="messageReference" required placeholder="P-1234ABCD"></label><label>Private access code<input id="messageToken" type="password" required placeholder="Your private code"></label><label>Your message<textarea id="workerMessage" required maxlength="1000" placeholder="What should the worker know?"></textarea></label><button class="submit">Send message</button></form></dialog><div id="toast" class="toast" role="status" hidden></div></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#281641">
+  <meta name="description" content="Talk to Poppy about your stay. Report an issue, share a photo, or check in with your property team.">
+  <link rel="manifest" href="/poppy-manifest.webmanifest">
+  <link rel="icon" href="/poppy-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/poppy-app.css">
+  <title>Poppy · Your property contact</title>
+  <script src="/poppy-web-install.js" defer></script>
+  <script type="module" src="/poppy-app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to conversation</a>
+  <div class="shell">
+    <header class="site-header">
+      <a href="/" class="wordmark" aria-label="Poppy home">poppy<span>.</span></a>
+      <span class="brand-context">Guest support</span>
+      <button id="installPoppy" type="button" class="install">Add to home screen</button>
+    </header>
+    <main id="main">
+      <div class="intro">
+        <h1>How can I help <em>with your stay?</em></h1>
+        <p>Talk to Poppy or send a message to reach your property team. No sign-in needed.</p>
+      </div>
+      <div class="conversation">
+        <section class="voice" aria-labelledby="voiceTitle">
+          <div class="voice-status"><span class="levels" aria-hidden="true"><i></i><i></i><i></i></span><span id="voiceStatus">Checking voice…</span></div>
+          <div class="voice-main">
+            <button id="talkButton" class="orb" type="button" aria-label="Talk to Poppy" aria-describedby="voiceHelp">
+              <span class="sphere" aria-hidden="true"></span>
+              <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            </button>
+            <h2 id="voiceTitle">Tap to talk to Poppy</h2>
+            <p id="voiceHelp">Start with what happened. Poppy will ask for the details.</p>
+          </div>
+          <p id="voiceTranscript" class="transcript" aria-label="Latest voice exchange"></p>
+          <div class="session-actions">
+            <button id="stopButton" type="button" hidden>Finish speaking</button>
+            <button id="endConversation" type="button" hidden>End conversation</button>
+          </div>
+        </section>
+        <section class="chat" aria-labelledby="chatTitle">
+          <div class="chat-head"><span class="chat-icon" aria-hidden="true"></span><h2 id="chatTitle">Chat with Poppy</h2></div>
+          <div id="messages" class="messages" role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions text" tabindex="0">
+            <div class="bubble poppy">Hi, I’m Poppy. What’s happening at the property today?</div>
+          </div>
+          <p id="turnStatus" class="turn-status" role="status" aria-live="polite" aria-atomic="true"></p>
+          <div id="photoPreview" class="photo-preview" hidden></div>
+          <form id="chatForm" class="composer">
+            <label class="attach" title="Attach a photo">
+              <span class="photo-icon" aria-hidden="true"></span>
+              <input id="chatPhoto" class="visually-hidden" aria-label="Attach a photo" type="file" accept="image/jpeg,image/png,image/webp">
+            </label>
+            <input id="chatInput" aria-label="Message Poppy" maxlength="1200" placeholder="Message Poppy…" enterkeyhint="send">
+            <button class="send" type="submit" aria-label="Send message"><span class="send-icon" aria-hidden="true"></span></button>
+          </form>
+        </section>
+      </div>
+      <nav class="actions" aria-label="Case actions">
+        <button id="reportButton" type="button"><span class="action-icon report-icon" aria-hidden="true"></span>Report an issue</button>
+        <button id="trackButton" type="button"><span class="action-icon track-icon" aria-hidden="true"></span>Check my case</button>
+        <button id="messageButton" type="button"><span class="action-icon message-icon" aria-hidden="true"></span>Message the worker</button>
+      </nav>
+    </main>
+    <footer>
+      <a href="/" class="wordmark" aria-label="Poppy home">poppy<span>.</span></a>
+      <nav aria-label="Team access"><a href="/poppy-staff.html">Worker calls</a><a href="/poppy.html">Management office</a></nav>
+    </footer>
+  </div>
+
+  <dialog id="installHelp" aria-labelledby="installTitle">
+    <div class="dialog-content">
+      <div class="dialog-head"><h2 id="installTitle">Add Poppy to Android</h2><button type="button" data-close="installHelp" aria-label="Close">×</button></div>
+      <p>In Chrome, open the menu and choose <strong>Add to home screen</strong>. If offered, choose <strong>Install</strong>.</p>
+      <p>Workers can open <a href="/poppy-staff.html">Worker calls</a>, sign in, and enable call notifications.</p>
+    </div>
+  </dialog>
+  <dialog id="reportDialog" aria-labelledby="reportTitle">
+    <form id="reportForm">
+      <div class="dialog-head"><h2 id="reportTitle">Report an issue</h2><button type="button" data-close="reportDialog" aria-label="Close">×</button></div>
+      <p>Your property office will receive your report. Poppy will keep track of updates.</p>
+      <label>Property code<input id="propertyCode" name="propertyCode" required placeholder="BER-204" maxlength="10" autocapitalize="characters" spellcheck="false"></label>
+      <label>Your name<input name="guestName" required maxlength="100" autocomplete="name" placeholder="Your name"></label>
+      <label>What happened?<textarea id="problem" name="problem" required maxlength="1200" placeholder="Describe the problem and where it happened."></textarea></label>
+      <label>Photo <small>Optional · JPEG, PNG or WebP, up to 2 MB</small><input id="reportPhoto" name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+      <button class="submit" type="submit">Send report</button>
+    </form>
+  </dialog>
+  <dialog id="trackDialog" aria-labelledby="trackTitle">
+    <form id="trackForm">
+      <div class="dialog-head"><h2 id="trackTitle">Check your case</h2><button type="button" data-close="trackDialog" aria-label="Close">×</button></div>
+      <p>Use your private reference and access code to see the latest update.</p>
+      <label>Case reference<input id="trackReference" required placeholder="P-1234ABCD" autocapitalize="characters" spellcheck="false"></label>
+      <label>Private access code<input id="trackToken" type="password" required placeholder="Your access code" autocomplete="off"></label>
+      <button class="submit" type="submit">Show update</button>
+      <div id="trackResult" role="status" aria-live="polite"></div>
+    </form>
+  </dialog>
+  <dialog id="messageDialog" aria-labelledby="messageTitle">
+    <form id="messageForm">
+      <div class="dialog-head"><h2 id="messageTitle">Message the worker</h2><button type="button" data-close="messageDialog" aria-label="Close">×</button></div>
+      <p>Your message stays with the case so the assigned worker and office can read it.</p>
+      <label>Case reference<input id="messageReference" required placeholder="P-1234ABCD" autocapitalize="characters" spellcheck="false"></label>
+      <label>Private access code<input id="messageToken" type="password" required placeholder="Your access code" autocomplete="off"></label>
+      <label>Your message<textarea id="workerMessage" required maxlength="1000" placeholder="What should the worker know?"></textarea></label>
+      <button class="submit" type="submit">Send message</button>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

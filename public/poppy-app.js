@@ -1,51 +1,183 @@
+import { advance, blankDraft, quickIntent } from './poppy-dialogue.js';
+
 const $ = (id) => document.getElementById(id);
 const state = { voice: false, recording: null, photo: null, latest: null };
-let toastTimer, playback;
+let toastTimer, playback, speakingDone, pendingMic = false, voiceEpoch = 0;
+let handsFree = false, busy = false, draft = blankDraft();
 const safe = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const STATUS = { waiting: 'waiting for the team', progress: 'in progress', done: 'complete' };
 function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4200); }
 async function api(path, body) { const response = await fetch('/api/poppy-public' + path, { method: body === undefined ? 'GET' : 'POST', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Poppy is unavailable.'); return data; }
 function bubble(text, who) { const item = document.createElement('div'); item.className = `bubble ${who}`; item.textContent = text; $('messages').append(item); $('messages').scrollTop = $('messages').scrollHeight; }
-async function speak(text) { if (!state.voice) return; try { playback?.pause(); const response = await fetch('/api/poppy-public/voice/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) }); if (!response.ok) return; const url = URL.createObjectURL(await response.blob()); playback = new Audio(url); playback.onended = () => URL.revokeObjectURL(url); await playback.play(); } catch {} }
+function stopPlayback() {
+  playback?.pause();
+  speakingDone?.();
+}
+async function speak(text, epoch = voiceEpoch) {
+  if (!state.voice || !handsFree || epoch !== voiceEpoch) return;
+  let url;
+  try {
+    stopPlayback();
+    $('turnStatus').textContent = 'Poppy is speaking…';
+    const response = await fetch('/api/poppy-public/voice/tts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: text.slice(0,500) }), signal: AbortSignal.timeout(24000)
+    });
+    if (!response.ok) throw new Error('Voice playback unavailable.');
+    if (!handsFree || epoch !== voiceEpoch) return;
+    url = URL.createObjectURL(await response.blob());
+    if (!handsFree || epoch !== voiceEpoch) return;
+    playback = new Audio(url);
+    await new Promise((resolve,reject) => {
+      speakingDone = resolve;
+      playback.onended = resolve;
+      playback.onerror = () => reject(new Error('Audio could not play.'));
+      playback.play().catch(reject);
+    });
+  } catch { endVoice(); toast('The reply is in chat. Tap the microphone to resume voice.'); }
+  finally { if (url) URL.revokeObjectURL(url); speakingDone = undefined; }
+}
 async function showCase(reference, token) { const result = await api('/cases/lookup', { reference, token }); $('trackResult').innerHTML = `<strong>${safe(result.reference)} · ${safe(result.propertyCode)} · ${safe(result.status)}</strong>${result.updates.map((u) => `<div class="item">${safe(u.body)}<br><small>${new Date(u.created_at).toLocaleString()}</small></div>`).join('')}`; return result; }
 function savedCase() { try { return JSON.parse(localStorage.getItem('poppy_case') || 'null'); } catch { return null; } }
-function openMessage(message = '') { const record = savedCase(); if (record) { $('messageReference').value = record.reference; $('messageToken').value = record.token; } if (message) $('workerMessage').value = message; $('messageDialog').showModal(); }
-async function respond(text) {
-  const message = String(text || '').trim(); if (!message) return;
-  bubble(message, 'user');
-  const code = message.toUpperCase().match(/\b[A-Z]{2,5}-\d{2,6}\b/)?.[0];
-  let reply;
-  if (/^(?:please\s+)?(?:leave|send|tell|message)\b.*\b(?:worker|maintenance|plumber|electrician|technician)\b/i.test(message)) {
-    openMessage(message.replace(/^(?:please\s+)?(?:leave|send|tell|message)\b.*?\b(?:worker|maintenance|plumber|electrician|technician)\b(?:\s+(?:that|to say))?\s*[:,]?\s*/i, '').trim() || message);
-    reply = 'I wrote your message. Review it and press Send message. Your private case code is required so it reaches the right worker.';
-  } else if (/update|status|follow.?up|case|progress/i.test(message)) {
-    const record = savedCase();
-    if (record) { try { const result = await showCase(record.reference, record.token); reply = `Your case ${record.reference} for ${result.propertyCode} is ${result.status}. ${result.updates[0]?.body || ''}`; } catch { reply = 'I could not check that case right now. Use “Check my case” and your private access code.'; } }
-    else { $('trackDialog').showModal(); reply = 'Enter your private case reference and access code to see an update. A property code alone is not enough to open a private case.'; }
-  } else if (/^(hello|hi|help|what can you do)[!?.\s]*$/i.test(message)) {
-    reply = 'I can take a property issue or complaint, attach a photo, and help you check a case. What happened?';
-  } else {
-    $('reportDialog').showModal();
-    if (code) $('propertyCode').value = code;
-    $('problem').value = message;
-    if (state.photo) { try { $('reportPhoto').files = state.photo; } catch {} }
-    reply = `I can send this to the property office${code ? ` for ${code}` : ''}. Add your name and property code, then review the report before sending it.`;
+function openMessage(message = '') { const record = state.latest || savedCase(); if (record) { $('messageReference').value = record.reference; $('messageToken').value = record.token; } if (message) $('workerMessage').value = message; $('messageDialog').showModal(); }
+function remember(record) {
+  try { localStorage.setItem('poppy_case',JSON.stringify(record)); return true; }
+  catch { state.latest = record; return false; }
+}
+function clearPhoto() {
+  state.photo = null; $('chatPhoto').value = ''; $('photoPreview').hidden = true;
+  if (state.photoUrl) URL.revokeObjectURL(state.photoUrl);
+  state.photoUrl = null;
+}
+async function executeTurn(turn) {
+  const record = state.latest || savedCase();
+  if (turn.effect === 'identify' || turn.effect === 'identifyNote') {
+    endVoice();
+    if (turn.effect === 'identifyNote') openMessage();
+    else $('trackDialog').showModal();
+    return 'Enter your case reference and private access code in the form to continue.';
   }
-  bubble(reply, 'poppy'); $('voiceTranscript').textContent = `You: ${message}\nPoppy: ${reply}`; void speak(reply);
+  if (turn.effect === 'lookup') {
+    const result = await showCase(record.reference,record.token);
+    return 'Your case for '+result.propertyCode+' is '+(STATUS[result.status] || result.status)+'. '+(result.updates[0]?.body || '');
+  }
+  if (turn.effect === 'sendNote') {
+    const result = await api('/cases/message',{reference:record.reference,token:record.token,message:turn.draft.note});
+    draft = blankDraft();
+    return result.workerAssigned ? 'Your message is saved for the assigned worker and the office.' : 'Your message is saved for the office. The worker will see it once assigned.';
+  }
+  if (turn.effect === 'create') {
+    const data = await api('/cases',{propertyCode:turn.draft.propertyCode,guestName:turn.draft.name,
+      problem:turn.draft.problem,imageData:await readPhoto(state.photo?.[0])});
+    state.latest = { reference:data.reference,token:data.token };
+    const saved = remember(state.latest);
+    draft=blankDraft(); clearPhoto();
+    $('trackReference').value=data.reference; $('trackToken').value=data.token;
+    return (data.officeConnected?'Your report reached the office.':'Your report was saved and is waiting for the office connection.')+
+      ' Your case reference is '+data.reference+'. '+(saved?'This device can now check its progress.':'Keep this tab open to access your case.');
+  }
+  return turn.reply;
+}
+async function respond(input) {
+  const message = String(input || '').trim();
+  if (!message || busy) return;
+  busy = true; $('chatForm').querySelector('button').disabled = true;
+  bubble(message,'user'); $('turnStatus').textContent = 'Poppy is thinking…';
+  let turn;
+  try {
+    const intent = quickIntent(message);
+    turn = advance(draft,message,{intent,hasCase:Boolean(state.latest || savedCase())});
+    const reply = await executeTurn(turn);
+    if(!['create','sendNote'].includes(turn.effect)) draft=turn.draft;
+    bubble(reply,'poppy'); $('voiceTranscript').textContent = reply;
+    await speak(reply);
+  } catch (error) {
+    endVoice();
+    if(turn?.effect==='create'||turn?.effect==='sendNote') {
+      draft=blankDraft();
+      bubble('I could not confirm delivery. Please check your case or contact the office before sending it again.','poppy');
+    } else bubble(error.message || 'I could not complete that request. Please try again.','poppy');
+  } finally { busy=false; $('chatForm').querySelector('button').disabled=false; $('turnStatus').textContent=''; }
 }
 async function readPhoto(file) { if (!file?.size) return undefined; if (file.size > 2 * 1024 * 1024) throw new Error('Choose a photo under 2 MB.'); if (!['image/jpeg','image/png','image/webp'].includes(file.type)) throw new Error('Choose a JPEG, PNG or WebP photo.'); return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('Could not read the photo.')); reader.readAsDataURL(file); }); }
 function wav(chunks, sampleRate) { const length = chunks.reduce((n, c) => n + c.length, 0); const bytes = new ArrayBuffer(44 + length * 2); const view = new DataView(bytes); const write = (offset, text) => { for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i)); }; write(0,'RIFF'); view.setUint32(4,36 + length * 2,true); write(8,'WAVE'); write(12,'fmt '); view.setUint32(16,16,true); view.setUint16(20,1,true); view.setUint16(22,1,true); view.setUint32(24,sampleRate,true); view.setUint32(28,sampleRate * 2,true); view.setUint16(32,2,true); view.setUint16(34,16,true); write(36,'data'); view.setUint32(40,length * 2,true); let offset = 44; for (const chunk of chunks) for (const sample of chunk) { view.setInt16(offset, Math.max(-1,Math.min(1,sample)) * 32767,true); offset += 2; } return new Uint8Array(bytes); }
 function base64(bytes) { let result = ''; for (let i = 0; i < bytes.length; i += 8192) result += String.fromCharCode(...bytes.subarray(i,i + 8192)); return btoa(result); }
-async function startRecording() { if (!state.voice) return toast('Voice is temporarily unavailable. Chat still works.'); const stream = await navigator.mediaDevices.getUserMedia({ audio: true }); const context = new AudioContext(); const source = context.createMediaStreamSource(stream); const processor = context.createScriptProcessor(4096,1,1); const chunks = []; processor.onaudioprocess = (event) => chunks.push(new Float32Array(event.inputBuffer.getChannelData(0))); source.connect(processor); processor.connect(context.destination); state.recording = { stream, context, source, processor, chunks, timer: setTimeout(() => void stopRecording(), 6500) }; $('talkButton').classList.add('listening'); $('voiceTitle').textContent = 'Listening to you…'; $('stopButton').hidden = false; }
-async function stopRecording() { const r = state.recording; if (!r) return; state.recording = null; clearTimeout(r.timer); r.processor.disconnect(); r.source.disconnect(); r.stream.getTracks().forEach((track) => track.stop()); $('talkButton').classList.remove('listening'); $('stopButton').hidden = true; $('voiceTitle').textContent = 'Poppy is listening…'; const audio = base64(wav(r.chunks,r.context.sampleRate)); await r.context.close(); try { const result = await api('/voice/stt', { audio }); $('voiceTitle').textContent = 'Tap to talk to Poppy'; if (result.text) await respond(result.text); else toast('I could not hear the words. Please try again.'); } catch (error) { $('voiceTitle').textContent = 'Tap to try again'; toast(error.message); } }
-$('talkButton').onclick = () => state.recording ? void stopRecording() : void startRecording().catch((error) => toast(error.message));
-$('stopButton').onclick = () => void stopRecording();
-$('chatForm').onsubmit = (event) => { event.preventDefault(); const text = $('chatInput').value; $('chatInput').value = ''; void respond(text); };
-$('chatPhoto').onchange = (event) => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 2 * 1024 * 1024) return toast('Choose a photo under 2 MB.'); state.photo = event.target.files; const url = URL.createObjectURL(file); $('photoPreview').innerHTML = `<img src="${url}" alt="Selected photo"> Photo ready for your report`; $('photoPreview').hidden = false; bubble('Photo attached. Describe the issue so I can include it in a report.', 'poppy'); };
-$('reportButton').onclick = () => $('reportDialog').showModal();
-$('trackButton').onclick = () => { const record = savedCase(); if (record) { $('trackReference').value = record.reference; $('trackToken').value = record.token; } $('trackDialog').showModal(); };
-$('messageButton').onclick = () => openMessage();
+function releaseMic(r) {
+  if (!r) return;
+  clearTimeout(r.timer); r.processor.onaudioprocess=null;
+  r.processor.disconnect(); r.source.disconnect(); r.stream.getTracks().forEach(t=>t.stop());
+  void r.context.close().catch(()=>{});
+}
+function endVoice() {
+  handsFree=false; voiceEpoch++; stopPlayback();
+  const r=state.recording; state.recording=null; releaseMic(r);
+  $('talkButton').classList.remove('listening'); $('talkButton').setAttribute('aria-pressed','false');
+  $('endConversation').hidden=true; $('stopButton').hidden=true;
+  $('voiceTitle').textContent='Talk to Poppy'; $('turnStatus').textContent='';
+}
+async function startRecording(epoch = voiceEpoch) {
+  if (!handsFree || epoch!==voiceEpoch || state.recording || pendingMic) return;
+  pendingMic=true;
+  let stream, context;
+  try {
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+    if (!handsFree || epoch!==voiceEpoch) {stream.getTracks().forEach(t=>t.stop());return;}
+    context=new AudioContext(); await context.resume();
+    if (!handsFree || epoch!==voiceEpoch) {stream.getTracks().forEach(t=>t.stop());await context.close();return;}
+    const source=context.createMediaStreamSource(stream), processor=context.createScriptProcessor(4096,1,1);
+    const r={stream,context,source,processor,chunks:[],heard:false,lastSound:0,epoch};
+    state.recording=r;
+    processor.onaudioprocess = event => {
+      const data=event.inputBuffer.getChannelData(0); r.chunks.push(new Float32Array(data));
+      let energy=0; for(let i=0;i<data.length;i+=4) energy+=data[i]*data[i];
+      if(Math.sqrt(4*energy/data.length)>0.014){r.heard=true;r.lastSound=performance.now();}
+      if(r.heard && performance.now()-r.lastSound>1400) void stopRecording();
+    };
+    source.connect(processor); processor.connect(context.destination);
+    r.timer=setTimeout(()=>void stopRecording(),16000);
+    $('voiceTitle').textContent='Listening…'; $('turnStatus').textContent='Listening. Pause when you finish.';
+    $('talkButton').classList.add('listening'); $('talkButton').setAttribute('aria-pressed','true');
+    $('stopButton').hidden=false; $('endConversation').hidden=false;
+  } catch(error) {
+    stream?.getTracks().forEach(t=>t.stop()); if(context?.state==='running') await context.close();
+    endVoice(); toast(error.name==='NotAllowedError'?'Microphone access is off. You can continue in chat.':'Microphone unavailable. You can continue in chat.');
+  } finally {pendingMic=false;}
+}
+async function stopRecording() {
+  const r=state.recording;
+  if(!r) return;
+  state.recording=null; const rate=r.context.sampleRate; releaseMic(r);
+  $('stopButton').hidden=true; $('talkButton').classList.remove('listening');
+  $('voiceTitle').textContent='Listening to your message…';
+  if (!r.heard) {endVoice();toast('No speech detected. Tap to try again.');return;}
+  try {
+    const result=await api('/voice/stt',{audio:base64(wav(r.chunks,rate))});
+    if(r.epoch!==voiceEpoch) return;
+    if(!result.text?.trim()){endVoice();toast('I didn’t catch that. Tap to try again.');return;}
+    await respond(result.text);
+    if(handsFree && r.epoch===voiceEpoch) await startRecording(r.epoch);
+  } catch(error){endVoice();toast(error.message);}
+}
+$('talkButton').onclick=()=>{
+  if(state.recording) return void stopRecording();
+  if(pendingMic || busy || handsFree) return;
+  if(!state.voice) return toast('Voice is unavailable. You can continue in chat.');
+  handsFree=true; voiceEpoch++; $('endConversation').hidden=false; void startRecording();
+};
+$('endConversation').onclick=endVoice;
+$('stopButton').onclick=()=>void stopRecording();
+document.addEventListener('visibilitychange',()=>{if(document.hidden && handsFree)endVoice();});
+$('chatForm').onsubmit=event=>{
+  event.preventDefault(); if(busy) return;
+  if(handsFree) endVoice();
+  const value=$('chatInput').value; $('chatInput').value=''; void respond(value);
+};
+$('chatPhoto').onchange = (event) => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 2 * 1024 * 1024) return toast('Choose a photo under 2 MB.'); state.photo = event.target.files; if(state.photoUrl) URL.revokeObjectURL(state.photoUrl); const url = state.photoUrl = URL.createObjectURL(file); $('photoPreview').innerHTML = `<img src="${url}" alt="Selected photo"> Photo ready for your report`; $('photoPreview').hidden = false; bubble('Photo attached. Describe the issue so I can include it in a report.', 'poppy'); };
+$('reportButton').onclick = () => { endVoice(); $('reportDialog').showModal(); };
+$('trackButton').onclick = () => { endVoice(); const record = state.latest || savedCase(); if (record) { $('trackReference').value = record.reference; $('trackToken').value = record.token; } $('trackDialog').showModal(); };
+$('messageButton').onclick = () => { endVoice(); openMessage(); };
 document.addEventListener('click', (event) => { const close = event.target.closest('[data-close]'); if (close) $(close.dataset.close).close(); });
-$('reportForm').onsubmit = async (event) => { event.preventDefault(); const form = new FormData(event.target); try { const photo = form.get('image')?.size ? form.get('image') : state.photo?.[0]; const imageData = await readPhoto(photo); const result = await api('/cases', { propertyCode: form.get('propertyCode'), guestName: form.get('guestName'), problem: form.get('problem'), imageData }); localStorage.setItem('poppy_case', JSON.stringify({ reference: result.reference, token: result.token })); $('reportDialog').close(); event.target.reset(); state.photo = null; $('photoPreview').hidden = true; const reply = result.officeConnected ? `Report received. Your private case reference is ${result.reference}. I saved it on this device so you can ask for an update later.` : `Your report was saved as ${result.reference}. The office connection is still being set up, so the team has not received it yet. Keep this reference for updates.`; bubble(reply,'poppy'); $('voiceTranscript').textContent = reply; void speak(reply); } catch (error) { toast(error.message); } };
-$('trackForm').onsubmit = async (event) => { event.preventDefault(); try { const reference = $('trackReference').value.trim().toUpperCase(), token = $('trackToken').value.trim(); const result = await showCase(reference,token); localStorage.setItem('poppy_case', JSON.stringify({ reference, token })); bubble(`Case ${reference} is ${result.status}. ${result.updates[0]?.body || ''}`,'poppy'); } catch (error) { toast(error.message); } };
-$('messageForm').onsubmit = async (event) => { event.preventDefault(); try { const reference = $('messageReference').value.trim().toUpperCase(), token = $('messageToken').value.trim(), message = $('workerMessage').value.trim(); const result = await api('/cases/message', { reference, token, message }); localStorage.setItem('poppy_case', JSON.stringify({ reference, token })); $('messageDialog').close(); $('workerMessage').value = ''; const reply = result.workerAssigned ? 'Your message is saved for the assigned worker and property office. Poppy will include it in the next worker call.' : 'Your message is saved for the office. The worker will see it when assigned.'; bubble(reply, 'poppy'); $('voiceTranscript').textContent = reply; void speak(reply); } catch (error) { toast(error.message); } };
+$('reportForm').onsubmit = async (event) => { event.preventDefault(); const form = new FormData(event.target); try { const photo = form.get('image')?.size ? form.get('image') : state.photo?.[0]; const imageData = await readPhoto(photo); const result = await api('/cases', { propertyCode: form.get('propertyCode'), guestName: form.get('guestName'), problem: form.get('problem'), imageData }); remember(state.latest = {reference:result.reference, token:result.token}); draft=blankDraft(); $('reportDialog').close(); event.target.reset(); clearPhoto(); const reply = result.officeConnected ? `Report received. Your private case reference is ${result.reference}. I saved it on this device so you can ask for an update later.` : `Your report was saved as ${result.reference}. The office connection is still being set up, so the team has not received it yet. Keep this reference for updates.`; bubble(reply,'poppy'); $('voiceTranscript').textContent = reply; void speak(reply); } catch (error) { toast(error.message); } };
+$('trackForm').onsubmit = async (event) => { event.preventDefault(); try { const reference = $('trackReference').value.trim().toUpperCase(), token = $('trackToken').value.trim(); const result = await showCase(reference,token); remember(state.latest = {reference,token}); bubble(`Case ${reference} is ${result.status}. ${result.updates[0]?.body || ''}`,'poppy'); } catch (error) { toast(error.message); } };
+$('messageForm').onsubmit = async (event) => { event.preventDefault(); try { const reference = $('messageReference').value.trim().toUpperCase(), token = $('messageToken').value.trim(), message = $('workerMessage').value.trim(); const result = await api('/cases/message', { reference, token, message }); remember(state.latest = {reference,token}); $('messageDialog').close(); $('workerMessage').value = ''; const reply = result.workerAssigned ? 'Your message is saved for the assigned worker and property office. Poppy will include it in the next worker call.' : 'Your message is saved for the office. The worker will see it when assigned.'; bubble(reply, 'poppy'); $('voiceTranscript').textContent = reply; void speak(reply); } catch (error) { toast(error.message); } };
 void api('/status').then((result) => { state.voice = result.voice; $('voiceStatus').textContent = result.voice ? 'Gradium voice ready' : 'Voice unavailable · chat is ready'; }).catch(() => { $('voiceStatus').textContent = 'Voice unavailable · chat is ready'; });
