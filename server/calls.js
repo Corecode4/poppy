@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { assessWorkerFeedback } from './agent-brain.js';
 
-export async function createCalls(db, auth, push = null, { timezone } = {}) {
+export async function createCalls(db, auth, push = null, { timezone, interpretWorker } = {}) {
   await db.exec(`
     CREATE TABLE IF NOT EXISTS poppy_presence (handle TEXT PRIMARY KEY, seen_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS poppy_call_events (id INTEGER PRIMARY KEY AUTOINCREMENT, handle TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL);
@@ -68,7 +68,13 @@ export async function createCalls(db, auth, push = null, { timezone } = {}) {
       ? `Poppy follow-up for property ${issue.property_code}. Task: ${issue.problem}. Please report what has been done, what remains, and the next visit time if needed.`
       : `Poppy task for property ${issue.property_code}. Guest problem: ${issue.problem}. Your assigned role is ${issue.role || 'maintenance'}. Please say whether you accept and when you can attend. Confirm completion only after the work is done.`;
     const latestMessage = await one("SELECT body FROM poppy_updates WHERE issue_id=? AND audience='worker' AND kind='guest_message' ORDER BY created_at DESC LIMIT 1", issue.id);
-    const spokenInstructions = latestMessage ? `${instructions} Latest guest message: ${latestMessage.body.slice(0, 1000)}` : instructions;
+    const previous = purpose === 'followup' ? await one(`SELECT COALESCE(d.notes, c.summary) AS notes FROM poppy_calls c
+      LEFT JOIN poppy_call_dialogue d ON d.call_id=c.id WHERE c.issue_id=? AND c.to_handle=? AND c.status='completed'
+      ORDER BY c.created_at DESC LIMIT 1`, issue.id, issue.worker_handle) : null;
+    const spokenInstructions = [instructions,
+      previous?.notes && `Your last update: ${previous.notes.slice(-450)}`,
+      latestMessage?.body && `Latest guest message: ${latestMessage.body.slice(0, 550)}`
+    ].filter(Boolean).join(' ');
     const now = Date.now();
     const call = { id: randomUUID(), issue_id: issue.id, from_handle: office.handle, to_handle: issue.worker_handle, purpose, status: 'ringing', instructions: spokenInstructions, summary: null, created_at: now, updated_at: now, appointment_at: null };
     const inserted = await run(`INSERT INTO poppy_calls SELECT ?,?,?,?,?,?,?,?,?,?,?
@@ -158,10 +164,14 @@ export async function createCalls(db, auth, push = null, { timezone } = {}) {
         }
         const scheduled = await one('SELECT scheduled_at FROM poppy_task_schedule WHERE issue_id=?', call.issue_id);
         const saved = await one('SELECT * FROM poppy_call_dialogue WHERE call_id=?', call.id);
-        const feedback = assessWorkerFeedback(summary, {
-          timezone, purpose: call.purpose, appointmentAt, scheduled: Number(scheduled?.scheduled_at) > Date.now(),
-          priorQuestion: saved?.question || ''
-        });
+        const now = Date.now();
+        const context = { now, timezone, purpose: call.purpose, appointmentAt,
+          scheduled: Number(scheduled?.scheduled_at) > now, priorQuestion: saved?.question || '' };
+        let feedback = assessWorkerFeedback(summary, context);
+        if (interpretWorker && req.body?.dialogue === true && !feedback.done && !feedback.declined && !feedback.parts && !feedback.checkBack && !feedback.appointment) {
+          const interpretation = await interpretWorker(summary, context.priorQuestion);
+          if (interpretation && interpretation !== 'unknown') feedback = assessWorkerFeedback(summary, { ...context, interpretation });
+        }
         appointmentAt = feedback.appointment;
         let question = feedback.question;
         if (appointmentAt && !feedback.done && await one(`SELECT 1 FROM poppy_task_schedule s JOIN poppy_issues i ON i.id=s.issue_id

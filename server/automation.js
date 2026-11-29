@@ -172,6 +172,7 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
         appointmentAt: Number(call.appointment_at) > clock() ? Number(call.appointment_at) : null
       });
       if (feedback.appointment <= clock()) feedback.appointment = null;
+      if (feedback.checkBack <= clock()) feedback.checkBack = null;
       const issue = await one('SELECT * FROM poppy_issues WHERE id=?', call.issue_id);
       if (!issue) return finish(job, 'issue_removed');
       if (issue.state === 'done') return finish(job, 'already_complete');
@@ -190,6 +191,8 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
         await update(issue.id, 'guest', 'scheduled', `Visit scheduled for ${new Intl.DateTimeFormat('en-GB', { dateStyle:'medium', timeStyle:'short', timeZone:timezone }).format(feedback.appointment)} (${timezone}) at ${issue.property_code}.`);
       } else if (feedback.parts) {
         await update(issue.id, 'guest', 'parts_pending', `The worker is waiting for a part for ${issue.property_code}. Poppy will check again.`);
+      } else if (feedback.checkBack) {
+        await update(issue.id, 'guest', 'progress', `The worker is still handling the ${issue.property_code} task. Poppy has scheduled another check-in.`);
       } else if (call.purpose === 'followup') {
         await update(issue.id, 'guest', 'progress', `The ${issue.property_code} task is still in progress. Poppy will check again.`);
       } else {
@@ -201,6 +204,7 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
       const next = feedback.checkBack > clock() ? feedback.checkBack :
         Math.max(baseline, !feedback.parts && storedVisit ? storedVisit + 30 * MINUTE : 0);
       await run('UPDATE poppy_issues SET next_followup_at=?,reminded_at=NULL WHERE id=?', next, issue.id);
+      if (feedback.checkBack) await update(issue.id, 'office', 'callback_scheduled', `Poppy will call @${call.to_handle} back at ${new Date(next).toISOString()}.`);
       await finish(job, 'accepted');
       await enqueue(issue.id, 'followup', next);
     });

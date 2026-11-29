@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createAuth } from './auth.js';
 import { createCalls } from './calls.js';
+import { createWorkerInterpreter } from './worker-language-model.js';
 import { createAutomation } from './automation.js';
 import { createPush } from './push.js';
 import { createPoppyOps } from './poppy-ops.js';
@@ -13,7 +14,7 @@ import { createNativePush } from './native-push.js';
 import { finalizeWav } from './gradium-wav.js';
 
 const root = resolve(process.cwd());
-export async function createApp(env = process.env, { serverless = false, openDatabase } = {}) {
+export async function createApp(env = process.env, { serverless = false, openDatabase, runAgentTimer = !serverless } = {}) {
 if (!openDatabase) throw new Error('Poppy database adapter is missing.');
 if (env.NODE_ENV === 'production' && (!env.POPPY_OFFICE_EMAIL || !env.POPPY_SETUP_TOKEN || !env.PUSH_PUBLIC_KEY || !env.PUSH_PRIVATE_KEY || !env.GRADIUM_API_KEY)) throw new Error('Poppy production credentials are incomplete.');
 if (env.NODE_ENV === 'production' && serverless && (!env.TURSO_DATABASE_URL || !env.TURSO_AUTH_TOKEN)) throw new Error('Poppy hosted database credentials are incomplete.');
@@ -75,8 +76,8 @@ const calls = await createCalls(db, auth, {
   async send(handle, call) {
     return await nativePush.account(handle) ? nativePush.send(handle,call) : push.send(handle,call);
   }
-}, { timezone: env.POPPY_PROPERTY_TZ });
-const automation = await createAutomation(db, calls, { intervalMs: serverless ? 0 : 10000, timezone: env.POPPY_PROPERTY_TZ });
+}, { timezone: env.POPPY_PROPERTY_TZ, interpretWorker: createWorkerInterpreter(env) });
+const automation = await createAutomation(db, calls, { intervalMs: runAgentTimer ? 10000 : 0, timezone: env.POPPY_PROPERTY_TZ });
 calls.setAutomation(automation);
 Object.assign(hooks, { enqueue: automation.enqueue, jobs: automation.jobs, guestFeedback: automation.guestFeedback });
 
