@@ -117,9 +117,15 @@ export async function createAuth(db, env, sendEmail = createMailer(env)) {
     try {
       res.set('Cache-Control', 'no-store');
       const user = await current(req);
-      if (isOffice(user)) return res.json({ signedIn: true });
       const token = req.body?.token;
-      if (typeof token !== 'string' || !OFFICE_LINK.test(token)) {
+      const validFormat = typeof token === 'string' && OFFICE_LINK.test(token);
+      if (isOffice(user)) {
+        if (validFormat) {
+          await run('DELETE FROM poppy_office_links WHERE token_hash=? AND user_id=?', hash(token), user.id);
+        }
+        return res.json({ signedIn: true });
+      }
+      if (!validFormat) {
         return res.status(400).json({ error: 'This Poppy office link is invalid.' });
       }
       const signedIn = await db.transaction(async () => {

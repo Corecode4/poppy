@@ -111,6 +111,19 @@ test('a private office link creates one session and cannot be reused', async () 
     const response = await link('',{},'office');
     assert.equal(response.status,201);
     const {token} = await response.json();
+    const ownerLink = await (await link('', {}, 'office')).json();
+    const opened = await link('/redeem', {token: ownerLink.token}, 'office');
+    assert.equal(opened.status, 200);
+    assert.equal(opened.headers.get('set-cookie'), null);
+    assert.equal((await link('/redeem', {token: ownerLink.token})).status, 410);
+    assert.equal((await link('/redeem', {token: ownerLink.token}, 'office')).status, 200);
+
+    const expired = await (await link('', {}, 'office')).json();
+    const expiredHash = createHash('sha256').update(expired.token).digest('hex');
+    await db.prepare('UPDATE poppy_office_links SET expires_at=0 WHERE token_hash=?').run(expiredHash);
+    assert.equal((await link('/redeem', {token: expired.token})).status, 410);
+    assert.equal((await link('/redeem', {token: expired.token}, 'office')).status, 200);
+
     const attempts = await Promise.all([link('/redeem',{token}),link('/redeem',{token})]);
     assert.deepEqual(attempts.map(result=>result.status).sort(),[200,410]);
     const cookie = attempts.find(result=>result.ok).headers.get('set-cookie').split(';')[0];
