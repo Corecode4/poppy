@@ -72,14 +72,10 @@ const calls = await createCalls(db, auth, {
   async send(handle, call) {
     return await nativePush.account(handle) ? nativePush.send(handle,call) : push.send(handle,call);
   }
-});
-const automation = await createAutomation(db, calls, { intervalMs: serverless ? 0 : 10000 });
+}, { timezone: env.POPPY_PROPERTY_TZ });
+const automation = await createAutomation(db, calls, { intervalMs: serverless ? 0 : 10000, timezone: env.POPPY_PROPERTY_TZ });
 calls.setAutomation(automation);
-Object.assign(hooks, { enqueue: async (...args) => {
-  const key = await automation.enqueue(...args);
-  if (serverless && args[1] === 'dispatch') await automation.tick();
-  return key;
-}, jobs: automation.jobs });
+Object.assign(hooks, { enqueue: automation.enqueue, jobs: automation.jobs, guestFeedback: automation.guestFeedback });
 
 app.use('/api/auth', auth.router);
 app.use('/api', push.router);

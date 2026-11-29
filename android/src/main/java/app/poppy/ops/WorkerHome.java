@@ -403,10 +403,19 @@ public final class WorkerHome extends Activity {
         task(() -> {
             JSONObject message = object("callId",id,"type",type);
             if (reply != null) message.put("reply",reply);
-            if ("ai-reply".equals(type) && appointment != null) message.put("appointmentAt", appointment);
-            request("/api/signal", message);
+            if ("ai-reply".equals(type)) {
+                message.put("dialogue", true);
+                if (appointment != null) message.put("appointmentAt", appointment);
+            }
+            JSONObject result = request("/api/signal", message);
             runOnUiThread(() -> {
-                if ("accept".equals(type)) {
+                String question = result.optString("question");
+                if (!question.isEmpty() && id.equals(activeCall)) {
+                    assignment.setText(question);
+                    replyBox.setText("");
+                    visitTime = null;
+                    audio.speak(question);
+                } else if ("accept".equals(type)) {
                     activeCall = null;
                     pendingCall = null; pendingAction = null;
                     refreshIncoming();
@@ -426,7 +435,7 @@ public final class WorkerHome extends Activity {
         }
         if (audio.isRecording()) { audio.finishRecording(); return; }
         String id = activeCall;
-        notice.setText("Listening. Tap Speak reply again when you finish.");
+        notice.setText("Listening. Pause at the end of your reply.");
         audio.listen(text -> {
             if (!id.equals(activeCall)) return;
             if (text.isEmpty()) notice.setText("I did not catch a reply. Speak again or type it.");

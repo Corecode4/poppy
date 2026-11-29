@@ -3,7 +3,7 @@ const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&am
 let snapshot = { issues: [], routes: [], updates: [], jobs: [] }, filter = 'all', activeIssue = null, editedRole = null, updateIssueId = null, toastTimer;
 const roles = ['Heating & HVAC','Plumbing','Electrical','Field operations'];
 function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4500); }
-async function api(path, body) { const res = await fetch('/api/poppy' + path, { method: body === undefined ? 'GET' : 'POST', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); const data = await res.json(); if (!res.ok) throw new Error(data.error || 'Could not update Poppy.'); return data; }
+async function api(path, body) { const res = await fetch('/api/poppy' + path, { method: body === undefined ? 'GET' : 'POST', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); if (res.status === 401) window.location.replace('/poppy-staff.html'); const data = await res.json(); if (!res.ok) throw new Error(data.error || 'Could not update Poppy.'); return data; }
 function roleFor(value) { const text = value.toLowerCase(); if (/heat|radiator|boiler|air.?con|hvac|heizung/.test(text)) return roles[0]; if (/leak|water|tap|sink|toilet|pipe|drain|plumb/.test(text)) return roles[1]; if (/light|power|socket|electric|wiring|lamp/.test(text)) return roles[2]; if (/key|lock|door|clean|handover|access/.test(text)) return roles[3]; return 'Review needed'; }
 function tone(issue) { return issue.state === 'done' ? 'done' : issue.followupDue || issue.urgency === 'urgent' ? 'urgent' : issue.state === 'progress' ? 'progress' : 'waiting'; }
 function status(issue) { return issue.state === 'done' ? 'Confirmed done' : issue.followupDue ? 'Follow-up due' : issue.urgency === 'urgent' ? 'Urgent' : issue.state === 'progress' ? 'In progress' : 'Awaiting action'; }
@@ -15,7 +15,7 @@ function render() {
   const issues = snapshot.issues, open = issues.filter((i) => i.state !== 'done'), urgent = open.filter((i) => tone(i) === 'urgent');
   $('metricOpen').textContent = open.length; $('metricUrgent').textContent = urgent.length; $('metricFollow').textContent = open.filter((i) => i.followupDue).length;
   $('heroProgress').textContent = String(open.filter((i) => i.state === 'progress').length).padStart(2,'0') + ' / ' + String(open.length).padStart(2,'0'); $('navCount').textContent = open.length;
-  $('liveOpsNote').textContent = `Shared service records for @${snapshot.user.handle} · updates every 20 seconds`;
+  $('liveOpsNote').textContent = `Shared service records for @${snapshot.user.handle} · updates every 10 seconds`;
   $('liveOps').innerHTML = issues.slice(0,5).map(service).join('') || '<div class="empty">No service records yet. Public reports will appear here.</div>';
   $('overviewServices').innerHTML = issues.slice(0,4).map(service).join('') || '<div class="empty">No requests yet.</div>';
   const groups = [...new Map(issues.map((i) => [i.propertyCode,i])).values()];
@@ -43,7 +43,12 @@ function render() {
     return `<div class="queue-row"><div class="queue-case"><strong>${esc(issue.propertyCode)} · ${title}</strong><span class="service-meta">${esc(issue.problem)} · ${issue.workerHandle ? '@'+esc(issue.workerHandle) : 'Worker needed'}</span></div><div class="queue-next">${esc(next)}${detail ? '<br>'+esc(detail) : ''}</div><div class="queue-actions"><span class="status ${jobTone}">${label}</span><button class="mini-btn" data-open-issue="${esc(issue.id)}">Open case</button></div></div>`;
   }).join('') || '<div class="empty">No active worker calls or follow-ups.</div>';
   const propertySearch = $('propertySearch').value.toLowerCase();
-  $('propertyGrid').innerHTML = groups.filter((i) => i.propertyCode.toLowerCase().includes(propertySearch)).map((i) => `<div class="property-card"><div class="property-graphic">⌂</div><strong>${esc(i.propertyCode)}</strong><small>${esc(i.problem)}</small>${tag(i)}</div>`).join('') || '<div class="empty">No matching property.</div>';
+  const notes = new Map();
+  for (const update of snapshot.updates) {
+    const property = byId.get(update.issueId)?.propertyCode;
+    if (property && !notes.has(property) && ['worker_feedback','guest_feedback','guest_message'].includes(update.kind)) notes.set(property, update.body);
+  }
+  $('propertyGrid').innerHTML = groups.filter((i) => i.propertyCode.toLowerCase().includes(propertySearch)).map((i) => `<div class="property-card"><div class="property-graphic">⌂</div><strong>${esc(i.propertyCode)}</strong><small>${esc(i.problem)}</small>${notes.has(i.propertyCode) ? `<p class="property-note">${esc(notes.get(i.propertyCode))}</p>` : ""}${tag(i)}</div>`).join('') || '<div class="empty">No matching property.</div>';
   const search = $('requestSearch').value.toLowerCase();
   const visible = issues.filter((i) => (filter === 'all' || tone(i) === filter || i.state === filter) && `${i.propertyCode} ${i.problem} ${i.guestName} ${i.role} ${i.workerHandle}`.toLowerCase().includes(search));
   $('requestRows').innerHTML = visible.map((i) => `<tr><td><strong>${esc(i.problem)}</strong><small>${esc(i.guestName)}</small></td><td><strong>${esc(i.propertyCode)}</strong></td><td><strong>${esc(i.role || 'Review needed')}</strong><small>${i.workerHandle ? '@' + esc(i.workerHandle) : 'Unassigned'}</small></td><td>${tag(i)}</td><td><button class="mini-btn" data-update="${esc(i.id)}">Update guest</button> <button class="mini-btn" data-follow="${esc(i.id)}">Follow-up</button>${i.hasImage ? ` <a class="mini-btn" href="/api/poppy/issues/${esc(i.id)}/image" target="_blank" rel="noopener">Photo</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No matching records.</td></tr>';
@@ -197,6 +202,16 @@ $('requestSearch').oninput = render; $('propertySearch').oninput = render;
 $('chatForm').onsubmit = (event) => { event.preventDefault(); const input = $('chatInput').value.trim(); if (!input) return; $('chatInput').value = ''; const log = $('chatLog'); const user = document.createElement('div'), reply = document.createElement('div'); user.className = 'message user'; user.textContent = input; reply.className = 'message agent'; reply.textContent = /urgent|today|priorit/i.test(input) ? `${snapshot.issues.filter((i) => tone(i) === 'urgent').length} cases need urgent attention. Check Service requests for details.` : 'I can help you review cases in the CRM. Use Service requests to update a guest or schedule a follow-up.'; log.append(user,reply); log.scrollTop = log.scrollHeight; };
 document.querySelectorAll('[data-prompt]').forEach((b) => b.onclick = () => { $('chatInput').value = b.dataset.prompt; $('chatForm').requestSubmit(); });
 $('imageUpload').onchange = () => toast('Attach case photos from the public Poppy conversation or the staff app.'); $('removeAttachment').onclick = () => { $('imageUpload').value = ''; };
+$('officeLogout').onclick = async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    if (!response.ok) throw new Error('Sign-out is temporarily unavailable. Please try again.');
+    window.location.replace('/poppy-staff.html');
+  } catch (error) { toast(error.message); button.disabled = false; }
+};
+window.addEventListener('pageshow', event => { if (event.persisted) window.location.reload(); });
 $('notifyBtn').onclick = () => toast(`${snapshot.updates.filter((u) => u.kind === 'followup_due').length} follow-up reminders in the CRM.`);
 $('today').textContent = new Date().toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
-void refresh().catch((error) => toast(error.message)); setInterval(() => { if (!document.hidden) void refresh().catch(() => {}); },20000);
+void refresh().catch((error) => toast(error.message)); setInterval(() => { if (!document.hidden) void refresh().catch(() => {}); },10000);

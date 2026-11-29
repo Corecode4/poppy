@@ -10,7 +10,7 @@ Local development stores case data in an ignored SQLite file. The local sign-in 
 
 ## Poppy pilot
 
-Download [Poppy Guest for Android](https://poppy-property-ops.vercel.app/android/releases/poppy-guest-1.0.8.apk) for voice, chat, photos, and case updates without sign-in. Download [Poppy Worker for Android](https://poppy-property-ops.vercel.app/android/releases/poppy-1.0.9.apk) for passkey sign-in, incoming calls, assigned tasks, and guest messages. The [operator console](https://poppy-property-ops.vercel.app/poppy.html) is private.
+Download [Poppy Guest for Android](https://poppy-property-ops.vercel.app/android/releases/poppy-guest-1.0.8.apk) for voice, chat, photos, and case updates without sign-in. Download [Poppy Worker for Android](https://poppy-property-ops.vercel.app/android/releases/poppy-1.0.10.apk) for passkey sign-in, incoming calls, assigned tasks, and guest messages. The [operator console](https://poppy-property-ops.vercel.app/poppy.html) is private.
 
 In the console, open **Workers → Add worker**, assign the username and role, and copy the one-time setup code. The worker opens Poppy Worker, enters the assigned username and setup code, creates a phone passkey, and enables native calls. Later sign-ins use the username and passkey. Subsequent app releases use the same signing identity. Android asks the user to approve installation.
 

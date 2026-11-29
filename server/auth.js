@@ -47,8 +47,9 @@ export async function createAuth(db, env) {
     res.cookie(cookieName, token, { httpOnly: true, secure, sameSite: 'lax', path: '/', maxAge: 30 * 86400000 });
     return { id: user.id, email: user.email, handle: user.handle };
   }
+  const sessionToken = req => (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
   async function current(req) {
-    const raw = (req.headers.cookie || '').split(';').map((x) => x.trim()).find((x) => x.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
+    const raw = sessionToken(req);
     if (!raw || raw.length > 120) return null;
     return one('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?', hash(raw), Date.now());
   }
@@ -56,6 +57,14 @@ export async function createAuth(db, env) {
     try { req.user = await current(req); if (!req.user) return res.status(401).json({ error: 'Sign in to continue.' }); next(); }
     catch (error) { next(error); }
   }
+  router.post('/logout', async (req, res, next) => {
+    try {
+      const token = sessionToken(req);
+      if (token && token.length <= 120) await run('DELETE FROM sessions WHERE token_hash=?', hash(token));
+      res.clearCookie(cookieName, { httpOnly: true, secure, sameSite: 'lax', path: '/' });
+      res.set('Cache-Control', 'no-store').json({ signedOut: true });
+    } catch (error) { next(error); }
+  });
   router.get('/me', async (req, res, next) => {
     try { const user = await current(req); res.json({ user: user ? { id: user.id, email: user.email, handle: user.handle } : null }); }
     catch (error) { next(error); }

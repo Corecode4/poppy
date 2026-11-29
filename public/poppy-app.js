@@ -1,9 +1,11 @@
 import { advance, blankDraft, quickIntent } from './poppy-dialogue.js';
+import { guestFollowup } from './poppy-guest-feedback.js';
+import { classifyIntent } from './poppy-intent.js';
 
 const $ = (id) => document.getElementById(id);
 const state = { voice: false, recording: null, photo: null, latest: null };
 let toastTimer, playback, speakingDone, pendingMic = false, voiceEpoch = 0;
-let handsFree = false, busy = false, draft = blankDraft();
+let handsFree = false, busy = false, draft = blankDraft(), caseCursor = '', caseReference = '', pollingCase = false;
 const safe = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const STATUS = { waiting: 'waiting for the team', progress: 'in progress', done: 'complete' };
 function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4200); }
@@ -66,6 +68,11 @@ async function executeTurn(turn) {
     draft = blankDraft();
     return result.workerAssigned ? 'Your message is saved for the assigned worker and the office.' : 'Your message is saved for the office. The worker will see it once assigned.';
   }
+  if (turn.effect === 'feedback') {
+    const result = await api('/cases/feedback',{reference:record.reference,token:record.token,outcome:turn.outcome,note:turn.note});
+    return result.state === 'done' ? 'Thanks for confirming. Your case is closed.' :
+      'I saved your feedback. The case is open and I’ll follow up with the worker.';
+  }
   if (turn.effect === 'create') {
     const data = await api('/cases',{propertyCode:turn.draft.propertyCode,guestName:turn.draft.name,
       problem:turn.draft.problem,imageData:await readPhoto(state.photo?.[0])});
@@ -85,8 +92,10 @@ async function respond(input) {
   bubble(message,'user'); $('turnStatus').textContent = 'Poppy is thinking…';
   let turn;
   try {
-    const intent = quickIntent(message);
-    turn = advance(draft,message,{intent,hasCase:Boolean(state.latest || savedCase())});
+    const hasCase = Boolean(state.latest || savedCase());
+    const outcome = hasCase && draft.step === 'idle' && guestFollowup(message);
+    const intent = quickIntent(message) || (!outcome && draft.step === 'idle' && classifyIntent(message));
+    turn = outcome ? { draft, effect:'feedback', outcome, note:message } : advance(draft,message,{intent,hasCase});
     const reply = await executeTurn(turn);
     if(!['create','sendNote'].includes(turn.effect)) draft=turn.draft;
     bubble(reply,'poppy'); $('voiceTranscript').textContent = reply;
@@ -99,6 +108,28 @@ async function respond(input) {
     } else bubble(error.message || 'I could not complete that request. Please try again.','poppy');
   } finally { busy=false; $('chatForm').querySelector('button').disabled=false; $('turnStatus').textContent=''; }
 }
+async function checkCaseUpdates() {
+  const current = state.latest || savedCase();
+  if (document.hidden || pollingCase || busy || !current) return;
+  pollingCase = true;
+  try {
+    const { updates } = await api('/cases/lookup', current);
+    if (caseReference !== current.reference) {
+      caseReference = current.reference;
+      caseCursor = '';
+    }
+    const cursor = updates[0]?.id;
+    if (cursor && caseCursor && caseCursor !== cursor) {
+      const newer = updates.slice(0, updates.findIndex(item => item.id === caseCursor) < 0 ? 1 : updates.findIndex(item => item.id === caseCursor));
+      newer.reverse().filter(item => !['received','message_sent','guest_feedback_received','guest_confirmed'].includes(item.kind))
+        .forEach(item => bubble(item.body,'poppy'));
+    }
+    if (cursor) caseCursor = cursor;
+  } catch { /* Keep the private case accessible through the case dialog. */ }
+  finally { pollingCase = false; }
+}
+window.setInterval(checkCaseUpdates, 20000);
+void checkCaseUpdates();
 async function readPhoto(file) { if (!file?.size) return undefined; if (file.size > 2 * 1024 * 1024) throw new Error('Choose a photo under 2 MB.'); if (!['image/jpeg','image/png','image/webp'].includes(file.type)) throw new Error('Choose a JPEG, PNG or WebP photo.'); return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('Could not read the photo.')); reader.readAsDataURL(file); }); }
 function wav(chunks, sampleRate) { const length = chunks.reduce((n, c) => n + c.length, 0); const bytes = new ArrayBuffer(44 + length * 2); const view = new DataView(bytes); const write = (offset, text) => { for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i)); }; write(0,'RIFF'); view.setUint32(4,36 + length * 2,true); write(8,'WAVE'); write(12,'fmt '); view.setUint32(16,16,true); view.setUint16(20,1,true); view.setUint16(22,1,true); view.setUint32(24,sampleRate,true); view.setUint32(28,sampleRate * 2,true); view.setUint16(32,2,true); view.setUint16(34,16,true); write(36,'data'); view.setUint32(40,length * 2,true); let offset = 44; for (const chunk of chunks) for (const sample of chunk) { view.setInt16(offset, Math.max(-1,Math.min(1,sample)) * 32767,true); offset += 2; } return new Uint8Array(bytes); }
 function base64(bytes) { let result = ''; for (let i = 0; i < bytes.length; i += 8192) result += String.fromCharCode(...bytes.subarray(i,i + 8192)); return btoa(result); }
@@ -126,14 +157,14 @@ async function startRecording(epoch = voiceEpoch) {
     catch { context = new AudioContext(); }
     await context.resume();
     if (!handsFree || epoch!==voiceEpoch) {stream.getTracks().forEach(t=>t.stop());await context.close();return;}
-    const source=context.createMediaStreamSource(stream), processor=context.createScriptProcessor(4096,1,1);
+    const source=context.createMediaStreamSource(stream), processor=context.createScriptProcessor(2048,1,1);
     const r={stream,context,source,processor,chunks:[],heard:false,lastSound:0,epoch};
     state.recording=r;
     processor.onaudioprocess = event => {
       const data=event.inputBuffer.getChannelData(0); r.chunks.push(new Float32Array(data));
       let energy=0; for(let i=0;i<data.length;i+=4) energy+=data[i]*data[i];
       if(Math.sqrt(4*energy/data.length)>0.014){r.heard=true;r.lastSound=performance.now();}
-      if(r.heard && performance.now()-r.lastSound>950) void stopRecording();
+      if(r.heard && performance.now()-r.lastSound>700) void stopRecording();
     };
     source.connect(processor); processor.connect(context.destination);
     r.timer=setTimeout(()=>void stopRecording(),16000);
@@ -153,7 +184,7 @@ async function stopRecording() {
   $('voiceTitle').textContent='Listening to your message…';
   if (!r.heard) {endVoice();toast('No speech detected. Tap to try again.');return;}
   try {
-    const result=await api('/voice/stt',{audio:base64(wav(r.chunks,rate))});
+    const result=await api('/voice/stt',{audio:base64(wav(r.chunks,rate)),language:'auto'});
     if(r.epoch!==voiceEpoch) return;
     if(!result.text?.trim()){endVoice();toast('I didn’t catch that. Tap to try again.');return;}
     await respond(result.text);

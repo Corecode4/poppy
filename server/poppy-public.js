@@ -9,6 +9,8 @@ const buckets = new Map();
 function allow(req, kind, max, windowMs) {
   const key = `${kind}:${req.ip}`;
   const now = Date.now();
+  if (buckets.size >= 4000) for (const [key, value] of buckets) if (value.until < now) buckets.delete(key);
+  if (buckets.size >= 5000 && !buckets.has(key)) return false;
   const previous = buckets.get(key);
   const bucket = !previous || previous.until < now ? { count: 0, until: now + windowMs } : previous;
   bucket.count += 1;
@@ -86,8 +88,23 @@ export async function createPoppyPublic(db, gradium, env, automation = {}, push 
       const record = await one("SELECT issue_id,access_hash FROM poppy_public_cases WHERE reference=?", reference);
       if (!record || record.access_hash !== tokenHash(token)) return res.status(404).json({ error: "Case not found." });
       const issue = await one("SELECT property_code,state,updated_at FROM poppy_issues WHERE id=?", record.issue_id);
-      const updates = await db.prepare("SELECT body,created_at FROM poppy_updates WHERE issue_id=? AND audience='guest' ORDER BY created_at DESC LIMIT 20").all(record.issue_id);
+      const updates = await db.prepare("SELECT id,kind,body,created_at FROM poppy_updates WHERE issue_id=? AND audience='guest' ORDER BY created_at DESC, rowid DESC LIMIT 20").all(record.issue_id);
       res.json({ reference, propertyCode: issue.property_code, status: issue.state, updatedAt: issue.updated_at, updates });
+    } catch (error) { next(error); }
+  });
+  router.post("/cases/feedback", async (req, res, next) => {
+    if (!allow(req, 'feedback', 10, 3600000)) return res.status(429).json({ error: 'Please wait before giving another update.' });
+    try {
+      const reference = String(req.body?.reference || '').trim().toUpperCase();
+      const token = String(req.body?.token || '');
+      const outcome = req.body?.outcome;
+      const note = String(req.body?.note || '').trim().slice(0, 1000);
+      if (!['unresolved','resolved'].includes(outcome) || !note) return res.status(400).json({ error:'Describe whether the issue was resolved.' });
+      const record = token && token.length <= 100 && await one('SELECT issue_id FROM poppy_public_cases WHERE reference=? AND access_hash=?', reference, tokenHash(token));
+      if (!record) return res.status(404).json({ error:'Case not found.' });
+      const result = await automation.guestFeedback?.(record.issue_id, outcome, note);
+      if (!result) return res.status(503).json({ error:'Case feedback is temporarily unavailable.' });
+      res.json(result);
     } catch (error) { next(error); }
   });
   router.post("/cases/message", async (req, res, next) => {

@@ -1,5 +1,4 @@
 import { propertyCode } from './poppy-dialogue.js';
-import { spokenVisit, workerOutcome } from './poppy-worker-turn.js';
 
 const $ = (id) => document.getElementById(id);
 const state = { user: null, authConfig: null, snapshot: { issues: [], routes: [], updates: [] }, status: null, transport: null, call: null, voiceBusy: false, lastReply: "", voiceEnabled: false, activeIssueId: null, seenUpdates: new Set() };
@@ -155,7 +154,7 @@ function onCall(call) {
   $("appointmentLabel").hidden = !(call.direction === "incoming" && call.status === "accepted");
   if (call.direction === "incoming" && justAccepted && call.instructions && state.voiceEnabled) void window.GradiumVoice.speak(call.instructions, { language: call.language || "en" }).catch(() => {});
 }
-async function sendSignal(data) { if (!state.transport || state.transport.readyState !== 1) throw new Error("Call connection is unavailable. Keep this app open and try again."); await state.transport.send(data); }
+async function sendSignal(data) { if (!state.transport || state.transport.readyState !== 1) throw new Error("Call connection is unavailable. Keep this app open and try again."); return state.transport.send(data); }
 async function callWorker(issue) {
   if (!issue.workerHandle) return toast("Set a worker username for this role first.");
   if (!state.voiceEnabled) return toast("Gradium must be connected for agent calls.");
@@ -263,31 +262,22 @@ function askOnCall(question, focus) {
   focus?.focus();
   if (state.voiceEnabled) void window.GradiumVoice.speak(question).catch(() => {});
 }
-async function submitWorkerReply({ spoken = false } = {}) {
+async function submitWorkerReply() {
   const call = state.call;
   const reply = $("callReply").value.trim();
   if (!call || call.status !== "accepted" || $("sendReply").disabled) return;
   if (!reply) return toast("Speak or type your response first.");
   const selected = $("callAppointment").value;
-  const visit = selected ? new Date(selected) : spokenVisit(reply);
-  const outcome = workerOutcome(reply);
-  if (selected && (!Number.isFinite(visit.getTime()) || visit <= new Date())) return toast("Choose a future visit time.");
-  if (!visit && !outcome && !askedForVisit) {
-    askedForVisit = true;
-    askOnCall("Is the issue fixed, still in progress, or do you need to schedule a visit?", $("recordReply"));
-    return;
-  }
-  if (spoken && !visit && !outcome) {
-    askOnCall("Choose Fixed, Set visit time, or Still working. You can also review the transcript and send it.", $("callReply"));
-    return;
-  }
+  const visit = selected ? new Date(selected) : null;
+  if (visit && (!Number.isFinite(visit.getTime()) || visit <= new Date())) return toast("Choose a future visit time.");
   $("sendReply").disabled = true;
   try {
-    await sendSignal({ type: "ai-reply", callId: call.id, reply, appointmentAt: visit?.toISOString() });
+    const update = await sendSignal({ type:"ai-reply", callId:call.id, reply, appointmentAt:visit?.toISOString(), dialogue:true });
     if (state.call?.id !== call.id) return;
-    $("callState").textContent = "Update saved";
     $("callReply").value = "";
     $("callAppointment").value = "";
+    if (update.question) askOnCall(update.question, $("recordReply"));
+    else $("callState").textContent = "Update saved";
   } catch (error) { toast(error.message); }
   finally { $("sendReply").disabled = false; }
 }
@@ -313,7 +303,7 @@ $("recordReply").onclick = async () => {
     const previous = $("callReply").value.trim();
     $("callReply").value = (askedForVisit && previous ? previous + " " + reply : reply).slice(0,1000);
     $("callTranscript").textContent = reply;
-    await submitWorkerReply({ spoken: true });
+    await submitWorkerReply();
   } catch (error) { toast(error.message); }
   finally {
     $("recordReply").dataset.listening = "false";
