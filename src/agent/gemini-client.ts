@@ -1,6 +1,7 @@
 import {
   FunctionCallingConfigMode,
   GoogleGenAI,
+  ThinkingLevel,
   type Content,
   type FunctionDeclaration
 } from '@google/genai';
@@ -126,6 +127,7 @@ export function createLiveGeminiModelClient(params: {
         config: {
           systemInstruction: input.systemInstruction,
           temperature: params.temperature ?? 0.1,
+          ...(params.model.startsWith('gemini-3.1-flash-lite') && { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }),
           maxOutputTokens: input.maxOutputTokens,
           abortSignal: input.abortSignal,
           ...(input.functionDeclarations.length > 0

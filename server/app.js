@@ -52,7 +52,7 @@ export async function createApp(
 ) {
 if (!openDatabase) throw new Error('Poppy database adapter is missing.');
 if (env.NODE_ENV === 'production' && (!env.POPPY_OFFICE_EMAIL || !env.POPPY_SETUP_TOKEN || !env.PUSH_PUBLIC_KEY || !env.PUSH_PRIVATE_KEY || !env.GRADIUM_API_KEY)) throw new Error('Poppy production credentials are incomplete.');
-if (env.NODE_ENV === 'production' && serverless && (!env.TURSO_DATABASE_URL || !env.TURSO_AUTH_TOKEN)) throw new Error('Poppy hosted database credentials are incomplete.');
+if (env.NODE_ENV === 'production' && serverless && !(env.APP_ENV === 'staging' && postgresExecutor) && (!env.TURSO_DATABASE_URL || !env.TURSO_AUTH_TOKEN)) throw new Error('Poppy hosted database credentials are incomplete.');
 const foundation = createPlatformFoundation(env, { finalizeWav });
 const runtimeSecrets = collectRuntimeSecretsFromEnv(env);
 const telemetry = new PlatformTelemetry({ runtimeSecrets });
@@ -262,7 +262,10 @@ app.use(
 const realtimeHub = new PortalRealtimeHub();
 const inngestServe = createPoppyInngestServeMiddleware({
   foundation,
-  dispatchPhones:portalCalls.tick,
+  dispatchPhones: async pg => {
+    await portalCalls.tick(pg);
+    if (serverless && env.APP_ENV === 'staging') await automation.tick();
+  },
   rawEnv: env,
   getExecutor: getPostgresExecutor
 });

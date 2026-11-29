@@ -5,5 +5,28 @@
   "outputDirectory": "public",
   "regions": [
     "fra1"
+  ],
+  "functions": {
+    "api/backend.js": {
+      "includeFiles": "{public/**,supabase/migrations/**}",
+      "maxDuration": 60
+    }
+  },
+  "routes": [
+    {
+      "src": "/api/health",
+      "dest": "/api/health.js"
+    },
+    {
+      "src": "/api/(.*)",
+      "dest": "/api/backend.js"
+    },
+    {
+      "src": "/(portal(/(tenant|contractor|manager))?|poppy\\.html|operator-login|worker)?/?",
+      "dest": "/api/backend.js"
+    },
+    {
+      "handle": "filesystem"
+    }
   ]
 }

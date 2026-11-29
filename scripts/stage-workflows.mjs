@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { resolve, join, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,3 +16,16 @@ for (const name of ['package.json', 'package-lock.json']) cpSync(join(root, name
 cpSync(join(root, 'deploy/workflows/api'), join(target, 'api'), { recursive: true });
 cpSync(join(root, 'deploy/workflows/vercel.json'), join(target, 'vercel.json'));
 cpSync(join(root, 'dist'), join(target, 'lib'), { recursive: true, filter: path => !/\.(?:map|ts)$/.test(path) });
+
+const serverFolder = join(target, 'server');
+mkdirSync(serverFolder, { recursive: true });
+for (const file of readdirSync(join(root, 'server')).filter(name => name.endsWith('.js'))) {
+  const source = readFileSync(join(root, 'server', file), 'utf8');
+  const compiledImports = source.replace(/\.\.\/src\/([a-zA-Z0-9_/-]+)\.ts/g, '../lib/$1.js');
+  writeFileSync(join(serverFolder, file), compiledImports);
+}
+cpSync(join(root, 'public'), join(target, 'public'), {
+  recursive: true,
+  filter: file => !relative(join(root, 'public'), file).split(/[\\/]/).includes('android')
+});
+cpSync(join(root, 'supabase/migrations'), join(target, 'supabase/migrations'), { recursive: true });

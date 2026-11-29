@@ -10,10 +10,11 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const handleOf = value => String(value || '').trim().toLowerCase().replace(/^@/,'');
 const signingDigest = '01fd88b2f3cf0f429428cb703b2947e22468d7b6383c097e1310efa1fca5377f';
 const androidOrigin = 'android:apk-key-hash:' + Buffer.from(signingDigest,'hex').toString('base64url');
-const nativeRP = 'poppy-property-ops.vercel.app';
+const productionRP = 'poppy-property-ops.vercel.app';
 
 export async function createNativeWorkers(db, auth, env, hooks) {
   const localBrowser = env.APP_ENV === 'local' && env.NODE_ENV === 'development' && /^http:\/\/localhost:\d+$/.test(env.ORIGIN || '');
+  const nativeRP = env.APP_ENV === 'staging' && env.ORIGIN ? new URL(env.ORIGIN).hostname : productionRP;
   const webRP = localBrowser ? 'localhost' : nativeRP;
   const browserOrigin = localBrowser ? env.ORIGIN : 'https://' + nativeRP;
   await db.exec(`
