@@ -11,7 +11,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,5 +26,13 @@ jobs:
         run: npm run typecheck
       - name: Build
         run: npm run build
-      - name: Unit and integration tests
+      - name: Secret scan
+        run: npm run security:secret-scan
+      - name: Release candidate readiness check
+        run: npm run release:check
+      - name: PostgreSQL backup & restore drill
+        run: npm run drill:backup-restore
+      - name: Synthetic 20x concurrency pilot benchmark
+        run: npm run benchmark:pilot
+      - name: Unit, integration, security, GDPR, and Playwright E2E tests
         run: npm test

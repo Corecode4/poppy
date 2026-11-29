@@ -1,9 +1,9 @@
 # Poppy Build State Ledger (`BUILD_STATE.md`)
 
 **Last updated:** 2026-11-29  
-**Current Playbook Step:** **Prompt 09 — Reliability, privacy & security hardening (LOCAL PG 19 + CHROMIUM PLAYWRIGHT + BACKUP/RESTORE DRILL + 20x CONCURRENCY BENCHMARK VERIFIED / OPEN UPSTREAM TRANSITIVE `zod` ADVISORY & LIVE STAGING BLOCKERS RECORDED HONESTLY — awaiting owner approval before Prompt 10)**  
+**Current Playbook Step:** **Prompt 10 — Release candidate, deployment & handover (LOCAL RELEASE CANDIDATE VERIFIED / LIVE STAGING DEPLOY & PRODUCTION CUSTOMER LAUNCH HONESTLY BLOCKED ON CREDENTIALS, COMMERCIAL HOSTING, LEGAL/DPO REVIEW, AND UPSTREAM TRANSITIVE `zod` ADVISORY)**  
 **Safe Working Branch:** `build/platform-foundation` (branched off `poppy` baseline `3bc2efe`, incorporating `3c805a0` WAV finalization; `poppy` remains untouched as rollback point)  
-**Verified Checkpoints:**
+**Verified Checkpoints (Prompts 01–10):**
 - `checkpoint/prompt-01-foundation` (`9654e28`) — Prompt 01 baseline, architecture, gap matrix, config validator, autonomy policy, adapters, CI.
 - `checkpoint/prompt-02-database-rls-sync` (`c463b68`) — Prompt 02 Postgres schema (24 tables), `FORCE RLS`, private signed storage, atomic RPCs, transactional outbox, dual-org seeds, sync health.
 - `checkpoint/prompt-03-agent-brain-tools` (`41b0576`) — Prompt 03 `@google/genai@3.6.1`, bounded 4-handler Master Agent, 14-tool Zod registry, injection/secret/cross-tenant/grounding guards.
@@ -12,39 +12,33 @@
 - `checkpoint/prompt-06-dispatch-durable-workflows` (`b616616`) — Prompt 06 official `inngest@4.27.0` + `inngest/express` durable workflows, migration `0006` (`work_order_offers`, `workflow_runs`, `workflow_dead_letters`, version/slot booking locks, least-privilege access visibility), approved contractor selection, outbox bridge & restart recovery.
 - `checkpoint/prompt-07-customer-portals` (`827a3ec`) — Prompt 07 migration `0007` (`notification_preferences`, `organization_invites`, `case_feedback`, DB demo-vs-customer isolation trigger, `v_manager_sla_dashboard`), unified `/api/portal/*` + SSE live-sync hub with safe polling fallback, responsive accessible DE/EN Tenant/Contractor/Manager portals preserving Poppy visual identity, and real Chromium Playwright desktop/mobile/dual-client E2E suite.
 - `checkpoint/prompt-08a-verification-closure-reports` (`002ad3a`) — Prompt 08A (Non-Financial Scope) migration `0008` (`case_closure_summaries`, `close_complaint_atomic`, `reopen_or_dispute_case_atomic`, `v_ops_report_org_overview`, `v_ops_report_by_category`), premature-closure prevention & audit trail, reopen/dispute, approved exception closure, and real-DB operational reports & CSV (`Prompt 08B Finance` strictly deferred).
-- `checkpoint/prompt-09-security-privacy-reliability` — Prompt 09 adversarial security audit & hardening (strict CSP with zero inline scripts, CSRF origin/fetch-site guard, rate limiting, SSRF outbound URL guard, secret scanner, `minimatch@11.0.9` override), redacted structured telemetry with `X-Trace-Id`, usage budgets & live kill switches, migration `0009` GDPR Art. 15 DSAR export / Art. 17 erasure / operational retention purge, SHA-256 verified PostgreSQL backup/restore drill, full synthetic lifecycle & observed 20-concurrency benchmark, `security-threat-model.md`, and `gdpr-privacy-compliance.md`.
+- `checkpoint/prompt-09-security-privacy-reliability` (`4a6673f`) — Prompt 09 adversarial security hardening (zero-inline CSP, CSRF guard, rate limiting, SSRF guard, secret scanner, `minimatch@11.0.9` fix), redacted telemetry with `X-Trace-Id` & runtime kill switches, migration `0009` GDPR Art. 15 export / Art. 17 erasure / retention purge, SHA-256 PostgreSQL backup/restore drill, synthetic lifecycle & 20x concurrency benchmark, `security-threat-model.md`, and `gdpr-privacy-compliance.md`.
+- `checkpoint/prompt-10-release-candidate-handover` — Prompt 10 release candidate & handover: 100% exact pinned dependencies, clean from-scratch `npm ci`, secret-free `npm run release:check`, upgraded CI workflow, `tests/release-candidate.test.js`, `deployment-runbook.md`, `HANDOVER.md`, and final Go/No-Go checklist (`FEATURE_CUSTOMER_ACCESS=false`).
 
 **Customer Access Status:** **DISABLED** (`FEATURE_CUSTOMER_ACCESS=false`)  
-**Owner Scope Directive (2026-11-29):** Financing, invoicing, payment processing, and accounting exports are **explicitly skipped/deferred** (`FEATURE_FINANCE_MODULE=false`, `finance_scope_status='deferred_by_owner'`).
+**Production Launch Verdict:** **NO-GO (BLOCKED)** — see `HANDOVER.md` Go/No-Go Checklist.  
+**Owner Scope Directive (2026-11-29):** Financing, invoicing, payment processing, and accounting exports (`Prompt 08B`) remain **explicitly deferred** (`FEATURE_FINANCE_MODULE=false`, `finance_scope_status='deferred_by_owner'`).
 
 ---
 
-## 1. Prompt 09 Changes & Artifacts (Reliability, Privacy & Security Hardening)
+## 1. Prompt 10 Changes & Artifacts (Release Candidate, Deployment & Handover)
 
 ### Added Files
-- `supabase/migrations/20261129000900_gdpr_dsar_and_security_hardening.sql` — Adds `public.privacy_requests` (`FORCE RLS`), GDPR Art. 15 atomic access/export RPC `public.export_user_personal_data_atomic`, GDPR Art. 17 retention-safe erasure/anonymization RPC `public.anonymize_user_personal_data_atomic`, and operational retention purge RPC `public.purge_expired_operational_data`.
-- `src/security/redaction.ts`, `src/security/ssrf-guard.ts`, `src/security/secret-scanner.ts`, `src/security/telemetry.ts`, `src/security/http-hardening.ts`, `src/security/index.ts` — Deep secret/PII redaction, SSRF outbound URL validator, repository secret scanner, `PlatformTelemetry` (route latency p50/p95/p99, daily AI token & Gradium credit budget ceilings, workflow/outbox health alerts), `X-Trace-Id` middleware, CSRF origin/fetch-site guard, fixed-window rate limiter (`429` + `Retry-After`), and strict zero-inline-script Helmet CSP options.
-- `src/privacy/service.ts`, `src/privacy/router.ts`, `src/privacy/index.ts` — Authenticated `/api/privacy/*` DSAR export, Art. 17 erasure, privacy request ledger, and manager retention purge endpoints.
-- `src/reliability/backup-restore.ts`, `src/reliability/pilot-benchmark.ts`, `src/reliability/index.ts` — Deterministic SHA-256 logical PostgreSQL backup/restore verifier across all 33 operational tables + 20-concurrency synthetic maintenance lifecycle benchmark engine.
-- `scripts/secret-scan.mjs`, `scripts/backup-restore-drill.mjs`, `scripts/run-pilot-benchmark.mjs` — CLI automation scripts (`npm run security:secret-scan`, `npm run drill:backup-restore`, `npm run benchmark:pilot`).
-- `public/poppy-intake-page.js`, `public/poppy-voice-call-page.js` — Extracted page scripts so strict `script-src 'self'` CSP runs across 100% of HTML pages with zero `'unsafe-inline'` scripts.
-- `tests/security-hardening.test.js`, `tests/gdpr-privacy-backup.test.js`, `tests/reliability-load.test.js` — 8 new automated adversarial security, GDPR DSAR/erasure, backup/restore drill, full synthetic lifecycle, and 20-concurrency pilot benchmark tests.
-- `security-threat-model.md` & `gdpr-privacy-compliance.md` — Complete STRIDE threat model, observed security/load/restore evidence, GDPR data inventory, DPA/subprocessor checklist, AI disclosure, 72-hour breach runbook, legal-review flags (zero self-certification), and commercial plan/cost assumptions.
+- `scripts/release-readiness-check.mjs` — Secret-free release readiness & environment target audit (`npm run release:check`) checking exact dependency pinning, 9 checksum-verified SQL migrations, secret scan, staging vs. production template separation, boolean-only provider readiness, and honest `localReleaseCandidateReady` / `stagingDeployReady` / `productionCustomerLaunchReady` verdicts.
+- `tests/release-candidate.test.js` — Automated Prompt 10 verification suite enforcing 100% exact dependency pinning, staging/production env template isolation, fail-closed non-commercial hosting & customer-access guards, secret-free readiness reporting, and fresh + idempotent checksum verification across all 9 migrations (`0001..0009`).
+- `deployment-runbook.md` — 4-plane commercial deployment topology, staging/production env separation rules, backward-compatible expand-contract migration rollout (`0001..0009`), staging smoke-test procedure, and application/DB/kill-switch rollback & recovery strategy.
+- `HANDOVER.md` — Local setup & developer onboarding guide, implemented vs. deferred scope summary, known limitations, provider quota & cost assumption table, and final **Go / No-Go Release Checklist**.
 
 ### Modified Files
-- `package.json` & `package-lock.json` — Added `overrides.minimatch = "11.0.9"` (eliminated moderate `GHSA-g3hv-75wg-m249`), added `security:secret-scan`, `drill:backup-restore`, `benchmark:pilot` scripts, and included secret scan in `npm run verify`.
-- `server/app.js` — Enabled strict Helmet CSP, `X-Trace-Id`, CSRF origin/fetch-site guard, API rate limiter, redacted error handler, `GET /api/platform/telemetry`, `POST /api/platform/kill-switches`, and `/api/privacy`.
-- `src/config/env.ts` — Wired SSRF outbound URL validation for provider endpoints (blocks cloud metadata everywhere; blocks private/loopback/cleartext outside `local`).
-- `src/agent/tools.ts` — Hardened emergency hazard classifier after Prompt 09 adversarial lifecycle testing caught `"gas smell"` phrasing (`gas smell/odor/hissing`, `carbon monoxide`, `smoke alarm`, `burning outlet`, `water gushing`).
-- `src/db/client.ts` & `src/index.ts` — Refined `PgliteTransactionLike` type and re-exported `security`, `privacy`, and `reliability`.
-- `public/poppy-intake.html`, `public/poppy-voice-call.html`, `tests/agent-brain.test.js`, `tests/dispatch-workflows.test.js` — Removed inline scripts for strict CSP and tagged two synthetic test fixture secret strings.
-- `acceptance-matrix.md` & `BUILD_STATE.md` — Updated Prompt 09 ledger, observed metrics, and open launch gates.
+- `package.json` & `package-lock.json` — Pinned remaining 5 caret ranges (`@libsql/client@0.18.0`, `express@5.3.0`, `helmet@8.3.0`, `serverless-http@4.0.0`, `web-push@3.6.7`) to exact versions (100% pinned across `dependencies` & `devDependencies`), added `release:check` script, and wired `release:check` into `verify`.
+- `.github/workflows/ci.yml` — Added `security:secret-scan`, `release:check`, `drill:backup-restore`, and `benchmark:pilot` alongside `npm ci`, `lint`, `typecheck`, `build`, and `npm test`.
+- `acceptance-matrix.md` & `BUILD_STATE.md` — Finalized Prompt 10 verification evidence, migration ledger, and honest Go/No-Go handover state.
 
 ---
 
 ## 2. Versioned Migration Ledger (9 Migrations on Disk)
 
-| Migration ID | Local PG 19 (Fresh) | Local PG 19 (Upgrade) | Live Staging Supabase |
+| Migration ID | Local PG 19 (Fresh) | Local PG 19 (Upgrade & Idempotent Re-run) | Live Staging Supabase |
 | --- | --- | --- | --- |
 | `20261129000100_foundation_core_schema` | **PASS** | **PASS** | **PENDING (Blocker: no `DATABASE_URL`)** |
 | `20261129000200_rls_and_private_storage` | **PASS** | **PASS** | **PENDING (Blocker: no `DATABASE_URL`)** |
@@ -58,31 +52,33 @@
 
 ---
 
-## 3. Exact Commands & Observed Verification Results
+## 3. Exact Commands & Observed Final Verification Results
 
 | Command | Result | Mode | Details |
 | --- | --- | --- | --- |
+| Clean `npm ci` (isolated scratch dir against pinned lockfile) | **PASS** (exit `0`) | Local | Verified 100% reproducible install from exact pinned `package.json` + `package-lock.json` *(in-place Windows `node_modules` unlink hit transient lock on `@libsql/win32-x64-msvc/index.node`; isolated scratch `npm ci` succeeded cleanly)*. |
 | `npm run lint` | **PASS** (exit `0`) | Local | 0 errors, 0 warnings across `src/`, `server/`, `api/`, `netlify/`, `scripts/`, `tests/`. |
 | `npm run typecheck` | **PASS** (exit `0`) | Local | Strict TypeScript check passed with 0 errors. |
 | `npm run build` | **PASS** (exit `0`) | Local | Clean emit to `dist/`. |
-| `npm run security:secret-scan` | **PASS** (exit `0`) | Local | **169 files scanned, 0 findings**. |
-| `npm audit --omit=dev` | **4 high, 0 moderate, 0 critical** | Local | Moderate `minimatch` fixed via `11.0.9` override; remaining 4 paths are upstream transitive `zod@3.25.76` (`GHSA-mrhx-c7xc-m3w5`) inside `inngest@4.27.0` & legacy `@vercel/queue@0.11.0`. Direct app code runs patched `zod@4.6.7`. |
-| `npm run drill:backup-restore` | **PASS** (exit `0`) | Real PG 19 (local) | 9 migrations, **33/33 tables**, **45/45 rows** restored in **`280.91 ms`**, SHA-256 verified, tamper rejected, RLS intact. |
-| `npm run benchmark:pilot` | **PASS** (exit `0`) | Real PG 19 (local synthetic) | **20/20 concurrent lifecycles (100%)**, `547.04 ms` wall-clock (**`36.56`/sec**), `p50: 522.01 ms`, **`p95: 541.71 ms`**, `p99: 543.56 ms`, `0` double bookings, `0` duplicate closures. |
-| `npm test` | **PASS** (exit `0`) | **Local + Real PG 19 + Chromium Playwright + WS + Inngest** | **54 / 54 tests passed** (0 failures, 0 skipped). |
+| `npm run security:secret-scan` | **PASS** (exit `0`) | Local | **173 files scanned, 0 findings**. |
+| `npm run release:check` | **PASS** (exit `0`) | Local | `localReleaseCandidateReady: true`, 0 unpinned deps, 9 migrations, all staging/prod templates safe; honestly reports `stagingDeployReady: false` & `productionCustomerLaunchReady: false` with open blockers. |
+| `npm run drill:backup-restore` | **PASS** (exit `0`) | Real PG 19 (local) | 9 migrations, **33/33 tables**, **45/45 rows**, SHA-256 manifest verified, tamper rejected, RLS intact. |
+| `npm run benchmark:pilot` | **PASS** (exit `0`) | Real PG 19 (local synthetic) | **20/20 concurrent lifecycles (100%)**, `p95: 1780.75 ms` (under `5000 ms` target), `0` double bookings, `0` duplicate closures, `allPassed: true`. |
+| `npm test` | **PASS** (exit `0`) | **Local + Real PG 19 + Chromium Playwright + WS + Inngest** | **56 / 56 tests passed** (`13` baseline Poppy + `43` platform/E2E/security/GDPR/backup/benchmark/release-candidate tests; 0 failures, 0 skipped). |
+| `npm audit --omit=dev` | **0 critical, 0 moderate, 4 high** | Local | All 4 high paths trace to upstream transitive `zod@3.25.76` (`GHSA-mrhx-c7xc-m3w5`) in `inngest@4.27.0` & legacy `@vercel/queue@0.11.0`; tracked as open production gate. |
 
 ---
 
-## 4. Remaining Risks & Open Launch Blockers (Failed Gates Block Customer Launch)
+## 4. Open Launch Blockers (Customer Access Stays `false`)
 
-1. **Missing staging credentials & hosted deployment targets:** Staging Supabase (`DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`), Gemini (`GEMINI_API_KEY` + paid-tier billing confirmation), Inngest (`INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`), commercial web hosting (non-Vercel Hobby), and persistent EU Audio Gateway container target remain unprovisioned.
-2. **Upstream transitive dependency advisory (`GHSA-mrhx-c7xc-m3w5`):** `inngest@4.27.0` and legacy `@vercel/queue@0.11.0` bundle `zod@3.25.76` (`high`). Mitigated in enabled routes by direct `zod@4.6.7`, HMAC-SHA256 `/api/inngest` signature auth, and 6 MB payload cap, but remains an explicitly tracked release gate item until upstream updates (or legacy `@vercel/queue` removal).
-3. **Qualified Legal / DPO Review Required (No Self-Certification):** Signed DPAs (Supabase, Google Gemini Paid Tier, Gradium, Inngest, EU host), Controller/Processor AVV templates, final DE/EN Privacy Notice (`Datenschutzerklärung`), retention periods (`BGB`/`HGB`), and EU AI Act Art. 50 disclosure wording require sign-off from qualified legal counsel before customer onboarding.
-4. **Local Archive Hygiene Note:** Gitignored local folder `poppy-private-archive/` is excluded from git; an initial pre-filter scan flagged a `gradium_api_key` pattern at `poppy-private-archive/tests/gradium.test.js:9` (never read/printed). Owner should inspect/scrub that local archive file.
-5. **Gradium Commercial Balance & EU Residency Check:** Verify remaining credit balance, commercial terms, and EU endpoint pinning in Gradium Studio.
+1. **No authorized staging deployment targets / credentials supplied yet:** Supabase (`eu-central-1`), Gemini Paid Tier API key, Inngest staging keys, commercial web host (non-Vercel Hobby), EU persistent Audio Gateway container host, and transactional email provider.
+2. **Upstream transitive `zod@3.25.76` advisory (`GHSA-mrhx-c7xc-m3w5`)** in `inngest@4.27.0` & legacy `@vercel/queue@0.11.0` (mitigated in enabled routes; tracked for upstream patch / legacy queue removal).
+3. **Gradium Studio verification:** Confirm remaining account balance, credit-to-minute conversion, EU residency, and commercial terms.
+4. **Qualified Legal / DPO Sign-Off:** Signed vendor DPAs, Controller/Processor AVVs, final DE/EN Privacy Notice (`Datenschutzerklärung`), statutory retention schedules, and EU AI Act Art. 50 disclosure text.
+5. **Explicit Owner Rollout Approval:** Required before staging deployment or ever enabling `FEATURE_CUSTOMER_ACCESS=true`.
 
 ---
 
-## 5. Next Step
+## 5. Next Action for Owner
 
-**Awaiting explicit owner confirmation** to proceed to **Prompt 10 — Release candidate, deployment & handover** (review `BUILD_STATE.md` & `acceptance-matrix.md` against the repo, pin reviewed dependencies, clean Git status, fresh `npm ci`, full lint/typecheck/unit/integration/E2E/security/build verification, backward-compatible migration & rollback runbook, setup/onboarding guide, provider quota/cost table, clear go/no-go checklist, and honest staging deployment/blocker handover without ever claiming production readiness while launch gates remain open).
+Follow [deployment-runbook.md](file:///C:/Users/ifsab/Desktop/poppy/deployment-runbook.md) and [HANDOVER.md](file:///C:/Users/ifsab/Desktop/poppy/HANDOVER.md) once staging credentials, commercial hosting plans, and legal/DPO sign-off are ready. Do **not** onboard customers on Vercel Hobby or while any Go/No-Go gate (G4–G9) remains open.
