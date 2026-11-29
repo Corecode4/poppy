@@ -174,5 +174,5 @@ export async function createAuth(db, env) {
       res.json({ user: await issueSession(res, user) });
     } catch (error) { next(error); }
   });
-  return { router, current, requireUser, one, run };
+  return { router, current, requireUser, issueSession, throttle, one, run };
 }

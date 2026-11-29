@@ -3,7 +3,12 @@ android {
     namespace 'app.poppy.ops'
     compileSdk 36
     defaultConfig {
-        applicationId 'app.poppy.ops'
+        def audience = providers.gradleProperty('poppyAudience').getOrElse('worker')
+        if (!(audience in ['worker', 'guest'])) throw new GradleException('Expected worker or guest')
+        def worker = audience == 'worker'
+        applicationId worker ? 'app.poppy.ops' : 'app.poppy.guest'
+        manifestPlaceholders = [poppyName: worker ? 'Poppy Worker' : 'Poppy Guest', poppyWorkerEnabled: worker]
+        buildConfigField 'boolean', 'WORKER_APP', worker.toString()
         minSdk 26
         targetSdk 35
         versionCode Integer.parseInt(providers.gradleProperty('poppyVersion').getOrElse('1'))
@@ -14,6 +19,14 @@ android {
             relation: ['delegate_permission/common.handle_all_urls'],
             target: [namespace: 'web', site: origin]
         ]]).replace('"', '\\"')
+        def firebaseFile = file('poppy-firebase.json')
+        def firebase = worker && firebaseFile.exists() ? new groovy.json.JsonSlurper().parse(firebaseFile) : [:]
+        [google_app_id: 'applicationId', project_id: 'projectId', google_api_key: 'apiKey',
+         gcm_defaultSenderId: 'senderId'].each { resource, name ->
+            def value = firebase[name] ?: ''
+            if (!(value ==~ /[a-zA-Z0-9:_-]*/)) throw new GradleException('Invalid Firebase configuration')
+            if (value) resValue 'string', resource, value
+        }
         buildConfigField 'String', 'ORIGIN', '"' + origin + '"'
     }
     buildFeatures { buildConfig true }
@@ -29,5 +42,10 @@ android {
     }
     buildTypes { release { signingConfig signingConfigs.release } }
 }
-dependencies { implementation 'androidx.browser:browser:1.9.0' }
 dependencies { implementation platform('org.jetbrains.kotlin:kotlin-bom:1.9.24') }
+
+dependencies {
+    implementation 'androidx.credentials:credentials:1.5.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.5.0'
+    implementation 'com.google.firebase:firebase-messaging:24.1.2'
+}

@@ -13,9 +13,11 @@ This file lists account identifiers and ownership boundaries only. Never add pas
 
 ## Android and Vercel pilot
 
-The public site is https://poppy-property-ops.vercel.app. The Poppy Vercel team is poppy-4606, owned by abhishekarora.germany@gmail.com. The Android guest and worker web apps can be added to the home screen from the guest and worker pages. The old Android APK and its feed were withdrawn following a reported harmful-app warning for 1.0.4. Starting with 1.0.6, a new feed and versioned download paths support signed releases. Its API requests currently go to the Poppy Netlify service, which also runs the live one-minute scheduler. A Vercel queue runs every minute in rehearsal mode. Retiring that service before moving both responsibilities will stop worker calls and follow-ups.
+The public site and APK downloads are on Vercel project `poppy-property-ops`, team `poppy-4606`, owned by `abhishekarora.germany@gmail.com`. The existing Poppy Netlify API handles live worker calls and follow-ups. A Vercel queue runs in rehearsal mode. Keep the existing backend online until the replacement verifies both responsibilities against the Poppy Turso database.
 
-Android package app.poppy.ops uses its own signing identity. Preserve the private release keystore and Windows-protected password in the owner's local PoppyPrivate directory. The Android client shares its trusted browser's Poppy login and push subscription. On the Vercel origin workers must sign in and enable notifications again. The Android launcher opens the current web app. Starting with 1.0.6, the launcher checks automatically for native updates and offers the download. Android verifies the signing identity and asks for installation approval. For a private build, run scripts/android-release.ps1 with a higher version and the production origin. Set UpdateDirectory to the staged site's public/android directory to prepare its versioned APK and update metadata.
+Poppy Guest uses package `app.poppy.guest`. Poppy Worker retains package `app.poppy.ops` and its dedicated Android signing identity. Keep the signing keystore and Windows-protected password in the owner's local PoppyPrivate directory. The Worker app receives Firebase Cloud Messaging alerts through the `poppy-android-verification` Firebase Spark project on the same Poppy Google account. Its dedicated notification service account is `poppy-fcm-delivery`. The private credential lives in the production server settings and Windows-protected Poppy storage. Android builds use the client Firebase configuration from the Firebase console, which has separate access from the server credential.
+
+Use `scripts/android-release.ps1 -Audience worker` or `-Audience guest` with a higher version and the production origin. Each app checks its own update feed and Android asks the user to approve installation. Staging a new app download and publishing an update feed entry are separate release steps.
 
 When retiring this pilot, remove the named Vercel project and revoke its isolated desktop login in addition to the resources below. Retain the signing identity if users will receive future updates.
 
@@ -29,7 +31,7 @@ When retiring this pilot, remove the named Vercel project and revoke its isolate
 ## After the hackathon
 
 1. Export only the Poppy records that the owner wants to keep, then remove worker access and stop the Netlify scheduled function by unpublishing or deleting the Poppy site.
-2. Revoke the Poppy Gradium key, Turso database token, Netlify CLI access, setup code, and worker push keys. Remove Poppy worker subscriptions and invitations.
+2. Revoke the Poppy Gradium key, Turso database token, Netlify CLI access, setup code, and worker push keys. Revoke the Poppy Firebase messaging credential and delete the Poppy Firebase project if it is no longer needed. Remove Poppy worker subscriptions and invitations.
 3. Delete the Poppy Netlify site and its old deployments, the Poppy Turso database and organization, and the `Corecode4/poppy` repository. Delete a dedicated Poppy GitHub account only after confirming it has no other repositories.
 4. Remove local `C:\Users\ifsab\Desktop\poppy`, its ignored `.env` and `data/`, and any `PoppyDeploy-*` staging folders. Check provider retention policies and backups separately; deleting a repository does not delete hosted databases or deployment archives.
 

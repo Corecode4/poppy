@@ -50,8 +50,8 @@ function render() {
   window.PoppyCalendar?.renderIssues(issues);
   $('workerGrid').innerHTML = roles.map((role) => { const route = snapshot.routes.find((r) => r.role === role); return `<div class="worker"><div class="avatar">✳</div><div><strong>${esc(role)}</strong><small>${route ? '@' + esc(route.handle) + (route.backupHandle ? ' · backup @' + esc(route.backupHandle) : ' · no backup') : 'No username assigned'}</small></div><button class="mini-btn" data-route="${esc(role)}">Edit routing</button></div>`; }).join('');
 }
-async function refresh() { snapshot = await api('/snapshot'); render(); }
-function openView(name) { document.querySelectorAll('.section-view').forEach((v) => v.classList.toggle('active',v.id === 'view-' + name)); document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('active',b.dataset.view === name)); $('crumbName').textContent = name === 'schedule' ? 'Calendar' : name[0].toUpperCase() + name.slice(1); $('pageTitle').textContent = ({overview:'Property operations',properties:'Properties',requests:'Guest issues',calls:'Username calls',workers:'Worker roles',schedule:'Operations calendar'})[name]; window.scrollTo({top:0,behavior:'smooth'}); }
+async function refresh() { snapshot = await api('/snapshot'); render(); if ($('view-workers').classList.contains('active')) void renderNativeWorkers(); }
+function openView(name) { document.querySelectorAll('.section-view').forEach((v) => v.classList.toggle('active',v.id === 'view-' + name)); document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('active',b.dataset.view === name)); $('crumbName').textContent = name === 'schedule' ? 'Calendar' : name[0].toUpperCase() + name.slice(1); $('pageTitle').textContent = ({overview:'Property operations',properties:'Properties',requests:'Guest issues',calls:'Username calls',workers:'Worker roles',schedule:'Operations calendar'})[name]; window.scrollTo({top:0,behavior:'smooth'}); if (name === 'workers') void renderNativeWorkers(); }
 document.querySelectorAll('.nav button').forEach((b) => b.onclick = () => openView(b.dataset.view)); document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => openView(b.dataset.go));
 document.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => $(b.dataset.close).close());
 $('newRequest').onclick = () => $('requestDialog').showModal();
@@ -92,43 +92,55 @@ document.addEventListener('click', event => {
   $(field + 'When').value = localInput(field === 'follow' ? issue.nextFollowupAt : issue.taskScheduledAt);
   $(field + 'Dialog').showModal();
 });
+async function nativeWorkerRequest(path = '', body) {
+  const response = await fetch('/api/native-workers'+path, body ? {
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+  } : {});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Could not update this worker.');
+  return data;
+}
 function openInvite() {
   const select = $('inviteRoute');
   select.replaceChildren();
   for (const role of roles) {
     const route = snapshot.routes.find(item => item.role === role);
-    const slot = !route ? 'primary' : route.backupHandle ? '' : 'backup';
-    if (slot) select.add(new Option(role + (slot === 'backup' ? ' · backup' : ''), role + '|' + slot));
+    const slot = !route ? 'primary' : route.backupHandle ? 'none' : 'backup';
+    const suffix = slot === 'backup' ? ' · backup' : slot === 'none' ? ' · create, assign later' : ' · primary';
+    select.add(new Option(role + suffix, role + '|' + slot));
   }
+  $('nativeWorkerHandle').value = '';
+  $('nativeWorkerHandle').disabled = false;
   $('createWorkerInvite').hidden = false;
-  $('createWorkerInvite').disabled = !select.length;
+  $('createWorkerInvite').disabled = false;
   $('copyWorkerInvite').hidden = true;
   $('inviteLinkField').hidden = true;
   $('workerInviteLink').value = '';
-  $('inviteHint').textContent = select.length ? '' : 'All route slots are filled. Use Edit routing to change an assignment.';
+  $('inviteHint').textContent = '';
   select.disabled = false;
   $('inviteDialog').showModal();
 }
 $('openWorkerInvite').onclick = openInvite;
 document.querySelector('[data-invite-worker]').onclick = openInvite;
+function showSetup(handle,setupCode) {
+  $('workerInviteLink').value = `Poppy worker username: @${handle}\nOne-time setup code: ${setupCode}\nIn Poppy for Android, open Worker calls and tasks → Set up my passkey.`;
+  $('inviteLinkField').hidden = false;
+  $('inviteHint').textContent = 'This setup code expires in 7 days.';
+  $('createWorkerInvite').hidden = true;
+  $('copyWorkerInvite').hidden = false;
+  $('inviteRoute').disabled = true;
+  $('nativeWorkerHandle').disabled = true;
+  $('copyWorkerInvite').focus();
+}
 $('inviteForm').onsubmit = async event => {
   event.preventDefault();
   const [role,slot] = $('inviteRoute').value.split('|');
   if (!role) return;
   $('createWorkerInvite').disabled = true;
   try {
-    const response = await fetch('/api/auth/invites', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({role,slot})});
-    const invite = await response.json();
-    if (!response.ok) throw new Error(invite.error || 'Could not create the invitation.');
-    const link = new URL('/poppy-staff.html',window.location.origin);
-    link.hash = new URLSearchParams({invite:invite.code,role:invite.role}).toString();
-    $('workerInviteLink').value = link.href;
-    $('inviteLinkField').hidden = false;
-    $('inviteHint').textContent = 'This link works once and expires in 7 days.';
-    $('createWorkerInvite').hidden = true;
-    $('copyWorkerInvite').hidden = false;
-    $('inviteRoute').disabled = true;
-    $('copyWorkerInvite').focus();
+    const worker = await nativeWorkerRequest('',{handle:$('nativeWorkerHandle').value,role,slot});
+    showSetup(worker.handle,worker.setupCode);
+    await refresh();
   } catch (error) { $('inviteHint').textContent = error.message; }
   finally { $('createWorkerInvite').disabled = false; }
 };
@@ -136,11 +148,31 @@ $('copyWorkerInvite').onclick = async () => {
   const field = $('workerInviteLink');
   try {
     await navigator.clipboard.writeText(field.value);
-    $('inviteHint').textContent = 'Link copied. Send it privately to the worker.';
+    $('inviteHint').textContent = 'Setup details copied. Share them privately with the worker.';
   } catch {
     field.focus(); field.select();
-    $('inviteHint').textContent = 'Copy the selected link and share it privately.';
+    $('inviteHint').textContent = 'Copy the selected setup details and share them privately.';
   }
+};
+async function renderNativeWorkers() {
+  const target = $('nativeWorkerList');
+  try {
+    const {workers} = await nativeWorkerRequest();
+    target.innerHTML = workers.map(worker => `<div class="service"><strong>@${esc(worker.handle)}</strong><span class="status ${worker.enrolled?'done':'waiting'}">${worker.enrolled?'Passkey ready':'Passkey pending'}</span>
+      ${worker.enrolled?'':`<button type="button" class="mini-btn" data-native-setup="${esc(worker.handle)}">New setup code</button>`}</div>`).join('') || '<p class="empty">No native worker accounts yet.</p>';
+  } catch { target.textContent = 'Native worker accounts are temporarily unavailable.'; }
+}
+$('nativeWorkerList').onclick = async event => {
+  const handle = event.target.closest('[data-native-setup]')?.dataset.nativeSetup;
+  if (!handle) return;
+  openInvite();
+  $('nativeWorkerHandle').value = handle;
+  try {
+    $('createWorkerInvite').disabled = true;
+    const result = await nativeWorkerRequest('/setup-code',{handle});
+    showSetup(handle,result.setupCode);
+  } catch(error) { $('inviteHint').textContent=error.message; }
+  finally { $('createWorkerInvite').disabled=false; }
 };
 $('routeEditor').onsubmit = async event => {
   event.preventDefault();

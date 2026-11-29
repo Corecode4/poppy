@@ -24,14 +24,14 @@
       }
     },
     {
-      "src": "/android/update\\.json",
+      "src": "/android/(guest/)?update\\.json",
       "headers": {
         "Cache-Control": "no-store"
       },
       "continue": true
     },
     {
-      "src": "/android/releases/(poppy-[0-9.]+\\.apk)",
+      "src": "/android/releases/(poppy-(?:guest-)?[0-9.]+\\.apk)",
       "headers": {
         "Content-Type": "application/vnd.android.package-archive",
         "Content-Disposition": "attachment; filename=$1",

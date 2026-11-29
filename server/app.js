@@ -8,6 +8,8 @@ import { createAutomation } from './automation.js';
 import { createPush } from './push.js';
 import { createPoppyOps } from './poppy-ops.js';
 import { createPoppyPublic } from './poppy-public.js';
+import { createNativeWorkers } from './native-workers.js';
+import { createNativePush } from './native-push.js';
 
 const root = resolve(process.cwd());
 export async function createApp(env = process.env, { serverless = false, openDatabase } = {}) {
@@ -24,6 +26,7 @@ app.use(express.json({ limit: '6mb' }));
 const auth = await createAuth(db, env);
 const hooks = {};
 const ops = await createPoppyOps(db, auth, env, hooks);
+const nativeWorkers = await createNativeWorkers(db, auth, env, hooks);
 const apiBase = String(env.GRADIUM_API_BASE || 'https://api.gradium.ai/api').replace(/\/+$/, '');
 const key = String(env.GRADIUM_API_KEY || '').trim();
 const gradium = {
@@ -55,8 +58,21 @@ const gradium = {
 };
 
 const push = await createPush(db, auth, env);
-const publicAgent = await createPoppyPublic(db, gradium, env, hooks, push);
-const calls = await createCalls(db, auth, push);
+const nativePush = await createNativePush(db, auth, env);
+const publicAgent = await createPoppyPublic(db, gradium, env, hooks, {
+  async notifyMessage(handle, issueId) {
+    return await nativePush.account(handle) ? nativePush.notifyMessage(handle, issueId) : push.notifyMessage(handle, issueId);
+  }
+});
+const calls = await createCalls(db, auth, {
+  async hasSubscription(handle) {
+    const native = await nativePush.account(handle);
+    return native ? nativePush.enabled && Boolean(native.device_token) : push.hasSubscription(handle);
+  },
+  async send(handle, call) {
+    return await nativePush.account(handle) ? nativePush.send(handle,call) : push.send(handle,call);
+  }
+});
 const automation = await createAutomation(db, calls, { intervalMs: serverless ? 0 : 10000 });
 calls.setAutomation(automation);
 Object.assign(hooks, { enqueue: async (...args) => {
@@ -73,6 +89,8 @@ app.get('/api/health', async (_req, res, next) => {
   catch (error) { next(error); }
 });
 app.get('/api/status', (_req, res) => res.json({ gradium: { enabled: gradium.enabled } }));
+app.use('/api/native-workers', nativeWorkers);
+app.use('/api/native-workers', nativePush.router);
 app.use('/api/poppy', ops);
 app.use('/api/poppy-public', publicAgent);
 app.get('/', (_req, res) => res.sendFile(resolve(root, 'public/poppy-app.html')));
