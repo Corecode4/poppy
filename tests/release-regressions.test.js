@@ -23,7 +23,11 @@ test('a clean server boots and keeps worker polling and CRM history scoped', asy
     }
     assert.deepEqual(await (await fetch(base+'/api/health')).json(), { ok:true });
     assert.equal((await fetch(base+'/')).status,200);
-    assert.equal((await fetch(base+'/poppy.html')).status,401);
+    for (const headers of [{}, auth('worker')]) {
+      const response = await fetch(base+'/poppy.html', {headers, redirect:'manual'});
+      assert.equal(response.status,302);
+      assert.equal(response.headers.get('location'),'/operator-login');
+    }
     assert.equal((await fetch(base+'/poppy.html',{headers:auth('office')})).status,200);
     const writeCase = (id, owner, worker, status, updated) => query('INSERT INTO poppy_issues VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(id,owner,'BER-204','Guest',null,'Sink leaking','Plumbing',worker,'normal',status,null,null,now,updated);
@@ -79,6 +83,41 @@ test('a clean server boots and keeps worker polling and CRM history scoped', asy
     assert.deepEqual(await presence(),first);
   } finally {
     automation.stop();
+    await new Promise(resolve=>http.close(resolve));
+    db.close();
+  }
+});
+
+test('a private office link creates one session and cannot be reused', async () => {
+  const { app, db } = await createApp({ DB_PATH: ':memory:', POPPY_OFFICE_EMAIL: 'office@poppy.test' }, {
+    serverless: true, openDatabase
+  });
+  const http = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => http.once('listening', resolve));
+  try {
+    for (const handle of ['office', 'worker']) {
+      await db.prepare('INSERT INTO users (id,email,handle) VALUES (?,?,?)').run(handle, handle+'@poppy.test',handle);
+      const digest = createHash('sha256').update(handle).digest('hex');
+      await db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(digest,handle,Date.now()+60000);
+    }
+    const base = 'http://127.0.0.1:' + http.address().port;
+    const link = (path, body, session) => fetch(base+'/api/auth/office-link'+path, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json', ...(session && {Cookie:'poppy_session='+session})},
+      body: JSON.stringify(body)
+    });
+    assert.equal((await link('',{})).status,401);
+    assert.equal((await link('',{},'worker')).status,403);
+    const response = await link('',{},'office');
+    assert.equal(response.status,201);
+    const {token} = await response.json();
+    const attempts = await Promise.all([link('/redeem',{token}),link('/redeem',{token})]);
+    assert.deepEqual(attempts.map(result=>result.status).sort(),[200,410]);
+    const cookie = attempts.find(result=>result.ok).headers.get('set-cookie').split(';')[0];
+    const office = await fetch(base+'/poppy.html',{headers:{Cookie:cookie},redirect:'manual'});
+    assert.equal(office.status,200);
+    assert.match(await office.text(),/officeLogout/);
+  } finally {
     await new Promise(resolve=>http.close(resolve));
     db.close();
   }
