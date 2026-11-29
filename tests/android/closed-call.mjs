@@ -79,19 +79,20 @@ try {
   assert.equal(issue.workerHandle,worker.handle);
   const {callId}=(await api('/signal',{type:'dial',issueId:issue.id,handle:worker.handle},dispatcherCookie)).body;
   assert.ok(callId);
-  await until('call notification for this assignment',()=>adb('shell','dumpsys','notification','--noredact').includes('poppy-call-'+callId),65);
-  console.log('Android displayed the matching username call while Poppy was closed.');
+  // Chrome can hide a site's notification tag in Android's diagnostic listing.
+  // Read the notification shade and confirm the exact call after the worker opens it.
   adb('shell','cmd','statusbar','expand-notifications');
   await until('incoming call in the notification shade',()=>{
     adb('shell','uiautomator','dump','/sdcard/poppy-shade.xml');
     const xml=adb('shell','cat','/sdcard/poppy-shade.xml');
-    const node=xml.match(/<node[^>]*text="Incoming Poppy call"[^>]*>/i)?.[0];
+    const node=xml.match(/<node[^>]*(?:text|content-desc)="[^"]*Incoming Poppy call[^"]*"[^>]*>/i)?.[0];
     const pos=node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
     if(!pos) return false;
     adb('shell','input','tap',String((+pos[1]+ +pos[3])>>1),String((+pos[2]+ +pos[4])>>1));return true;
-  },20);
+  },90);
   const reopened=await connect(await page());
   await until('worker can answer the actual incoming call',()=>reopened.evaluate('typeof state!=="undefined" && state.call?.id==='+JSON.stringify(callId)+' && !document.getElementById("acceptCall").hidden'));
+  console.log('Android displayed the closed-app notification and reopened the exact assigned call.');
   await reopened.evaluate('document.getElementById("acceptCall").click()');
   await until('worker received assignment details after answering',()=>reopened.evaluate('state.call?.status==="accepted" && state.call.instructions.includes('+JSON.stringify(code)+')'));
   await reopened.evaluate('api("/signal",{type:"ai-reply",callId:'+JSON.stringify(callId)+',reply:"I accept this cloud test assignment."}).then(r=>r.status)');
