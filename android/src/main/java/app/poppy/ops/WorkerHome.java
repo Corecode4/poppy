@@ -1,18 +1,25 @@
 package app.poppy.ops;
 
 import android.Manifest;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.DatePickerDialog;
 import android.app.TimePickerDialog;
 import android.app.NotificationManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.EditText;
@@ -41,6 +48,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.Calendar;
+import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.time.Instant;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -48,10 +59,20 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class WorkerHome extends Activity {
+    private static final int INK = 0xff24163a;
+    private static final int MUTED = 0xff625574;
+    private static final int ACCENT = 0xff6336c8;
+    private static final int SURFACE = 0xfff7f3fc;
+    private static final int BORDER = 0xffe7ddf0;
+    private static final int WHITE = 0xffffffff;
+    private final ExecutorService callPoll = Executors.newSingleThreadExecutor();
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final CancellationSignal passkeyFlow = new CancellationSignal();
+    private ScrollView scroll;
     private LinearLayout body;
+    private LinearLayout callPanel;
+    private LinearLayout replyActions;
     private LinearLayout login;
     private LinearLayout workspace;
     private EditText username;
@@ -59,11 +80,15 @@ public final class WorkerHome extends Activity {
     private TextView notice;
     private TextView heading;
     private TextView assignment;
+    private TextView replyStatus;
     private LinearLayout taskList;
     private LinearLayout callControls;
-    private Button signIn;
     private Button enroll;
     private Button allowAlerts;
+    private Button speakReply;
+    private Button sendReply;
+    private boolean sendingReply;
+    private String taskContent = "";
     private String pendingCall;
     private String pendingAction;
     private String activeCall;
@@ -84,33 +109,38 @@ public final class WorkerHome extends Activity {
     public void onCreate(Bundle state) {
         super.onCreate(state);
         session = getSharedPreferences("poppy_worker", MODE_PRIVATE).getString("session", "");
-        ScrollView scroll = new ScrollView(this);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        getWindow().setStatusBarColor(SURFACE);
+        getWindow().setNavigationBarColor(SURFACE);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setBackgroundColor(SURFACE);
         body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setBackgroundColor(0xfffaf5ff);
+        body.setFocusableInTouchMode(true);
         scroll.addView(body);
         scroll.setOnApplyWindowInsetsListener((view, insets) -> pad(body, insets));
         setContentView(scroll);
         audio = new NativeWorkerAudio(this);
 
-        TextView brand = label(body, "poppy.", 42);
-        brand.setTextColor(0xff4e2384);
-        heading = label(body, "Worker sign-in", 25);
+        TextView brand = label(body, "poppy.", 37);
+        brand.setTextColor(ACCENT);
+        brand.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+        brand.setLetterSpacing(-.075f);
+        heading = label(body, "Worker sign-in", 28);
+        heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        heading.setAccessibilityHeading(true);
         notice = label(body, "Use the username assigned by your office.", 15);
+        notice.setTextColor(MUTED);
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        login = column(body);
-        username = new EditText(this);
-        username.setHint("Your Poppy username");
-        username.setSingleLine(true);
+        login = card(body, WHITE, BORDER);
+        username = input(login, "Poppy username", true);
         username.setText(getSharedPreferences("poppy_worker", MODE_PRIVATE).getString("username", ""));
-        login.addView(username);
-        signIn = button(login, "Sign in with passkey", () -> beginPasskey(false));
-        setupCode = new EditText(this);
-        setupCode.setHint("One-time setup code");
-        setupCode.setSingleLine(true);
+        primary(login, "Sign in with passkey", () -> beginPasskey(false));
+        setupCode = input(login, "One-time setup code", true);
         setupCode.setVisibility(View.GONE);
-        login.addView(setupCode);
         enroll = button(login, "Set up my passkey", () -> {
             if (setupCode.getVisibility() != View.VISIBLE) {
                 setupCode.setVisibility(View.VISIBLE);
@@ -120,11 +150,26 @@ public final class WorkerHome extends Activity {
         });
         workspace = column(body);
         workspace.setVisibility(View.GONE);
+        callPanel = card(workspace, 0xffefe6ff, 0xffdbcbfb);
+        TextView callTitle = label(callPanel, "Worker call", 15);
+        callTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        callTitle.setTextColor(0xff4f249e);
+        assignment = label(callPanel, "", 17);
+        assignment.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        replyStatus = label(callPanel, "", 14);
+        replyStatus.setTextColor(0xff4f249e);
+        replyStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        replyStatus.setVisibility(View.GONE);
+        callControls = column(callPanel);
+        replyActions = column(callPanel);
         allowAlerts = button(workspace, "Enable native calls", this::enableAlerts);
-        assignment = label(workspace, "", 18);
-        callControls = column(workspace);
+        TextView tasksHeading = label(workspace, "Assigned tasks", 22);
+        tasksHeading.setAccessibilityHeading(true);
+        tasksHeading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         taskList = column(workspace);
+        label(taskList, "Loading assignments…", 15).setTextColor(MUTED);
         button(workspace, "Sign out", this::signOutFromWorkspace);
+        callPanel.setVisibility(View.GONE);
 
         if (!session.isEmpty()) enterWorkspace();
         receiveIntent(getIntent());
@@ -132,10 +177,22 @@ public final class WorkerHome extends Activity {
 
     @SuppressWarnings("deprecation")
     private WindowInsets pad(LinearLayout target, WindowInsets insets) {
-        int padding = Math.round(22 * getResources().getDisplayMetrics().density);
-        target.setPadding(padding + insets.getSystemWindowInsetLeft(), padding + insets.getSystemWindowInsetTop(),
+        int padding = dp(20);
+        target.setPadding(padding + insets.getSystemWindowInsetLeft(), dp(8) + insets.getSystemWindowInsetTop(),
                 padding + insets.getSystemWindowInsetRight(), padding + insets.getSystemWindowInsetBottom());
         return insets;
+    }
+
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable surface(int color, int stroke, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        if (stroke != 0) drawable.setStroke(dp(1), stroke);
+        return drawable;
     }
 
     private LinearLayout column(LinearLayout parent) {
@@ -145,24 +202,84 @@ public final class WorkerHome extends Activity {
         return section;
     }
 
+    private LinearLayout card(LinearLayout parent, int color, int stroke) {
+        LinearLayout section = column(parent);
+        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
+        layout.setMargins(0, dp(10), 0, dp(6));
+        section.setLayoutParams(layout);
+        section.setBackground(surface(color, stroke, 20));
+        section.setPadding(dp(14), dp(11), dp(14), dp(13));
+        return section;
+    }
+
     private TextView label(LinearLayout parent, String title, int size) {
         TextView text = new TextView(this);
         text.setText(title);
         text.setTextSize(size);
-        text.setTextColor(0xff27183e);
-        int margin = Math.round(7 * getResources().getDisplayMetrics().density);
-        text.setPadding(0, margin, 0, margin);
+        text.setTextColor(INK);
+        text.setPadding(0, dp(5), 0, dp(5));
         parent.addView(text);
         return text;
     }
 
+    private EditText input(LinearLayout parent, String hint, boolean singleLine) {
+        EditText field = new EditText(this);
+        field.setHint(hint);
+        field.setSingleLine(singleLine);
+        if (!singleLine) {
+            field.setMinLines(2);
+            field.setMaxLines(4);
+        }
+        field.setTextColor(INK);
+        field.setHintTextColor(MUTED);
+        field.setTextSize(16);
+        field.setPadding(dp(12), dp(9), dp(12), dp(9));
+        field.setBackground(surface(WHITE, BORDER, 12));
+        field.setMinHeight(dp(48));
+        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
+        layout.setMargins(0, dp(5), 0, dp(5));
+        parent.addView(field, layout);
+        return field;
+    }
+
     private Button button(LinearLayout parent, String title, Runnable task) {
+        return action(parent, title, task, false);
+    }
+
+    private Button primary(LinearLayout parent, String title, Runnable task) {
+        return action(parent, title, task, true);
+    }
+
+    private Button action(LinearLayout parent, String title, Runnable task, boolean primary) {
         Button action = new Button(this);
         action.setText(title);
         action.setAllCaps(false);
+        action.setTextColor(primary ? WHITE : ACCENT);
+        action.setTextSize(15);
+        action.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        action.setMinHeight(dp(48));
+        action.setPadding(dp(12), dp(8), dp(12), dp(8));
+        action.setBackgroundTintList(null);
+        action.setStateListAnimator(null);
+        action.setBackground(new RippleDrawable(ColorStateList.valueOf(0x226336c8),
+                surface(primary ? ACCENT : WHITE, primary ? 0 : BORDER, 13), null));
+        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
+        layout.setMargins(0, dp(6), 0, 0);
+        parent.addView(action, layout);
         action.setOnClickListener(view -> task.run());
-        parent.addView(action);
         return action;
+    }
+
+    private void showCallPanel() {
+        callPanel.setVisibility(View.VISIBLE);
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            callPanel.setAlpha(.72f);
+            callPanel.setTranslationY(dp(8));
+            callPanel.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        }
+        callPanel.post(() -> {
+            if (callPanel.getVisibility() == View.VISIBLE) scroll.scrollTo(0, callPanel.getTop() - dp(8));
+        });
     }
 
     @Override
@@ -250,7 +367,7 @@ public final class WorkerHome extends Activity {
     }
 
     private void enterWorkspace() {
-        heading.setText("Worker calls");
+        heading.setText("Your workday");
         login.setVisibility(View.GONE);
         workspace.setVisibility(View.VISIBLE);
         notice.setText("Signed in as @" + username.getText().toString());
@@ -313,22 +430,36 @@ public final class WorkerHome extends Activity {
                 JSONObject snapshot = request("/api/poppy/snapshot?scope=worker", null);
                 JSONArray issues = snapshot.optJSONArray("issues");
                 JSONArray updates = snapshot.optJSONArray("updates");
+                String content = String.valueOf(issues) + '|' + String.valueOf(updates);
+                Map<String, List<String>> notesByIssue = new HashMap<>();
+                for (int index = 0; updates != null && index < updates.length(); index++) {
+                    JSONObject update = updates.optJSONObject(index);
+                    if (update != null && "guest_message".equals(update.optString("kind"))) {
+                        notesByIssue.computeIfAbsent(update.optString("issueId"), key -> new ArrayList<>()).add(update.optString("body"));
+                    }
+                }
                 runOnUiThread(() -> {
-                    if (!currentSession.equals(session) || isDestroyed()) return;
+                    if (!currentSession.equals(session) || isDestroyed() || content.equals(taskContent)) return;
+                    taskContent = content;
                     taskList.removeAllViews();
-                    label(taskList, "Assigned tasks", 20);
                     for (int i = 0; issues != null && i < Math.min(issues.length(), 20); i++) {
                         JSONObject issue = issues.optJSONObject(i);
-                        label(taskList, issue.optString("propertyCode") + " · " + issue.optString("problem"), 16);
-                        for (int index = 0; updates != null && index < updates.length(); index++) {
-                            JSONObject update = updates.optJSONObject(index);
-                            if ("guest_message".equals(update.optString("kind")) &&
-                                    issue.optString("id").equals(update.optString("issueId"))) {
-                                label(taskList, update.optString("body"), 15);
-                            }
-                        }
+                        if (issue == null) continue;
+                        LinearLayout item = card(taskList, WHITE, BORDER);
+                        boolean done = "done".equals(issue.optString("state"));
+                        boolean urgent = !done && (issue.optBoolean("followupDue") || "urgent".equals(issue.optString("urgency")));
+                        String state = done ? "Resolved" : urgent ? "Needs attention" :
+                                "progress".equals(issue.optString("state")) ? "In progress" : "Awaiting action";
+                        TextView property = label(item, issue.optString("propertyCode") + "  ·  " + state, 13);
+                        property.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                        property.setTextColor(done ? 0xff176944 : urgent ? 0xff9d263d : 0xff81510d);
+                        label(item, issue.optString("problem"), 17);
+                        List<String> notes = notesByIssue.get(issue.optString("id"));
+                        if (notes != null) for (String note : notes) label(item, note, 14).setTextColor(MUTED);
                     }
-                    if (issues == null || issues.length() == 0) label(taskList, "No assigned tasks yet.", 15);
+                    if (issues == null || issues.length() == 0) {
+                        label(card(taskList, WHITE, BORDER), "No assigned tasks yet.", 15).setTextColor(MUTED);
+                    }
                 });
             } finally {
                 runOnUiThread(() -> loadingTasks = false);
@@ -340,7 +471,7 @@ public final class WorkerHome extends Activity {
         if (loadingCall || session.isEmpty()) return;
         loadingCall = true;
         final String currentSession = session;
-        io.execute(() -> {
+        callPoll.execute(() -> {
             try {
                 if (legacyPresence) request("/api/events", null, currentSession);
                 JSONObject result = request("/api/calls/incoming?presence=1", null, currentSession);
@@ -352,8 +483,9 @@ public final class WorkerHome extends Activity {
                 runOnUiThread(() -> {
                     if (foreground && !isDestroyed() && currentSession.equals(session)) displayIncoming(calls);
                 });
-            } catch (Exception error) { report(error); }
-            finally { runOnUiThread(() -> loadingCall = false); }
+            } catch (Exception error) {
+                runOnUiThread(() -> { if (currentSession.equals(session)) report(error); });
+            } finally { runOnUiThread(() -> loadingCall = false); }
         });
     }
 
@@ -384,9 +516,12 @@ public final class WorkerHome extends Activity {
             if (id.equals(activeCall)) return;
             activeCall = id;
             callControls.removeAllViews();
+            replyActions.removeAllViews();
             assignment.setText("Incoming Poppy call");
-            button(callControls, "Answer", () -> signal(id, "accept", null));
+            showReplyStatus("");
+            primary(callControls, "Answer", () -> signal(id, "accept", null));
             button(callControls, "Decline", () -> signal(id, "decline", null));
+            showCallPanel();
         } else {
             if (id.equals(activeCall) && voicePlaying) return;
             activeCall = id;
@@ -395,49 +530,83 @@ public final class WorkerHome extends Activity {
             callControls.removeAllViews();
             String instructions = selected.isNull("question") ? selected.optString("instructions") : selected.optString("question");
             assignment.setText(instructions);
-            replyBox = new EditText(this);
-            replyBox.setHint("Type your update");
-            callControls.addView(replyBox);
+            showReplyStatus("");
+            replyBox = input(callControls, "Type your update", false);
             visitTime = null;
-            Button visit = button(callControls, "Set visit time", () -> {});
+            replyActions.removeAllViews();
+            speakReply = button(replyActions, "Speak reply", this::recordReply);
+            sendReply = primary(replyActions, "Send update", () -> signal(id, "ai-reply", replyBox.getText().toString()));
+            Button visit = button(replyActions, "Set visit time", () -> {});
             visit.setOnClickListener(view -> pickVisitTime(visit));
-            button(callControls, "Speak reply", this::recordReply);
-            button(callControls, "Send update", () -> signal(id, "ai-reply", replyBox.getText().toString()));
-            button(callControls, "End call", () -> signal(id, "end", null));
+            button(replyActions, "End call", () -> signal(id, "end", null));
+            showCallPanel();
             audio.speak(instructions);
         }
     }
 
+    private void showReplyStatus(String message) {
+        replyStatus.setText(message);
+        replyStatus.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
     private void signal(String id, String type, String reply) {
         if ("ai-reply".equals(type) && (reply == null || reply.trim().isEmpty())) {
-            notice.setText("Say or type a reply before sending.");
+            showReplyStatus("Say or type a reply before sending.");
             return;
         }
+        if (sendingReply) return;
+        sendingReply = true;
+        if (sendReply != null) { sendReply.setEnabled(false); sendReply.setAlpha(.6f); }
+        if ("ai-reply".equals(type) && replyBox != null) {
+            showReplyStatus("Saving your update…");
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(replyBox.getWindowToken(), 0);
+            replyBox.clearFocus();
+        }
         final String appointment = visitTime;
+        final String callSession = session;
         task(() -> {
+          try {
             JSONObject message = object("callId",id,"type",type);
             if (reply != null) message.put("reply",reply);
             if ("ai-reply".equals(type)) {
                 message.put("dialogue", true);
                 if (appointment != null) message.put("appointmentAt", appointment);
             }
-            JSONObject result = request("/api/signal", message);
+            JSONObject result = request("/api/signal", message, callSession);
             runOnUiThread(() -> {
+                if (!callSession.equals(session) || isDestroyed()) return;
                 String question = result.optString("question");
                 if (!question.isEmpty() && id.equals(activeCall)) {
                     assignment.setText(question);
+                    showReplyStatus("");
                     replyBox.setText("");
                     visitTime = null;
+                    showCallPanel();
                     audio.speak(question);
                 } else if ("accept".equals(type)) {
                     activeCall = null;
                     pendingCall = null; pendingAction = null;
                     refreshIncoming();
                 } else {
-                    clearCall("ai-reply".equals(type) ? "Worker update saved." : "Call ended.");
+                    String status = "ai-reply".equals(type) ? "Worker update saved." : "Call ended.";
+                    clearCall(status);
+                    notice.setText(status);
+                    scroll.scrollTo(0, 0);
                     refreshTasks();
                 }
             });
+          } catch (Exception error) {
+            runOnUiThread(() -> {
+                if (callSession.equals(session) && id.equals(activeCall)) showReplyStatus(
+                        error.getMessage() == null ? "Could not save your update." : error.getMessage());
+            });
+            throw error;
+          } finally {
+            runOnUiThread(() -> {
+                sendingReply = false;
+                if (sendReply != null) { sendReply.setEnabled(true); sendReply.setAlpha(1f); }
+            });
+          }
         });
     }
 
@@ -447,17 +616,31 @@ public final class WorkerHome extends Activity {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 5);
             return;
         }
-        if (audio.isRecording()) { audio.finishRecording(); return; }
+        if (audio.isRecording()) {
+            audio.finishRecording();
+            speakReply.setText("Transcribing…");
+            showReplyStatus("Transcribing your reply…");
+            speakReply.setEnabled(false);
+            return;
+        }
         String id = activeCall;
-        notice.setText("Listening. Pause at the end of your reply.");
+        showReplyStatus("Listening. Pause when you finish.");
+        speakReply.setText("Finish speaking");
         audio.listen(text -> {
             if (!id.equals(activeCall)) return;
-            if (text.isEmpty()) notice.setText("I did not catch a reply. Speak again or type it.");
+            speakReply.setText("Speak reply");
+            speakReply.setEnabled(true);
+            if (text.isEmpty()) showReplyStatus("I did not catch a reply. Speak again or type it.");
             else {
                 replyBox.setText(text);
-                notice.setText("Review your reply, then send the update.");
+                showReplyStatus("Review your reply, then send the update.");
             }
-        }, notice::setText);
+        }, error -> {
+            if (!id.equals(activeCall)) return;
+            speakReply.setText("Speak reply");
+            speakReply.setEnabled(true);
+            showReplyStatus(error);
+        });
     }
 
     private void pickVisitTime(Button button) {
@@ -484,6 +667,13 @@ public final class WorkerHome extends Activity {
         pendingCall = null;
         pendingAction = null;
         callControls.removeAllViews();
+        replyActions.removeAllViews();
+        callPanel.animate().cancel();
+        callPanel.setVisibility(View.GONE);
+        showReplyStatus("");
+        sendReply = null;
+        speakReply = null;
+        replyBox = null;
         audio.stop();
         assignment.setText(message);
     }
@@ -508,6 +698,10 @@ public final class WorkerHome extends Activity {
         session = "";
         getSharedPreferences("poppy_worker", MODE_PRIVATE).edit().remove("session").putBoolean("callAlerts", false).apply();
         clearCall("");
+        taskContent = "";
+        taskList.removeAllViews();
+        label(taskList, "Loading assignments…", 15).setTextColor(MUTED);
+        allowAlerts.setText("Enable native calls");
         login.setVisibility(View.VISIBLE);
         workspace.setVisibility(View.GONE);
         heading.setText("Worker sign-in");
@@ -537,10 +731,15 @@ public final class WorkerHome extends Activity {
         updates.pause();
         handler.removeCallbacks(poll);
         audio.stop();
+        if (speakReply != null) {
+            speakReply.setText("Speak reply");
+            speakReply.setEnabled(true);
+        }
     }
 
     @Override protected void onDestroy() {
         passkeyFlow.cancel();
+        callPoll.shutdownNow();
         io.shutdownNow();
         audio.close();
         super.onDestroy();

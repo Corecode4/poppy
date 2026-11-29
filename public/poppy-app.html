@@ -3,16 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#281641">
+  <meta name="theme-color" content="#21113f">
   <meta name="description" content="Talk to Poppy about your stay. Report an issue, share a photo, or check in with your property team.">
   <link rel="manifest" href="/poppy-manifest.webmanifest">
   <link rel="icon" href="/poppy-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/poppy-app.css">
+  <link rel="stylesheet" href="/poppy-ui.css">
   <title>Poppy · Your property contact</title>
   <script src="/poppy-web-install.js" defer></script>
   <script type="module" src="/poppy-app.js"></script>
 </head>
-<body>
+<body class="guest">
   <a class="skip" href="#main">Skip to conversation</a>
   <div class="shell">
     <header class="site-header">
@@ -22,15 +23,15 @@
     </header>
     <main id="main">
       <div class="intro">
-        <h1>How can I help <em>with your stay?</em></h1>
-        <p>Talk to Poppy or send a message to reach your property team. No sign-in needed.</p>
+        <h1>Here to help<br><em>with your stay.</em></h1>
+        <p>Talk, chat, or send a photo to your property team.</p>
       </div>
       <div class="conversation">
         <section class="voice" aria-labelledby="voiceTitle">
           <div class="voice-status"><span class="levels" aria-hidden="true"><i></i><i></i><i></i></span><span id="voiceStatus">Checking voice…</span></div>
           <div class="voice-main">
-            <button id="talkButton" class="orb" type="button" aria-label="Talk to Poppy" aria-describedby="voiceHelp">
-              <span class="sphere" aria-hidden="true"></span>
+            <button id="talkButton" class="orb" type="button" aria-label="Talk to Poppy" aria-describedby="voiceHelp" aria-pressed="false">
+              <span class="sphere" aria-hidden="true"></span><span class="orb-glint" aria-hidden="true"></span>
               <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
             </button>
             <h2 id="voiceTitle">Tap to talk to Poppy</h2>
@@ -43,7 +44,7 @@
           </div>
         </section>
         <section class="chat" aria-labelledby="chatTitle">
-          <div class="chat-head"><span class="chat-icon" aria-hidden="true"></span><h2 id="chatTitle">Chat with Poppy</h2></div>
+          <div class="chat-head"><span class="chat-icon" aria-hidden="true"></span><div><h2 id="chatTitle">Chat with Poppy</h2><small>Messages and photos</small></div></div>
           <div id="messages" class="messages" role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions text" tabindex="0">
             <div class="bubble poppy">Hi, I’m Poppy. What’s happening at the property today?</div>
           </div>
@@ -65,9 +66,6 @@
         <button id="messageButton" type="button"><span class="action-icon message-icon" aria-hidden="true"></span>Message the worker</button>
       </nav>
     </main>
-    <footer>
-      <a href="/" class="wordmark" aria-label="Poppy home">poppy<span>.</span></a>
-    </footer>
   </div>
 
   <dialog id="installHelp" aria-labelledby="installTitle">

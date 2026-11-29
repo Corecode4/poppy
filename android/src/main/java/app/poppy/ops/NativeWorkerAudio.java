@@ -25,6 +25,7 @@ import org.json.JSONObject;
 final class NativeWorkerAudio {
     private final Activity activity;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService recorderIo = Executors.newSingleThreadExecutor();
     private MediaPlayer player;
     private File audioFile;
     private volatile boolean recording;
@@ -73,7 +74,7 @@ final class NativeWorkerAudio {
         stop();
         final int turn = generation;
         recording = true;
-        io.execute(() -> {
+        recorderIo.execute(() -> {
             AudioRecord recorder = null;
             try {
                 final int rate = 16000;
@@ -154,7 +155,7 @@ final class NativeWorkerAudio {
     }
 
     void stop() { generation++; recording=false; releasePlayer(); }
-    void close() { stop(); io.shutdownNow(); }
+    void close() { stop(); recorderIo.shutdownNow(); io.shutdownNow(); }
 
     private void releasePlayer() {
         if(player!=null) { player.release(); player=null; }

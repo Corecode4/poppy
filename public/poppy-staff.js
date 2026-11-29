@@ -15,7 +15,7 @@ const recognitionLanguage = () => recognition.value || "en";
 function toast(message) { const el = $("toast"); el.textContent = message; el.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.hidden = true, 4400); }
 function safe(text) { return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
 async function api(path, body, method) {
-  const response = await fetch("/api" + path, { method: method || (body === undefined ? "GET" : "POST"), headers: body === undefined ? {} : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const response = await fetch("/api" + path, { method: method || (body === undefined ? "GET" : "POST"), headers: body === undefined ? {} : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20000) });
   const type = response.headers.get("content-type") || "";
   const data = type.includes("json") ? await response.json() : {};
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
@@ -24,32 +24,55 @@ async function api(path, body, method) {
 function roleFor(problem) { const t = problem.toLowerCase(); if (/heat|radiator|boiler|air.?con|hvac|heizung/.test(t)) return ROLE_NAMES[0]; if (/leak|water|tap|sink|toilet|pipe|drain|plumb/.test(t)) return ROLE_NAMES[1]; if (/light|power|socket|electric|wiring|lamp/.test(t)) return ROLE_NAMES[2]; if (/key|lock|door|clean|handover|access/.test(t)) return ROLE_NAMES[3]; return null; }
 function urgency(issue) { if (issue.state === "done") return "green"; if (issue.urgency === "urgent" || issue.followupDue) return "red"; return "yellow"; }
 function label(issue) { if (issue.state === "done") return "Confirmed done"; if (issue.followupDue) return "Follow up due"; if (issue.urgency === "urgent") return "Urgent"; if (issue.state === "progress") return "In progress"; return "Awaiting action"; }
-function formatTime(ms) { return ms ? new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "Not scheduled"; }
+const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+function formatTime(ms) { return ms ? dateTime.format(ms) : "Not scheduled"; }
 function issueCard(issue) {
   const tone = urgency(issue), canCall = issue.workerHandle && issue.state !== "done";
   const worker = issue.workerHandle ? `@${safe(issue.workerHandle)}` : "Worker route needed";
   const action = canCall ? `<button data-call="${safe(issue.id)}">Call ${worker}</button>` : "";
   const canStart = issue.workerHandle === state.user?.handle && issue.state === "waiting";
   const canFinish = issue.workerHandle === state.user?.handle && issue.state === "progress";
-  return `<article class="issue ${tone}"><div class="issue-top"><span class="code">${safe(issue.propertyCode)}</span><span class="badge ${tone}">${label(issue)}</span></div><h3>${safe(issue.problem)}</h3><p>${safe(issue.guestName)} · ${safe(issue.role || "Role review needed")} → ${worker}</p>${issue.hasImage ? `<img class="issue-photo" src="/api/poppy/issues/${safe(issue.id)}/image" alt="Photo attached to ${safe(issue.propertyCode)} issue">` : ""}<div class="issue-foot"><span>Next check: ${formatTime(issue.nextFollowupAt)}</span>${action}${issue.canUpdateGuest ? `<button data-customer="${safe(issue.id)}">Update guest</button>` : ""}${canStart ? `<button data-status="progress" data-issue="${safe(issue.id)}">Start work</button>` : ""}${canFinish ? `<button data-status="done" data-issue="${safe(issue.id)}">Confirm done</button>` : ""}</div></article>`;
+  return `<article class="issue ${tone}"><div class="issue-top"><span class="code">${safe(issue.propertyCode)}</span><span class="badge ${tone}">${label(issue)}</span></div><h3>${safe(issue.problem)}</h3><p>${safe(issue.guestName)} · ${safe(issue.role || "Role review needed")} → ${worker}</p>${issue.hasImage ? `<img class="issue-photo" loading="lazy" decoding="async" src="/api/poppy/issues/${safe(issue.id)}/image" alt="Photo attached to ${safe(issue.propertyCode)} issue">` : ""}<div class="issue-foot"><span>Next check: ${formatTime(issue.nextFollowupAt)}</span>${action}${issue.canUpdateGuest ? `<button data-customer="${safe(issue.id)}">Update guest</button>` : ""}${canStart ? `<button data-status="progress" data-issue="${safe(issue.id)}">Start work</button>` : ""}${canFinish ? `<button data-status="done" data-issue="${safe(issue.id)}">Confirm done</button>` : ""}</div></article>`;
 }
+let activeTab = 'home', loadedSnapshot = '', refreshSequence = 0;
 function render() {
   const issues = state.snapshot.issues;
+  if (activeTab === 'home') {
   $("redCount").textContent = issues.filter((x) => urgency(x) === "red").length;
   $("yellowCount").textContent = issues.filter((x) => urgency(x) === "yellow").length;
   $("greenCount").textContent = issues.filter((x) => urgency(x) === "green").length;
   $("homeIssues").innerHTML = issues.slice(0, 3).map(issueCard).join("") || '<div class="empty">No service records yet. Report the first guest issue to begin.</div>';
-  $("allIssues").innerHTML = issues.map(issueCard).join("") || '<div class="empty">No service records yet.</div>';
-  $("routeList").innerHTML = ROLE_NAMES.map((role) => { const route = state.snapshot.routes.find((r) => r.role === role); return `<div class="route"><div><b>${safe(role)}</b><small>${route?.backupHandle ? `Backup @${safe(route.backupHandle)} ready` : route ? "No backup assigned" : "No username assigned"}</small></div><span class="username">${route ? "@" + safe(route.handle) : "Add route"}</span></div>`; }).join("");
+    return;
+  }
+  if (activeTab === 'issues') {
+    $("allIssues").innerHTML = issues.map(issueCard).join("") || '<div class="empty">No service records yet.</div>';
+    return;
+  }
+  if (activeTab === 'team') {
+    $("routeList").innerHTML = ROLE_NAMES.map((role) => { const route = state.snapshot.routes.find((r) => r.role === role); return `<div class="route"><div><b>${safe(role)}</b><small>${route?.backupHandle ? `Backup @${safe(route.backupHandle)} ready` : route ? "No backup assigned" : "No username assigned"}</small></div><span class="username">${route ? "@" + safe(route.handle) : "Add route"}</span></div>`; }).join("");
+    return;
+  }
   const issueById = new Map(issues.map((x) => [x.id, x]));
   $("updateList").innerHTML = state.snapshot.updates.map((u) => `<article class="update"><small>${formatTime(u.createdAt)}</small><p>${safe(u.body)}</p><b>${safe(issueById.get(u.issueId)?.propertyCode || "Property")} · ${safe(u.audience)} update</b></article>`).join("") || '<div class="empty">Updates will appear after issues are created and workers respond.</div>';
 }
-function selectTab(name) { document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === name + "View")); document.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("selected", b.dataset.tab === name)); window.scrollTo({ top: 0, behavior: "smooth" }); }
+function selectTab(name) {
+  activeTab = name;
+  document.querySelectorAll('.view').forEach(view => view.classList.toggle('active', view.id === name + 'View'));
+  document.querySelectorAll('[data-tab]').forEach(button => button.classList.toggle('selected', button.dataset.tab === name));
+  if (state.snapshot) render();
+  window.scrollTo(0, 0);
+}
 async function refresh({ notify = false } = {}) {
-  const next = await api("/poppy/snapshot");
-  if (notify) for (const item of next.updates) if (item.kind === "followup_due" && !state.seenUpdates.has(item.id)) toast(item.body);
-  next.updates.forEach((item) => state.seenUpdates.add(item.id));
-  state.snapshot = next; render();
+  const sequence = ++refreshSequence;
+  const next = await api('/poppy/snapshot');
+  if (sequence !== refreshSequence) return;
+  if (notify) for (const item of next.updates) if (item.kind === 'followup_due' && !state.seenUpdates.has(item.id)) toast(item.body);
+  next.updates.forEach(item => state.seenUpdates.add(item.id));
+  const serialized = JSON.stringify(next);
+  if (serialized === loadedSnapshot) return;
+  loadedSnapshot = serialized;
+  state.snapshot = next;
+  render();
 }
 async function enableClosedAppCalls() {
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) throw new Error("Open the worker link in Chrome to turn on call alerts.");
@@ -79,17 +102,25 @@ async function bootSignedIn(user) {
     document.querySelector("#teamView .permission").insertAdjacentHTML("beforeend", '<div class="panel"><h2>Invite a worker</h2><p>Create a one-time code and share it privately with the worker.</p><button class="solid" id="officeInvite" type="button">Create invitation</button><p id="officeInviteResult"></p></div>');
     $("officeInvite").onclick = async () => { try { const result = await api("/auth/invites", {}); $("officeInviteResult").textContent = `Invitation code: ${result.code} · valid for 7 days. Share privately with one worker.`; } catch (error) { toast(error.message); } };
   }
-  state.status = await api("/status");
-  await window.GradiumVoice.init(state.status);
-  state.voiceEnabled = window.GradiumVoice.isEnabled();
-  $("voiceMode").textContent = state.voiceEnabled ? "Gradium live voice ready" : "Voice service unavailable";
-  $("connection").innerHTML = `<i></i> ${state.voiceEnabled ? "Gradium connected" : "Voice offline"}`;
-  $("connection").className = "connection " + (state.voiceEnabled ? "ready" : "error");
-  document.querySelector(".voice-card").classList.toggle("ready", state.voiceEnabled);
-  try { const settings = await api("/settings"); $("allowAI").checked = Boolean(settings.allowAI); if (settings.allowAI && "Notification" in window && Notification.permission === "granted") void enableClosedAppCalls().catch(() => {}); } catch {}
-  await refresh(); connectCalls();
-  const active = await api("/calls/incoming").catch(() => ({ calls: [] }));
-  for (const call of active.calls) onCall(call);
+  void api('/status').catch(() => ({})).then(async status => {
+    state.status = status;
+    await window.GradiumVoice.init(status);
+    state.voiceEnabled = window.GradiumVoice.isEnabled();
+    $('voiceMode').textContent = state.voiceEnabled ? 'Gradium live voice ready' : 'Voice service unavailable';
+    $('connection').innerHTML = state.voiceEnabled ? '<i></i> Gradium connected' : '<i></i> Voice offline';
+    $('connection').className = 'connection ' + (state.voiceEnabled ? 'ready' : 'error');
+    document.querySelector('.voice-card').classList.toggle('ready', state.voiceEnabled);
+  });
+  void api('/settings').then(settings => {
+    $('allowAI').checked = Boolean(settings.allowAI);
+    if (settings.allowAI && 'Notification' in window && Notification.permission === 'granted') return enableClosedAppCalls();
+  }).catch(() => {});
+  connectCalls();
+  const callAtBoot = state.call;
+  void api('/calls/incoming').then(active => {
+    if (state.call === callAtBoot) for (const call of active.calls) onCall(call);
+  }).catch(() => {});
+  await refresh().catch(error => toast(error.message));
   setInterval(() => { if (!document.hidden) void refresh({ notify: true }).catch(() => {}); }, 20000);
 }
 async function init() {
@@ -277,7 +308,11 @@ async function submitWorkerReply() {
     $("callReply").value = "";
     $("callAppointment").value = "";
     if (update.question) askOnCall(update.question, $("recordReply"));
-    else $("callState").textContent = "Update saved";
+    else {
+      onCall({ ...call, status: 'completed', summary: reply });
+      $("callState").textContent = "Update saved";
+      void refresh().catch(() => {});
+    }
   } catch (error) { toast(error.message); }
   finally { $("sendReply").disabled = false; }
 }
