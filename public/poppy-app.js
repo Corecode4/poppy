@@ -131,6 +131,19 @@ async function checkCaseUpdates() {
 window.setInterval(checkCaseUpdates, 20000);
 void checkCaseUpdates();
 async function readPhoto(file) { if (!file?.size) return undefined; if (file.size > 2 * 1024 * 1024) throw new Error('Choose a photo under 2 MB.'); if (!['image/jpeg','image/png','image/webp'].includes(file.type)) throw new Error('Choose a JPEG, PNG or WebP photo.'); return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('Could not read the photo.')); reader.readAsDataURL(file); }); }
+function pcm16k(chunks, sampleRate) {
+  if (sampleRate === 16000) return chunks;
+  const frames = new Float32Array(chunks.reduce((count, chunk) => count + chunk.length, 0));
+  let offset = 0;
+  for (const chunk of chunks) { frames.set(chunk, offset); offset += chunk.length; }
+  const ratio = sampleRate / 16000;
+  const resampled = new Float32Array(Math.floor(frames.length / ratio));
+  for (let index = 0; index < resampled.length; index++) {
+    const start = index * ratio, first = Math.floor(start), fraction = start - first;
+    resampled[index] = frames[first] * (1 - fraction) + (frames[first + 1] || 0) * fraction;
+  }
+  return [resampled];
+}
 function wav(chunks, sampleRate) { const length = chunks.reduce((n, c) => n + c.length, 0); const bytes = new ArrayBuffer(44 + length * 2); const view = new DataView(bytes); const write = (offset, text) => { for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i)); }; write(0,'RIFF'); view.setUint32(4,36 + length * 2,true); write(8,'WAVE'); write(12,'fmt '); view.setUint32(16,16,true); view.setUint16(20,1,true); view.setUint16(22,1,true); view.setUint32(24,sampleRate,true); view.setUint32(28,sampleRate * 2,true); view.setUint16(32,2,true); view.setUint16(34,16,true); write(36,'data'); view.setUint32(40,length * 2,true); let offset = 44; for (const chunk of chunks) for (const sample of chunk) { view.setInt16(offset, Math.max(-1,Math.min(1,sample)) * 32767,true); offset += 2; } return new Uint8Array(bytes); }
 function base64(bytes) { let result = ''; for (let i = 0; i < bytes.length; i += 8192) result += String.fromCharCode(...bytes.subarray(i,i + 8192)); return btoa(result); }
 function releaseMic(r) {
@@ -184,7 +197,7 @@ async function stopRecording() {
   $('voiceTitle').textContent='Listening to your message…';
   if (!r.heard) {endVoice();toast('No speech detected. Tap to try again.');return;}
   try {
-    const result=await api('/voice/stt',{audio:base64(wav(r.chunks,rate)),language:'auto'});
+    const result=await api('/voice/stt',{audio:base64(wav(pcm16k(r.chunks,rate),16000)),language:'auto'});
     if(r.epoch!==voiceEpoch) return;
     if(!result.text?.trim()){endVoice();toast('I didn’t catch that. Tap to try again.');return;}
     await respond(result.text);

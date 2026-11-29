@@ -33,7 +33,10 @@ export async function createPoppyPublic(db, gradium, env, automation = {}, push 
     try {
       const audio = String(req.body?.audio || "");
       if (!audio || audio.length > 5600000) return res.status(400).json({ error: "Recording is empty or too long." });
-      const language = LANGUAGES.has(req.body?.language) ? req.body.language : "en";
+      const preferred = String(req.headers['accept-language'] || '').split(',')[0].split('-')[0].toLowerCase();
+      const requested = req.body?.language;
+      const language = LANGUAGES.has(requested) && requested !== 'auto' ? requested :
+        LANGUAGES.has(preferred) && preferred !== 'auto' ? preferred : 'en';
       const result = await gradium.transcribeAudioBuffer({ audioBase64: audio, inputFormat: "wav", language });
       res.json(result);
     } catch (error) { next(error); }
