@@ -33,6 +33,18 @@ login.onsubmit = event => void signIn(event, 'office-password');
 setup.onsubmit = event => void signIn(event, 'setup');
 
 async function loadSignIn() {
+  const accessToken = new URLSearchParams(location.hash.slice(1)).get('office');
+  let linkError = '';
+  if (accessToken) {
+    history.replaceState(null, '', location.pathname + location.search);
+    status.textContent = 'Opening Poppy records…';
+    try {
+      await auth('office-link/redeem', { token: accessToken });
+      location.replace('/poppy.html');
+      return;
+    } catch (error) { linkError = error.message; }
+  }
+
   try {
     const [config, { user }] = await Promise.all([auth('config'), auth('me')]);
     if (user?.email && user.email.toLowerCase() === config.officeEmail) {
@@ -45,7 +57,7 @@ async function loadSignIn() {
     } else {
       login.hidden = false;
     }
-    status.textContent = '';
+    status.textContent = linkError;
   } catch {
     status.textContent = 'Office sign-in is unavailable. Reload this page to try again.';
   }

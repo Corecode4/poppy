@@ -371,8 +371,12 @@ app.use('/api/poppy-public', publicAgent);
 app.get('/', (_req, res) => res.sendFile(resolve(root, 'public/poppy-app.html')));
 app.get(['/worker', '/poppy-staff.html'], (_req, res) => res.sendFile(resolve(root, 'public/poppy-staff.html')));
 app.get('/operator-login', (_req, res) => res.sendFile(resolve(root, 'public/poppy-office-login.html')));
-app.get('/poppy.html', auth.requireUser, auth.requireOffice, (_req, res) => {
-  res.sendFile(resolve(root, 'public/poppy.html'));
+app.get('/poppy.html', async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    if (!auth.isOffice(await auth.current(req))) return res.redirect(302, '/operator-login');
+    return res.sendFile(resolve(root, 'public/poppy.html'));
+  } catch (error) { next(error); }
 });
 app.use(express.static(resolve(root, 'public'), { index: false }));
 app.use((error, req, res, _next) => {

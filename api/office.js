@@ -8,7 +8,7 @@ export default async function handler(req, res) {
   const { user } = await response.json();
   if (!user) return res.redirect(302, '/operator-login');
   const officeEmail = process.env.POPPY_OFFICE_EMAIL?.trim().toLowerCase();
-  if (!officeEmail || user.email.toLowerCase() !== officeEmail) return res.redirect(302, '/worker');
+  if (!officeEmail || user.email.toLowerCase() !== officeEmail) return res.redirect(302, '/operator-login');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   return res.send(await readFile('public/poppy.html'));
 }

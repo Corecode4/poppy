@@ -4,6 +4,8 @@ import { createHash, createHmac, randomInt, randomBytes, randomUUID, timingSafeE
 import { createMailer } from './email.js';
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
+const OFFICE_LINK_TTL = 24 * 60 * 60 * 1000;
+const OFFICE_LINK = /^[A-Za-z0-9_-]{43}$/;
 const USERNAME = /^[a-z0-9_]{3,24}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const attempts = new Map();
@@ -33,6 +35,7 @@ export async function createAuth(db, env, sendEmail = createMailer(env)) {
     CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS poppy_portal_sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS poppy_email_codes (email TEXT PRIMARY KEY, digest TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS poppy_office_links (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS poppy_invites (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, used_at INTEGER);
     CREATE TABLE IF NOT EXISTS poppy_invite_assignments (
       token_hash TEXT PRIMARY KEY, owner_id TEXT NOT NULL, role TEXT NOT NULL, slot TEXT NOT NULL
@@ -99,6 +102,39 @@ export async function createAuth(db, env, sendEmail = createMailer(env)) {
     try {
       const office = await one('SELECT id FROM users WHERE email=?', String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase());
       res.json({ production: secure, emailDelivery: Boolean(sendEmail), officeReady: Boolean(office), officeEmail: String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase() });
+    } catch (error) { next(error); }
+  });
+  router.post('/office-link', requireUser, requireOffice, async (req, res, next) => {
+    try {
+      const token = randomBytes(32).toString('base64url');
+      const expiresAt = Date.now() + OFFICE_LINK_TTL;
+      await run('DELETE FROM poppy_office_links WHERE expires_at<=?', Date.now());
+      await run('INSERT INTO poppy_office_links VALUES (?,?,?)', hash(token), req.user.id, expiresAt);
+      res.set('Cache-Control', 'no-store').status(201).json({ token, expiresAt });
+    } catch (error) { next(error); }
+  });
+  router.post('/office-link/redeem', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const user = await current(req);
+      if (isOffice(user)) return res.json({ signedIn: true });
+      const token = req.body?.token;
+      if (typeof token !== 'string' || !OFFICE_LINK.test(token)) {
+        return res.status(400).json({ error: 'This Poppy office link is invalid.' });
+      }
+      const signedIn = await db.transaction(async () => {
+        const link = await one(
+          'DELETE FROM poppy_office_links WHERE token_hash=? AND expires_at>? RETURNING user_id',
+          hash(token), Date.now()
+        );
+        if (!link) return false;
+        const owner = await one('SELECT id,email,handle FROM users WHERE id=?', link.user_id);
+        if (!isOffice(owner)) return false;
+        await issueSession(res, owner);
+        return true;
+      });
+      if (!signedIn) return res.status(410).json({ error: 'This Poppy office link was used or has expired.' });
+      return res.json({ signedIn: true });
     } catch (error) { next(error); }
   });
   router.post('/setup', async (req, res, next) => {
