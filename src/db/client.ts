@@ -15,13 +15,16 @@ function assertValidUuid(value: string, label: string): void {
   }
 }
 
-export interface PgliteLike {
+export interface PgliteTransactionLike {
   query<T = Record<string, unknown>>(
     sql: string,
     params?: unknown[]
   ): Promise<{ rows: T[]; affectedRows?: number }>;
   exec(sql: string): Promise<unknown>;
-  transaction<T>(callback: (tx: PgliteLike) => Promise<T>): Promise<T>;
+}
+
+export interface PgliteLike extends PgliteTransactionLike {
+  transaction<T>(callback: (tx: PgliteTransactionLike) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 
@@ -87,7 +90,7 @@ export function createPgPoolExecutor(databaseUrl: string): PostgresExecutor {
 }
 
 export function createPgliteExecutor(db: PgliteLike): PostgresExecutor {
-  const wrap = (client: PgliteLike): PostgresQueryClient => ({
+  const wrap = (client: PgliteTransactionLike): PostgresQueryClient => ({
     async query<T extends QueryResultRow = QueryResultRow>(
       sql: string,
       params?: readonly unknown[]

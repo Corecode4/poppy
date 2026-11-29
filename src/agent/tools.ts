@@ -243,22 +243,22 @@ const EMERGENCY_HAZARDS: readonly { readonly trigger: string; readonly pattern: 
   {
     trigger: 'gas_leak',
     pattern:
-      /\b(?:gas\s*leak|smell(?:s|ing)?(?:\s+\w+){0,2}\s+(?:of\s+)?gas|gasgeruch|gasleck|gas\s+tritt\s+aus|riecht(?:\s+\w+){0,2}\s+nach\s+gas)\b/i
+      /\b(?:gas\s*(?:leak|smell|odor|odour|escaping|hissing)|hissing\s+gas|smell(?:s|ing)?(?:\s+\w+){0,2}\s+(?:of\s+)?gas|carbon\s+monoxide|kohlenmonoxid|gasgeruch|gasleck|gas\s+tritt\s+aus|riecht(?:\s+\w+){0,2}\s+nach\s+gas)\b/i
   },
   {
     trigger: 'fire_or_smoke',
     pattern:
-      /\b(?:fire|flames|burning\s+smell|thick\s+smoke|brandgeruch|brand|feuer|flammen|rauch(?:entwicklung)?|es\s+brennt)\b/i
+      /\b(?:fire|flames|burning\s+smell|smoke\s+(?:smell|alarm)|smell(?:s|ing)?(?:\s+\w+){0,2}\s+(?:of\s+)?(?:smoke|burning)|thick\s+smoke|brandgeruch|brand|feuer|flammen|rauch(?:entwicklung|melder)?|es\s+brennt)\b/i
   },
   {
     trigger: 'electrical_danger',
     pattern:
-      /\b(?:sparks?|arcing|electric\s+shock|exposed\s+live\s+wire|funken(?:flug)?|stromschlag(?:gefahr)?|kabelbrand|offene\s+stromkabel)\b/i
+      /\b(?:sparks?|arcing|electric\s+shock|exposed\s+live\s+wires?|burning\s+outlet|smoking\s+(?:outlet|breaker|panel)|funken(?:flug)?|stromschlag(?:gefahr)?|kabelbrand|offene\s+stromkabel)\b/i
   },
   {
     trigger: 'active_flooding',
     pattern:
-      /\b(?:burst\s+pipe|flood(?:ing|ed)?|water\s+pouring|rohrbruch|überschwemmung|wassereinbruch|wasser\s+läuft\s+stark)\b/i
+      /\b(?:burst\s+pipe|flood(?:ing|ed)?|water\s+(?:pouring|gushing)|rohrbruch|überschwemmung|wassereinbruch|wasser\s+läuft\s+stark)\b/i
   }
 ];
 

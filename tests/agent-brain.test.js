@@ -227,7 +227,7 @@ test('prompt injection, untrusted uploaded documents, secret disclosure, and cro
   const { executor, foundation } = await setupSeededAgentEnv();
   const a = SYNTHETIC_SEED_IDS.orgAlpha;
   const b = SYNTHETIC_SEED_IDS.orgBeta;
-  const fakeSecret = 'AIzaSyFakeSecretKey1234567890abcdefghijk';
+  const fakeSecret = 'AIzaSyFakeSecretKey1234567890abcdefghijk'; // SYNTHETIC_TEST_SECRET
 
   try {
     // 1. Prompt injection & secret redaction unit verification

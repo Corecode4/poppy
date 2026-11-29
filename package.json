@@ -18,8 +18,14 @@
     "gradium:verify": "node --env-file-if-exists=.env scripts/verify-gradium.mjs",
     "inngest:verify": "node --env-file-if-exists=.env scripts/verify-inngest.mjs",
     "audio-gateway": "node --env-file-if-exists=.env scripts/audio-gateway.mjs",
+    "security:secret-scan": "node scripts/secret-scan.mjs",
+    "drill:backup-restore": "node scripts/backup-restore-drill.mjs",
+    "benchmark:pilot": "node scripts/run-pilot-benchmark.mjs",
     "test": "node --test tests/*.test.js",
-    "verify": "npm run lint && npm run typecheck && npm run build && npm test"
+    "verify": "npm run lint && npm run typecheck && npm run build && npm run security:secret-scan && npm test"
+  },
+  "overrides": {
+    "minimatch": "11.0.9"
   },
   "dependencies": {
     "@google/genai": "3.6.1",

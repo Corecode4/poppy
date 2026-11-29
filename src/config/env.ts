@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { validateSafeExternalUrl } from '../security/ssrf-guard.ts';
 
 export type AppEnvironment = 'local' | 'staging' | 'production';
 export type DatabaseProviderKind = 'sqlite' | 'turso' | 'supabase';
@@ -289,6 +290,33 @@ const RawConfigSchema = z
         path: ['INNGEST_EVENT_KEY'],
         message: 'INNGEST_EVENT_KEY and INNGEST_SIGNING_KEY are required for non-local Inngest workflows.'
       });
+    }
+
+    // SSRF guard on configured outbound service endpoints
+    const outboundChecks: readonly {
+      readonly key: 'GRADIUM_API_BASE' | 'SUPABASE_URL' | 'INNGEST_BASE_URL' | 'AUDIO_GATEWAY_URL';
+      readonly value: string | undefined;
+      readonly protocols: readonly string[];
+    }[] = [
+      { key: 'GRADIUM_API_BASE', value: data.GRADIUM_API_BASE, protocols: ['https:', 'http:'] },
+      { key: 'SUPABASE_URL', value: data.SUPABASE_URL, protocols: ['https:', 'http:'] },
+      { key: 'INNGEST_BASE_URL', value: data.INNGEST_BASE_URL, protocols: ['https:', 'http:'] },
+      { key: 'AUDIO_GATEWAY_URL', value: data.AUDIO_GATEWAY_URL, protocols: ['wss:', 'ws:', 'https:', 'http:'] }
+    ];
+    for (const check of outboundChecks) {
+      if (!check.value) continue;
+      const res = validateSafeExternalUrl(check.value, {
+        allowedProtocols: check.protocols,
+        allowLocalhost: appEnv === 'local',
+        requireTls: appEnv === 'production'
+      });
+      if (!res.ok) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [check.key],
+          message: res.reason ?? 'Disallowed outbound URL.'
+        });
+      }
     }
   });
 

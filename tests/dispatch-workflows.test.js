@@ -838,7 +838,7 @@ test('restart resumes interrupted durable workflow from checkpoint, dead-letter 
     assert.ok(reconcileRes.publishedCount >= 1);
 
     // 3. Official Inngest Express `/api/inngest` endpoint enforces signed requests when signing key configured!
-    const signingKey = 'signkey-test-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    const signingKey = 'signkey-test-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'; // SYNTHETIC_TEST_SECRET
     const created = await createApp(
       {
         NODE_ENV: 'development',

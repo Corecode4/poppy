@@ -25,18 +25,53 @@ import {
 import { createPortalRouter } from '../src/portal/router.ts';
 import { PortalRealtimeHub } from '../src/portal/realtime-hub.ts';
 import { createClosureRouter } from '../src/closure/router.ts';
+import { createPrivacyRouter } from '../src/privacy/router.ts';
+import {
+  PlatformTelemetry,
+  buildStrictHelmetOptions,
+  createCsrfOriginGuard,
+  createRateLimiter,
+  createTraceIdMiddleware,
+  redactString
+} from '../src/security/index.ts';
 
 const root = resolve(process.cwd());
-export async function createApp(env = process.env, { serverless = false, openDatabase, postgresExecutor = null } = {}) {
+export async function createApp(
+  env = process.env,
+  {
+    serverless = false,
+    openDatabase,
+    postgresExecutor = null,
+    rateLimitMaxRequests = 300,
+    rateLimitWindowMs = 60_000
+  } = {}
+) {
 if (!openDatabase) throw new Error('Poppy database adapter is missing.');
 if (env.NODE_ENV === 'production' && (!env.POPPY_OFFICE_EMAIL || !env.POPPY_SETUP_TOKEN || !env.PUSH_PUBLIC_KEY || !env.PUSH_PRIVATE_KEY || !env.GRADIUM_API_KEY)) throw new Error('Poppy production credentials are incomplete.');
 if (env.NODE_ENV === 'production' && serverless && (!env.TURSO_DATABASE_URL || !env.TURSO_AUTH_TOKEN)) throw new Error('Poppy hosted database credentials are incomplete.');
 const foundation = createPlatformFoundation(env, { finalizeWav });
+const runtimeSecrets = collectRuntimeSecretsFromEnv(env);
+const telemetry = new PlatformTelemetry({ runtimeSecrets });
 if (!serverless) mkdirSync(resolve(root, 'data'), { recursive: true });
 const db = openDatabase(env);
 const app = express();
 app.disable('x-powered-by');
-app.use(helmet({ contentSecurityPolicy: false }));
+app.use(helmet(buildStrictHelmetOptions()));
+app.use(createTraceIdMiddleware(telemetry));
+app.use(
+  createCsrfOriginGuard({
+    allowedOrigins: [foundation.config.server.origin],
+    telemetry
+  })
+);
+const apiRateLimiter = createRateLimiter({
+  windowMs: rateLimitWindowMs,
+  maxRequests: rateLimitMaxRequests,
+  keyPrefix: 'poppy-api',
+  skip: (req) => !req.path.startsWith('/api/') || req.path === '/api/health' || req.path.startsWith('/api/inngest'),
+  telemetry
+});
+app.use(apiRateLimiter.middleware);
 app.use(express.json({ limit: '6mb' }));
 
 const auth = await createAuth(db, env);
@@ -224,6 +259,55 @@ app.use(
     getExecutor: getPostgresExecutor
   })
 );
+app.use(
+  '/api/privacy',
+  createPrivacyRouter({
+    requireUser: auth.requireUser,
+    getExecutor: getPostgresExecutor
+  })
+);
+app.get('/api/platform/telemetry', auth.requireUser, async (req, res, next) => {
+  try {
+    const officeEmail = String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase();
+    if (!officeEmail || req.user.email !== officeEmail) {
+      return res.status(403).json({ error: 'Office access required.' });
+    }
+    const handle = await getPostgresExecutor();
+    try {
+      const snapshot = await telemetry.getHealthSnapshot({
+        foundation,
+        postgresExecutor: handle?.executor ?? null
+      });
+      return res.set('Cache-Control', 'no-store').json(snapshot);
+    } finally {
+      if (handle) await handle.release();
+    }
+  } catch (error) {
+    next(error);
+  }
+});
+app.post('/api/platform/kill-switches', auth.requireUser, (req, res) => {
+  const officeEmail = String(env.POPPY_OFFICE_EMAIL || '').trim().toLowerCase();
+  if (!officeEmail || req.user.email !== officeEmail) {
+    return res.status(403).json({ error: 'Office access required.' });
+  }
+  const name = String(req.body?.name || '').trim();
+  const tripped = req.body?.tripped;
+  if (!['autonomy', 'ai', 'voice', 'dispatch'].includes(name) || typeof tripped !== 'boolean') {
+    return res.status(400).json({ error: 'Provide name (autonomy|ai|voice|dispatch) and boolean tripped.' });
+  }
+  try {
+    const nextState = foundation.killSwitches.setOverride(name, tripped);
+    telemetry.logger.warn(
+      'security.kill_switch_updated',
+      { name, tripped, state: nextState },
+      req.traceId ?? null
+    );
+    return res.set('Cache-Control', 'no-store').json({ killSwitches: nextState });
+  } catch (error) {
+    return res.status(409).json({ error: error instanceof Error ? error.message : 'Kill switch update rejected.' });
+  }
+});
 app.get(['/portal', '/portal/tenant', '/portal/contractor', '/portal/manager'], (_req, res) => {
   res.sendFile(resolve(root, 'public/poppy-portal.html'));
 });
@@ -238,10 +322,15 @@ app.get('/poppy.html', auth.requireUser, (req, res) => {
   res.sendFile(resolve(root, 'public/poppy.html'));
 });
 app.use(express.static(resolve(root, 'public'), { index: false }));
-app.use((error, _req, res, _next) => {
-  console.error('Poppy request failed:', error.message);
-  res.status(error.status || 500).json({ error: error.status ? error.message : 'Poppy could not complete this request.' });
+app.use((error, req, res, _next) => {
+  const safeMsg = redactString(error?.message || 'Request failed', { runtimeSecrets, redactPii: true });
+  telemetry.logger.error('http.unhandled_error', { status: error?.status || 500, message: safeMsg }, req.traceId ?? null);
+  console.error('Poppy request failed:', safeMsg);
+  res.status(error.status || 500).json({
+    error: error.status ? safeMsg : 'Poppy could not complete this request.',
+    traceId: req.traceId ?? null
+  });
 });
 
-return { app, automation, db, foundation, realtimeHub };
+return { app, automation, db, foundation, realtimeHub, telemetry };
 }
