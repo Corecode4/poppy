@@ -52,6 +52,24 @@ export type AppointmentStatus =
   | 'no_show'
   | 'cancelled';
 
+export type WorkOrderOfferStatus =
+  | 'offered'
+  | 'accepted'
+  | 'declined'
+  | 'expired'
+  | 'withdrawn'
+  | 'superseded';
+
+export type WorkflowRunStatus =
+  | 'running'
+  | 'waiting'
+  | 'completed'
+  | 'escalated'
+  | 'failed'
+  | 'dead_letter';
+
+export type DeadLetterStatus = 'open' | 'replayed' | 'resolved';
+
 export type OutboxStatus = 'pending' | 'processing' | 'published' | 'dead_letter';
 export type ActorType = 'tenant' | 'manager' | 'contractor' | 'agent' | 'workflow' | 'system';
 
@@ -124,10 +142,84 @@ export interface WorkOrderRow extends QueryResultRow {
   readonly status: WorkOrderStatus;
   readonly scope_summary: string;
   readonly access_instructions: string | null;
+  readonly access_instructions_visible?: boolean;
+  readonly completion_summary?: string | null;
+  readonly completed_at?: string | null;
+  readonly no_show_reason?: string | null;
+  readonly cancelled_reason?: string | null;
+  readonly workflow_run_id?: string | null;
   readonly preauthorized_limit_cents: number;
   readonly idempotency_key: string;
   readonly external_reference: string | null;
   readonly version: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface WorkOrderOfferRow extends QueryResultRow {
+  readonly id: string;
+  readonly organization_id: string;
+  readonly work_order_id: string;
+  readonly complaint_id: string;
+  readonly contractor_id: string;
+  readonly availability_slot_id: string | null;
+  readonly offer_round: number;
+  readonly status: WorkOrderOfferStatus;
+  readonly expires_at: string;
+  readonly responded_at: string | null;
+  readonly decline_reason: string | null;
+  readonly workflow_run_id: string | null;
+  readonly idempotency_key: string;
+  readonly external_reference: string | null;
+  readonly version: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface WorkflowRunRow extends QueryResultRow {
+  readonly id: string;
+  readonly organization_id: string;
+  readonly workflow_name: string;
+  readonly aggregate_type: string;
+  readonly aggregate_id: string;
+  readonly complaint_id: string | null;
+  readonly work_order_id: string | null;
+  readonly status: WorkflowRunStatus;
+  readonly current_step: string;
+  readonly external_run_id: string | null;
+  readonly checkpoint_state: Record<string, unknown>;
+  readonly attempts: number;
+  readonly max_attempts: number;
+  readonly next_retry_at: string | null;
+  readonly deadline_at: string | null;
+  readonly last_error: string | null;
+  readonly correlation_id: string;
+  readonly idempotency_key: string;
+  readonly version: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly completed_at: string | null;
+}
+
+export interface WorkflowDeadLetterRow extends QueryResultRow {
+  readonly id: string;
+  readonly organization_id: string;
+  readonly workflow_run_id: string | null;
+  readonly workflow_name: string;
+  readonly event_name: string;
+  readonly aggregate_type: string;
+  readonly aggregate_id: string;
+  readonly complaint_id: string | null;
+  readonly work_order_id: string | null;
+  readonly payload: Record<string, unknown>;
+  readonly error_message: string;
+  readonly attempts: number;
+  readonly status: DeadLetterStatus;
+  readonly approval_id: string | null;
+  readonly replayed_by_user_id: string | null;
+  readonly replayed_at: string | null;
+  readonly correlation_id: string;
+  readonly idempotency_key: string;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -138,11 +230,17 @@ export interface AppointmentRow extends QueryResultRow {
   readonly complaint_id: string;
   readonly work_order_id: string;
   readonly contractor_id: string;
+  readonly availability_slot_id?: string | null;
   readonly status: AppointmentStatus;
   readonly starts_at: string;
   readonly ends_at: string;
   readonly tenant_confirmed_at: string | null;
   readonly contractor_confirmed_at: string | null;
+  readonly reschedule_reason?: string | null;
+  readonly cancellation_reason?: string | null;
+  readonly no_show_reported_at?: string | null;
+  readonly no_show_reported_by?: string | null;
+  readonly workflow_run_id?: string | null;
   readonly idempotency_key: string;
   readonly external_reference: string | null;
   readonly version: number;

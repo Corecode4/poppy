@@ -71,7 +71,7 @@ export function createPlatformFoundation(
       fetchImpl: options.fetchImpl,
       finalizeWav: options.finalizeWav
     }),
-    inngest: createInngestAdapter(config, killSwitches),
+    inngest: createInngestAdapter(config, rawEnv, killSwitches),
     audioGateway: createAudioGatewayAdapter(config, killSwitches)
   };
 

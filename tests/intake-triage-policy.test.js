@@ -27,12 +27,12 @@ async function setupIntakePostgres() {
 
 test('migration 0005 upgrades an existing 0001..0004 database cleanly and preserves live data', async () => {
   const all = loadMigrationFiles();
-  assert.equal(all.length, 5);
+  assert.ok(all.length >= 5);
   const executor = createPgliteExecutor(new PGlite());
   try {
     await applyMigrations(executor, { upToMigrationId: all[3].id, targetEnv: 'local' });
     await seedDualOrganizationFixtures(executor);
-    const upgrade = await applyMigrations(executor, { targetEnv: 'local' });
+    const upgrade = await applyMigrations(executor, { upToMigrationId: all[4].id, targetEnv: 'local' });
     assert.deepEqual(upgrade.applied, [all[4].id]);
     assert.equal(upgrade.ledger.length, 5);
 

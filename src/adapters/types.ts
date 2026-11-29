@@ -49,11 +49,22 @@ export interface GradiumAdapter {
 export interface InngestAdapter {
   readonly appId: string;
   getHealth(): ProviderHealth;
-  enqueueEvent(event: { readonly name: string; readonly idempotencyKey: string; readonly data: Record<string, unknown> }): Promise<{
+  enqueueEvent(event: {
+    readonly name: string;
+    readonly idempotencyKey: string;
+    readonly data: Record<string, unknown>;
+  }): Promise<{
     readonly accepted: boolean;
     readonly mode: AdapterStatus;
+    readonly externalReference?: string;
     readonly reason: string;
   }>;
+  getMockEvents?(): readonly {
+    readonly name: string;
+    readonly idempotencyKey: string;
+    readonly data: Record<string, unknown>;
+    readonly externalReference: string;
+  }[];
 }
 
 export interface AudioGatewayAdapter {
