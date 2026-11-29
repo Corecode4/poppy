@@ -54,8 +54,8 @@ const gradium = {
   }
 };
 
-const publicAgent = await createPoppyPublic(db, gradium, env, hooks);
 const push = await createPush(db, auth, env);
+const publicAgent = await createPoppyPublic(db, gradium, env, hooks, push);
 const calls = await createCalls(db, auth, push);
 const automation = await createAutomation(db, calls, { intervalMs: serverless ? 0 : 10000 });
 calls.setAutomation(automation);

@@ -1,6 +1,15 @@
 self.addEventListener('push', (event) => {
   let payload = {};
   try { payload = event.data?.json() || {}; } catch { /* Show a generic alert. */ }
+  if (payload.type === 'message' && /^[a-f0-9-]{36}$/.test(payload.issueId || '')) {
+    event.waitUntil(self.registration.showNotification('New Poppy worker message', {
+      body: 'A guest left an update for your assigned property task. Open Poppy to read it.',
+      icon: '/poppy-icon.svg', badge: '/poppy-icon.svg',
+      tag: `poppy-message-${payload.issueId}`,
+      data: { url: '/poppy-staff.html' }
+    }));
+    return;
+  }
   if (payload.type !== 'call' || !/^[a-f0-9-]{36}$/.test(payload.callId || '')) return;
   event.waitUntil(self.registration.showNotification('Incoming Poppy call', {
     body: 'A property task is waiting. Open Poppy to answer.',

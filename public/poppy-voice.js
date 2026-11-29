@@ -28,10 +28,25 @@
     async init(status) { enabled = Boolean(status.gradium?.enabled || status.voice); },
     isEnabled() { return enabled; },
     async speak(text) {
-      const response = await fetch('/api/poppy-public/voice/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
-      if (!response.ok) throw new Error('Voice reply unavailable.');
-      const url = URL.createObjectURL(await response.blob());
-      const audio = new Audio(url); audio.onended = () => URL.revokeObjectURL(url); await audio.play();
+      const words = String(text || '').split(/\s+/).filter(Boolean);
+      const chunks = []; let chunk = '';
+      for (const word of words) {
+        if (chunk && `${chunk} ${word}`.length > 450) { chunks.push(chunk); chunk = ''; }
+        chunk += (chunk ? ' ' : '') + word;
+      }
+      if (chunk) chunks.push(chunk);
+      for (const part of chunks) {
+        const response = await fetch('/api/poppy-public/voice/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: part }) });
+        if (!response.ok) throw new Error('Voice reply unavailable.');
+        const url = URL.createObjectURL(await response.blob());
+        try {
+          const audio = new Audio(url);
+          await new Promise((resolve, reject) => {
+            audio.onended = resolve; audio.onerror = () => reject(new Error('Voice playback failed.'));
+            audio.play().catch(reject);
+          });
+        } finally { URL.revokeObjectURL(url); }
+      }
     },
     listen({ onPartial } = {}) {
       if (!enabled) return Promise.reject(new Error('Voice is unavailable.'));

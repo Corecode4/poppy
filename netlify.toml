@@ -4,6 +4,7 @@
 [functions]
   directory = "netlify/functions"
   node_bundler = "esbuild"
+  included_files = ["!data/**", "!.env", "!.env.*", "!poppy-private-archive/**", "!test-results/**"]
 
 [[redirects]]
   from = "/"

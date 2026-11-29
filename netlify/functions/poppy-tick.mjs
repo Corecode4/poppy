@@ -7,4 +7,4 @@ export default async () => {
   finally { automation.stop(); db.close(); }
 };
 
-export const config = { schedule: '* * * * *' };
+export const config = { schedule: '* * * * *', nodeBundler: 'esbuild', includedFiles: ['!data/**', '!.env', '!.env.*', '!poppy-private-archive/**', '!test-results/**'] };

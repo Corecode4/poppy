@@ -55,8 +55,10 @@ export async function createCalls(db, auth, push = null) {
     const instructions = purpose === 'followup'
       ? `Poppy follow-up for property ${issue.property_code}. Task: ${issue.problem}. Please report what has been done, what remains, and the next visit time if needed.`
       : `Poppy task for property ${issue.property_code}. Guest problem: ${issue.problem}. Your assigned role is ${issue.role || 'maintenance'}. Please say whether you accept and when you can attend. Confirm completion only after the work is done.`;
+    const latestMessage = await one("SELECT body FROM poppy_updates WHERE issue_id=? AND audience='worker' AND kind='guest_message' ORDER BY created_at DESC LIMIT 1", issue.id);
+    const spokenInstructions = latestMessage ? `${instructions} Latest guest message: ${latestMessage.body.slice(0, 1000)}` : instructions;
     const now = Date.now();
-    const call = { id: randomUUID(), issue_id: issue.id, from_handle: office.handle, to_handle: issue.worker_handle, purpose, status: 'ringing', instructions, summary: null, created_at: now, updated_at: now, appointment_at: null };
+    const call = { id: randomUUID(), issue_id: issue.id, from_handle: office.handle, to_handle: issue.worker_handle, purpose, status: 'ringing', instructions: spokenInstructions, summary: null, created_at: now, updated_at: now, appointment_at: null };
     await run('INSERT INTO poppy_calls VALUES (?,?,?,?,?,?,?,?,?,?,?)', call.id, call.issue_id, call.from_handle, call.to_handle, call.purpose, call.status, call.instructions, call.summary, now, now, null);
     await announce(call);
     if (push) {

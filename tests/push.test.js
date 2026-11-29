@@ -26,6 +26,8 @@ test('an offline worker can receive a call through a registered device', async (
     assert.equal(result.state, 'ringing');
     assert.equal(sent.length, 1);
     assert.equal(JSON.parse(sent[0].payload).callId, result.call.id);
+    assert.equal(await push.notifyMessage('plumber1', issueId), 1);
+    assert.deepEqual(JSON.parse(sent[1].payload), { type: 'message', issueId });
     assert.equal((await db.prepare('SELECT status FROM poppy_calls WHERE id=?').get(result.call.id)).status, 'ringing');
   } finally { db.close(); }
 });

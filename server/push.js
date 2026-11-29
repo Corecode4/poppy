@@ -53,7 +53,7 @@ export async function createPush(db, auth, env, sender = webpush) {
     return Boolean(await one(`SELECT s.endpoint FROM poppy_push_subscriptions s
       JOIN users u ON u.id=s.user_id WHERE u.handle=? LIMIT 1`, handle));
   }
-  async function send(handle, call) {
+  async function deliver(handle, payload) {
     if (!enabled) return 0;
     const rows = await all(`SELECT s.* FROM poppy_push_subscriptions s
       JOIN users u ON u.id=s.user_id WHERE u.handle=?`, handle);
@@ -62,7 +62,7 @@ export async function createPush(db, auth, env, sender = webpush) {
       try {
         if (!allowedEndpoint(row.endpoint)) { await run('DELETE FROM poppy_push_subscriptions WHERE endpoint=?', row.endpoint); continue; }
         await sender.sendNotification({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth_key } },
-          JSON.stringify({ type: 'call', callId: call.id }), { TTL: 120, urgency: 'high' });
+          JSON.stringify(payload), { TTL: 120, urgency: 'high' });
         sent++;
       } catch (error) {
         if ([404, 410].includes(error.statusCode)) await run('DELETE FROM poppy_push_subscriptions WHERE endpoint=?', row.endpoint);
@@ -71,5 +71,7 @@ export async function createPush(db, auth, env, sender = webpush) {
     }
     return sent;
   }
-  return { router, enabled, hasSubscription, send };
+  return { router, enabled, hasSubscription,
+    send: (handle, call) => deliver(handle, { type: 'call', callId: call.id }),
+    notifyMessage: (handle, issueId) => deliver(handle, { type: 'message', issueId }) };
 }
