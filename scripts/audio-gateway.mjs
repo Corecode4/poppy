@@ -28,7 +28,7 @@ const foundation = createPlatformFoundation(process.env, { finalizeWav });
 if (!process.env.DATABASE_URL) throw new Error('Configure the Poppy database or run npm run pilot for the local voice agent.');
 const pg = createPgPoolExecutor(process.env.DATABASE_URL);
 const host = String(process.env.AUDIO_GATEWAY_HOST || '127.0.0.1');
-const port = Number(process.env.AUDIO_GATEWAY_PORT || 3110);
+const port = Number(process.env.AUDIO_GATEWAY_PORT || process.env.PORT || 3110);
 
 const gateway = await startAudioGatewayServer(
   {

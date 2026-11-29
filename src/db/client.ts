@@ -29,13 +29,20 @@ export interface PgliteLike extends PgliteTransactionLike {
 }
 
 export function createPgPoolExecutor(databaseUrl: string): PostgresExecutor {
-  const isLocal = /localhost|127\.0\.0\.1/.test(databaseUrl);
+  const address = new URL(databaseUrl);
+  const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(address.hostname);
+  const ca = process.env.POSTGRES_CA_PEM || (process.env.POSTGRES_CA_BASE64
+    ? Buffer.from(process.env.POSTGRES_CA_BASE64, 'base64').toString('utf8') : undefined);
+  if (!isLocal && ca) {
+    // node-postgres replaces explicit TLS options if the URL contains certificate parameters.
+    for (const key of ['sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'ssl']) address.searchParams.delete(key);
+  }
   const pool = new Pool({
-    connectionString: databaseUrl,
+    connectionString: address.href,
     max: 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
-    ssl: isLocal ? undefined : { rejectUnauthorized: true }
+    ssl: isLocal ? undefined : { rejectUnauthorized: true, ...(ca && { ca }) }
   });
 
   const wrapClient = (client: {

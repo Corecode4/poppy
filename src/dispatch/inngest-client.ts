@@ -110,7 +110,7 @@ export function createPoppyInngestClient(
     eventKey,
     signingKey,
     signingKeyFallback,
-    env: config.appEnv,
+    env: rawEnv.INNGEST_ENV || config.appEnv,
     baseUrl: config.inngest.baseUrl ?? undefined,
     isDev
   });

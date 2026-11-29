@@ -16,7 +16,7 @@ export function createInngestAdapter(
   const client = new Inngest({
     id: config.inngest.appId,
     eventKey,
-    env: config.appEnv,
+    env: rawEnv.INNGEST_ENV || config.appEnv,
     baseUrl,
     isDev
   });
