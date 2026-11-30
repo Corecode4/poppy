@@ -120,6 +120,7 @@
     const turn = recording;
     if (!turn) return;
     recording = null;
+    turn.cleanup?.();
     clearTimeout(turn.timer);
     turn.processor.onaudioprocess = null;
     turn.processor.disconnect();
@@ -164,18 +165,23 @@
     } catch (error) { turn.reject(error); }
   }
 
-  async function listen({ language = 'en', onPartial, captureOnly = false, onPcmChunk = null } = {}) {
+  async function listen({ language = 'en', onPartial, captureOnly = false, onPcmChunk = null, onSpeechStart, signal } = {}) {
     if (!enabled) throw new Error('Voice is unavailable.');
     if (recording || pending) throw new Error('The microphone is already open.');
     pending = true;
     let stream, context;
     try {
-      stopSpeaking();
+      if (!onSpeechStart) stopSpeaking();
       ensurePlayContext();
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       try { context = new AudioContext({ sampleRate: 24000 }); }
       catch { context = new AudioContext(); }
       await context.resume();
+      if (signal?.aborted) {
+        stream.getTracks().forEach(track => track.stop());
+        await context.close();
+        return '';
+      }
       const source = context.createMediaStreamSource(stream);
       const processor = context.createScriptProcessor(2048, 1, 1);
       source.connect(processor);
@@ -184,6 +190,10 @@
         const turn = { stream, context, source, processor, chunks: [], resolve, reject, onPartial, onPcmChunk,
           language: languages.has(language) ? language : 'en', captureOnly, lastSpeech: 0, peakEnergy: 0, heard: false };
         recording = turn;
+        const abort = () => { if (recording === turn) void finishListening(false); };
+        signal?.addEventListener('abort', abort, { once: true });
+        turn.cleanup = () => signal?.removeEventListener('abort', abort);
+        let voicedFrames = 0;
         processor.onaudioprocess = event => {
           const samples = new Float32Array(event.inputBuffer.getChannelData(0));
           turn.chunks.push(samples);
@@ -195,7 +205,10 @@
           for (let i = 0; i < samples.length; i += 4) energy += samples[i] * samples[i];
           const rms = Math.sqrt(4 * energy / samples.length);
           if (rms > turn.peakEnergy) turn.peakEnergy = rms;
+          voicedFrames = rms >= 0.012 ? voicedFrames + 1 : 0;
+          if (!turn.heard && onSpeechStart && voicedFrames < 2) return;
           if (rms >= 0.012) {
+            if (!turn.heard) onSpeechStart?.();
             turn.heard = true;
             turn.lastSpeech = performance.now();
           }
@@ -252,7 +265,7 @@
             while (true) {
               if (playback !== turn) break;
               const { done, value } = await reader.read();
-              if (done) break;
+              if (done || playback !== turn) break;
               if (value?.length) enqueuePcmChunk(value, sampleRate);
             }
           } finally { try { await reader.cancel(); } catch { /* ignore */ } }

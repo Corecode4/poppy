@@ -15,6 +15,7 @@
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
     </activity>
+    <activity android:name=".WorkerWorkspace" android:exported="false" android:enabled="${poppyWorkerEnabled}"/>
     <activity android:name=".WorkerHome" android:exported="false" android:enabled="${poppyWorkerEnabled}"/>
     <service android:name=".NativeCallAlerts" android:exported="false" android:enabled="${poppyWorkerEnabled}">
       <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter>

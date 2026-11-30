@@ -23,7 +23,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.view.Gravity;
 
-public final class Home extends Activity {
+public class Home extends Activity {
     private static final int MICROPHONE = 41;
     private static final int PHOTO = 42;
     private WebView guest;
@@ -36,9 +36,12 @@ public final class Home extends Activity {
     private Button retry;
     private boolean failed;
 
+    protected boolean isWorkerWorkspace() { return false; }
+
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        if (BuildConfig.WORKER_APP) {
+        if (BuildConfig.WORKER_APP && !isWorkerWorkspace()) {
             startActivity(new Intent(this, WorkerHome.class));
             finish();
             return;
@@ -77,7 +80,7 @@ public final class Home extends Activity {
         retry = new Button(this);
         retry.setAllCaps(false);
         retry.setText("Try again");
-        retry.setOnClickListener(view -> loadGuest());
+        retry.setOnClickListener(view -> loadWorkspace());
         loading.addView(retry);
         content.addView(loading, new FrameLayout.LayoutParams(-1, -1));
         setContentView(content);
@@ -101,6 +104,15 @@ public final class Home extends Activity {
 
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri url = request.getUrl();
+                if (isWorkerWorkspace()) {
+                    if ("https".equals(url.getScheme()) && "www.google.com".equals(url.getHost())
+                            && "/maps/dir/".equals(url.getPath()) && request.hasGesture()) {
+                        try { startActivity(new Intent(Intent.ACTION_VIEW, url)); }
+                        catch (ActivityNotFoundException ignored) {}
+                        return true;
+                    }
+                    return !poppyOrigin(url) || !"/worker".equals(url.getPath());
+                }
                 return !poppyOrigin(url) || !("/".equals(url.getPath()) || "/poppy-app.html".equals(url.getPath()));
             }
         });
@@ -142,7 +154,7 @@ public final class Home extends Activity {
             }
         });
         showLoading();
-        if (state == null || guest.restoreState(state) == null) loadGuest();
+        if (state == null || guest.restoreState(state) == null) loadWorkspace();
     }
 
     private int dp(int value) {
@@ -157,9 +169,20 @@ public final class Home extends Activity {
         retry.setVisibility(View.GONE);
     }
 
-    private void loadGuest() {
+    private void loadWorkspace() {
         showLoading();
-        guest.loadUrl(BuildConfig.ORIGIN + "/?surface=android");
+        if (!isWorkerWorkspace()) {
+            guest.loadUrl(BuildConfig.ORIGIN + "/?surface=android");
+            return;
+        }
+        String session = getSharedPreferences("poppy_worker", MODE_PRIVATE).getString("session", "");
+        if (!session.matches("poppy_session=[A-Za-z0-9_-]{43}")) { finish(); return; }
+        android.webkit.CookieManager.getInstance().setCookie(BuildConfig.ORIGIN,
+                session + "; Path=/; Secure; HttpOnly; SameSite=Lax", ok -> {
+                    if (isDestroyed() || isFinishing()) return;
+                    if (Boolean.TRUE.equals(ok)) guest.loadUrl(BuildConfig.ORIGIN + "/worker?surface=android");
+                    else showOffline();
+                });
     }
 
     private void showOffline() {

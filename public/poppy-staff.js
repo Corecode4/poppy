@@ -238,8 +238,43 @@ function onCall(call) {
   }
 }
 async function sendSignal(data) { if (!state.transport || state.transport.readyState !== 1) throw new Error("Call connection is unavailable. Keep this app open and try again."); return state.transport.send(data); }
+let voiceSessionStarted = false;
+let overlapCapture;
+function endOverlapCapture() {
+  overlapCapture?.abort();
+  overlapCapture = null;
+}
+window.addEventListener('pagehide', endOverlapCapture);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { endOverlapCapture(); window.GradiumVoice.stopSpeaking(); }
+});
+
+async function speakWorkerReply(reply) {
+  endOverlapCapture();
+  const voice = window.GradiumVoice;
+  const playback = voice.speak(reply);
+  if (!voiceSessionStarted || document.hidden) return playback;
+  const capture = new AbortController();
+  overlapCapture = capture;
+  let interrupted = false;
+  const listen = voice.listen({
+    language: recognitionLanguage(), signal: capture.signal,
+    onSpeechStart() {
+      interrupted = true;
+      voice.stopSpeaking();
+      $("voiceTitle").textContent = "Listening to your follow-up�";
+    }
+  }).catch(() => '');
+  try { await playback; }
+  finally { if (!interrupted) capture.abort(); }
+  const text = await listen;
+  if (overlapCapture !== capture) return;
+  overlapCapture = null;
+  if (text) await voiceTurn(text);
+}
 async function voiceTurn(text) {
   const prompt = String(text || "").trim(); if (!prompt) return;
+  endOverlapCapture();
   window.GradiumVoice.stopSpeaking();
   $("transcript").textContent = `You: ${prompt}`;
   const explicitCode = propertyCode(prompt);
@@ -263,7 +298,7 @@ async function voiceTurn(text) {
     reply = "Ask me about your next visit or check one of your assigned tasks using its property code.";
   }
   state.lastReply = reply; $("transcript").textContent += `\nPoppy: ${reply}`; $("voiceTitle").textContent = "Poppy is ready · tap to speak or interrupt"; $("speakReply").hidden = !state.voiceEnabled;
-  if (state.voiceEnabled) void window.GradiumVoice.speak(reply, { language: "en" }).catch(() => {});
+  if (state.voiceEnabled) void speakWorkerReply(reply).catch(() => {});
 }
 document.addEventListener("click", async (event) => {
   const tab = event.target.closest("[data-tab]"); if (tab) return selectTab(tab.dataset.tab);
@@ -421,9 +456,9 @@ $("activateWorkerCalls").onclick = async () => {
     $("joinCallStatus").textContent = error.message;
   } finally { button.disabled = false; }
 };
-$("talkButton").onclick = async () => { if (state.voiceBusy) return window.GradiumVoice.stopListening(); if (!state.voiceEnabled) return toast("Sign in and connect Gradium to use live voice."); window.GradiumVoice.stopSpeaking(); state.voiceBusy = true; $("voiceTitle").textContent = "Listening with Gradium…"; document.querySelector(".voice-card").classList.add("listening"); $("stopVoice").hidden = false; try { const text = await window.GradiumVoice.listen({ language: recognitionLanguage(), onPartial: (partial) => $("transcript").textContent = partial }); state.voiceBusy = false; $("stopVoice").hidden = true; document.querySelector(".voice-card").classList.remove("listening"); if (text) await voiceTurn(text); else $("voiceTitle").textContent = "I didn’t catch that. Try again."; } catch (error) { toast(error.message); $("voiceTitle").textContent = "Tap to try again"; } finally { state.voiceBusy = false; $("stopVoice").hidden = true; document.querySelector(".voice-card").classList.remove("listening"); } };
+$("talkButton").onclick = async () => { if (state.voiceBusy) return window.GradiumVoice.stopListening(); if (!state.voiceEnabled) return toast("Sign in and connect Gradium to use live voice."); endOverlapCapture(); voiceSessionStarted = true; window.GradiumVoice.stopSpeaking(); state.voiceBusy = true; $("voiceTitle").textContent = "Listening with Gradium…"; document.querySelector(".voice-card").classList.add("listening"); $("stopVoice").hidden = false; try { const text = await window.GradiumVoice.listen({ language: recognitionLanguage(), onPartial: (partial) => $("transcript").textContent = partial }); state.voiceBusy = false; $("stopVoice").hidden = true; document.querySelector(".voice-card").classList.remove("listening"); if (text) await voiceTurn(text); else $("voiceTitle").textContent = "I didn’t catch that. Try again."; } catch (error) { toast(error.message); $("voiceTitle").textContent = "Tap to try again"; } finally { state.voiceBusy = false; $("stopVoice").hidden = true; document.querySelector(".voice-card").classList.remove("listening"); } };
 $("stopVoice").onclick = () => window.GradiumVoice.stopListening();
-$("speakReply").onclick = () => { if (state.lastReply) void window.GradiumVoice.speak(state.lastReply, { language: "en" }); };
+$("speakReply").onclick = () => { if (state.lastReply) void speakWorkerReply(state.lastReply).catch(() => toast("Voice playback unavailable.")); };
 $("askForm").onsubmit = async (event) => { event.preventDefault(); const text = $("askInput").value.trim(); $("askInput").value = ""; await voiceTurn(text); };
 $("accountButton").onclick = async () => {
   const button = $("accountButton");

@@ -2,9 +2,6 @@
   "framework": null,
   "outputDirectory": "public",
   "functions": {
-    "api/office.js": {
-      "includeFiles": "public/poppy.html"
-    },
     "api/minute.js": {
       "experimentalTriggers": [
         {
@@ -13,6 +10,10 @@
           "type": "queue/v2beta"
         }
       ]
+    },
+    "api/runtime.js": {
+      "includeFiles": "{public/poppy.html,supabase/migrations/**}",
+      "maxDuration": 60
     }
   },
   "routes": [
@@ -57,11 +58,11 @@
     },
     {
       "src": "/api/(.*)",
-      "dest": "https://poppy-arbio-ops.netlify.app/api/$1"
+      "dest": "/api/runtime.js"
     },
     {
       "src": "/poppy\\.html",
-      "dest": "/api/office"
+      "dest": "/api/runtime.js"
     },
     {
       "src": "/operator-login/?",

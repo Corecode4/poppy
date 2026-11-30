@@ -34,6 +34,10 @@ async function setupDispatchPostgres() {
   await executor.query(`UPDATE public.contractor_availability SET
     starts_at=starts_at + (now()-timestamptz '2026-11-29T10:00:00Z'),
     ends_at=ends_at + (now()-timestamptz '2026-11-29T10:00:00Z')`);
+  // Keep the seeded booking at the same distance from the availability slots.
+  await executor.query(`UPDATE public.appointments SET
+    starts_at=starts_at + (now()-timestamptz '2026-11-29T10:00:00Z'),
+    ends_at=ends_at + (now()-timestamptz '2026-11-29T10:00:00Z')`);
   return executor;
 }
 

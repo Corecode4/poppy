@@ -76,6 +76,10 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Recording is empty or too long.' });
   }
 
+  // Captures are trimmed at the last voiced sample. Give streaming ASR an
+  // end-of-speech interval so it emits even the last word of short turns.
+  if (inputFormat === 'pcm') audioBuffer = Buffer.concat([audioBuffer, Buffer.alloc(30_000)]);
+
   const language = LANGUAGES.has(requestedLang) && requestedLang !== 'auto'
     ? requestedLang
     : LANGUAGES.has(preferred) && preferred !== 'auto'

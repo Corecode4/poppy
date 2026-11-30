@@ -162,6 +162,7 @@ public final class WorkerHome extends Activity {
         replyStatus.setVisibility(View.GONE);
         callControls = column(callPanel);
         replyActions = column(callPanel);
+        button(workspace, "Open workday, schedule and map", () -> startActivity(new Intent(this, WorkerWorkspace.class)));
         allowAlerts = button(workspace, "Enable native calls", this::enableAlerts);
         TextView tasksHeading = label(workspace, "Assigned tasks", 22);
         tasksHeading.setAccessibilityHeading(true);
@@ -722,6 +723,7 @@ public final class WorkerHome extends Activity {
 
     private void signOut() {
         session = "";
+        android.webkit.CookieManager.getInstance().setCookie(BuildConfig.ORIGIN, "poppy_session=; Path=/; Max-Age=0; Secure; HttpOnly");
         getSharedPreferences("poppy_worker", MODE_PRIVATE).edit().remove("session").putBoolean("callAlerts", false).apply();
         clearCall("");
         taskContent = "";
