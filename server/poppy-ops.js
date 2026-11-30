@@ -18,6 +18,15 @@ export function suggestPoppyRole(input) {
 
 export async function createPoppyOps(db, auth, _env = {}, automation = {}) {
   await db.exec(`
+    CREATE TABLE IF NOT EXISTS poppy_sample_properties (
+      code TEXT PRIMARY KEY, name TEXT NOT NULL, district TEXT NOT NULL
+    );
+    INSERT OR IGNORE INTO poppy_sample_properties (code,name,district) VALUES
+      ('DEMO-101','Birch Courtyard','Mitte'),('DEMO-102','Canal Loft','Kreuzberg'),
+      ('DEMO-103','Linden House','Pankow'),('DEMO-104','Amber Studio','Neukölln'),
+      ('DEMO-105','Maple Terrace','Moabit'),('DEMO-106','Orchard Flat','Wedding'),
+      ('DEMO-107','Willow Mews','Charlottenburg'),('DEMO-108','Garden Atelier','Schöneberg'),
+      ('DEMO-109','Alder Lodge','Friedrichshain'),('DEMO-110','Chestnut Court','Tempelhof');
     CREATE TABLE IF NOT EXISTS poppy_worker_routes (
       owner_id TEXT NOT NULL, role TEXT NOT NULL, handle TEXT NOT NULL, backup_handle TEXT,
       PRIMARY KEY (owner_id, role)
@@ -110,14 +119,15 @@ export async function createPoppyOps(db, auth, _env = {}, automation = {}) {
         : all(`SELECT u.* FROM poppy_updates u JOIN poppy_issues i ON i.id=u.issue_id
           WHERE i.owner_id=? OR (i.worker_handle=? AND u.audience='worker') OR (i.guest_handle=? AND u.audience='guest')
           ORDER BY u.created_at DESC,u.rowid DESC LIMIT 100`, id, handle, handle);
-      const [issues, visible, routes, jobs] = await Promise.all([
+      const [issues, visible, routes, jobs, sampleProperties] = await Promise.all([
         issuesQuery, updatesQuery,
         workerView ? [] : all("SELECT role,handle,backup_handle AS backupHandle FROM poppy_worker_routes WHERE owner_id=? ORDER BY role", id),
-        workerView ? [] : automation.jobs?.(id) || []
+        workerView ? [] : automation.jobs?.(id) || [],
+        workerView ? [] : all('SELECT code,name,district FROM poppy_sample_properties ORDER BY code')
       ]);
       res.set('Cache-Control', 'private, no-store');
       const organizationIssues = workerView ? await automation.portalWorkerIssues?.(req.user) || [] : [];
-      res.json({ user: { handle: req.user.handle }, issues: [...organizationIssues,...issues.map((issue) => ({ ...view(issue), canUpdateGuest: !workerView && issue.owner_id === req.user.id }))], routes, jobs, updates: visible.map((u) => ({ id: u.id, issueId: u.issue_id, audience: u.audience, kind: u.kind, body: u.body, createdAt: u.created_at })) });
+      res.json({ user: { handle: req.user.handle }, issues: [...organizationIssues,...issues.map((issue) => ({ ...view(issue), canUpdateGuest: !workerView && issue.owner_id === req.user.id }))], routes, jobs, sampleProperties, updates: visible.map((u) => ({ id: u.id, issueId: u.issue_id, audience: u.audience, kind: u.kind, body: u.body, createdAt: u.created_at })) });
     } catch (error) { next(error); }
   });
   router.post("/routes", auth.requireOffice, async (req, res, next) => {

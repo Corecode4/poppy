@@ -1,5 +1,19 @@
 # Poppy Build State Ledger (`BUILD_STATE.md`)
 
+## Hosted property pilot, 30 November 2026
+
+The guest site, worker site, operator console, and signed Android downloads use `poppy-property-ops.vercel.app`. The operator uses an independent Poppy login. Worker onboarding starts with a private one-use invitation. Ten office sample properties can be found by searching for `DEMO-`.
+
+| Verification | Result |
+| --- | --- |
+| Live guest conversation and office API stress | 600 seconds, 1,200 guest turns in two independent browser sessions, 240 API checks, zero failed checks or unintended case writes. API checks took 347 ms at the 95th percentile. |
+| Interruption during streamed Gradium audio | Recorded guest speech stopped playback in 260 ms. Poppy transcribed the interruption and read back the original leaking-sink complaint. |
+| Signed guest APK on a physical Pixel 9 Pro, Android 15 | Anonymous entry, property correction, pause, reload, draft recall, cancellation and taught shortcut passed. [Device result](https://console.firebase.google.com/project/poppy-android-verification/testlab/histories/bh.5752a3756643f62d/matrices/8596513690875768735) |
+| Worker APK | Production download and local signed 1.0.26 matched the published update hash. The closed-app username ring and acceptance used the same binary in an earlier [physical device run](https://console.firebase.google.com/project/poppy-android-verification/testlab/histories/bh.92a527651e76b508/matrices/6691692824969443562). |
+| Backend verification | 72 tests passed. The separate 20-case concurrent benchmark passed with zero duplicate closures or double bookings. The PostgreSQL backup drill restored 33 tables with zero mismatches. |
+
+The hosted property pilot keeps case history in Turso and schedules callbacks through the Vercel queue. The production organization portal's customer-access flag is off. Cross-organization onboarding and Gemini workflow results below belong to the integration environment. Guest phrase learning is scoped to a browser tab.
+
 ## Integrated zero-cost pilot, 29 November 2026
 
 The integration branch is `release/arbio-launch-integration`. The checklist below describes the original Antigravity checkpoint.

@@ -156,7 +156,7 @@ export async function createAuth(db, env, sendEmail = createMailer(env)) {
       if (await one('SELECT id FROM users WHERE email=?', email)) return res.status(409).json({ error: 'The office account is already set up.' });
       const user = { id: randomUUID(), email, handle };
       await run('INSERT INTO users (id,email,handle,password_hash) VALUES (?,?,?,?)', user.id, email, handle, passwordHash(password));
-      res.json({ user: await issueSession(res, user, !sendEmail) });
+      res.json({ user: await issueSession(res, user, !sendEmail && !(isOffice(user) && env.ORIGIN === 'https://poppy-property-ops.vercel.app')) });
     } catch (error) { next(error); }
   });
   router.post(['/password', '/office-password','/worker-password'], async (req, res, next) => {
@@ -169,7 +169,7 @@ export async function createAuth(db, env, sendEmail = createMailer(env)) {
       if (!user || (req.path === '/office-password' && !isOffice(user)) || (req.path === '/worker-password' && isOffice(user)) || !passwordMatches(password, user.password_hash)) {
         return res.status(401).json({ error: 'Invalid email or password.' });
       }
-      res.json({ user: await issueSession(res, user, !sendEmail) });
+      res.json({ user: await issueSession(res, user, !sendEmail && !(isOffice(user) && env.ORIGIN === 'https://poppy-property-ops.vercel.app')) });
     } catch (error) { next(error); }
   });
   router.post('/invites', requireUser, requireOffice, async (req, res, next) => {
@@ -230,6 +230,7 @@ export async function createAuth(db, env, sendEmail = createMailer(env)) {
   });
   router.post('/email/start', async (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
+      if (env.ORIGIN === 'https://poppy-property-ops.vercel.app' && email === officeEmail) return res.status(403).json({error:'Use the operator console to sign in with your Poppy password.'});
     if (!EMAIL.test(email) || email.length > 254) return res.status(400).json({ error: 'Enter a valid email address.' });
     if (secure && (!sendEmail || !env.POPPY_SETUP_TOKEN)) return res.status(503).json({ error: 'Email delivery must be configured before production sign-in.' });
     if (secure && !throttle(req)) return res.status(429).json({ error: 'Please try again later.' });
@@ -249,6 +250,7 @@ export async function createAuth(db, env, sendEmail = createMailer(env)) {
   router.post('/email/verify', async (req, res, next) => {
     try {
       const email = String(req.body?.email || '').trim().toLowerCase();
+      if (env.ORIGIN === 'https://poppy-property-ops.vercel.app' && email === officeEmail) return res.status(403).json({error:'Use the operator console to sign in with your Poppy password.'});
       const code = String(req.body?.code || '').trim();
       const result = await db.transaction(async () => {
         const entry = await one('UPDATE poppy_email_codes SET attempts=attempts+1 WHERE email=? AND expires_at>? AND attempts<5 RETURNING digest', email, Date.now());

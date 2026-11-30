@@ -1,5 +1,5 @@
-import { advance, blankDraft, quickIntent } from './poppy-dialogue.js';
-import { guestFollowup } from './poppy-guest-feedback.js';
+import { advance, blankDraft, quickIntent, learnedIntent, teach } from './poppy-dialogue.js?v=6';
+import { guestFollowup } from './poppy-guest-feedback.js?v=2';
 import { classifyIntent } from './poppy-intent.js';
 import { StreamingPcmPlayer, encodeTrimmedPcm24k } from './poppy-pcm-player.js';
 
@@ -7,6 +7,11 @@ const $ = (id) => document.getElementById(id);
 const state = { voice: false, recording: null, photo: null, latest: null };
 const pcmPlayer = new StreamingPcmPlayer();
 const ttsCache = new Map();
+let lessons = [];
+try {
+  const stored = JSON.parse(sessionStorage.getItem('poppy_guest_phrases') || '[]');
+  if (Array.isArray(stored)) lessons = stored.slice(-24).filter(item => item && typeof item.phrase==='string');
+} catch { /* Storage may be disabled. */ }
 let warmedPrompts = false;
 let warmMic = null; // { stream, context, source, processor } kept open across hands-free turns
 let toastTimer, playback, voiceRequest, scrollFrame, pendingMic = false, voiceEpoch = 0;
@@ -47,6 +52,7 @@ function stopPlayback() {
   pcmPlayer.stop();
   if (!turn) return;
   playback = null;
+  turn.unwatch?.();
   turn.controller.abort();
   turn.audio?.pause();
   turn.done?.();
@@ -64,6 +70,33 @@ function prewarmPrompt(text) {
     if (bytes.length > 0 && ttsCache.size < 24) ttsCache.set(text, { bytes, rate });
   }).catch(() => {});
 }
+function listenForInterruption(turn, epoch) {
+  const mic = warmMic;
+  if (!mic || turn.unwatch) return;
+  const lead = [];
+  let voiced = 0;
+  const onFrame = event => {
+    if (!handsFree || epoch !== voiceEpoch || playback !== turn) return;
+    const data = event.inputBuffer.getChannelData(0);
+    lead.push(new Float32Array(data));
+    if (lead.length > 5) lead.shift();
+    let energy = 0;
+    for (let i = 0; i < data.length; i += 4) energy += data[i] * data[i];
+    const duration = data.length / mic.context.sampleRate;
+    voiced = Math.sqrt(energy * 4 / data.length) > 0.028 ? voiced + duration : 0;
+    if (voiced < 0.14) return;
+    const nextEpoch = ++voiceEpoch;
+    stopPlayback();
+    void startRecording(nextEpoch, lead);
+  };
+  mic.processor.onaudioprocess = onFrame;
+  turn.unwatch = () => { if (mic.processor.onaudioprocess === onFrame) mic.processor.onaudioprocess = null; };
+}
+function markSpeaking(turn, epoch) {
+  setVoiceStage('speaking', 'Poppy is speaking');
+  $('turnStatus').textContent = 'Speak or tap to interrupt.';
+  listenForInterruption(turn, epoch);
+}
 async function speak(text, epoch = voiceEpoch) {
   if (!state.voice || !handsFree || epoch !== voiceEpoch) return;
   stopPlayback();
@@ -75,8 +108,7 @@ async function speak(text, epoch = voiceEpoch) {
     pcmPlayer.reset();
     const cached = ttsCache.get(clipText);
     if (cached) {
-      setVoiceStage('speaking', 'Poppy is speaking… Tap to interrupt');
-      $('turnStatus').textContent = 'Poppy is speaking… Tap the orb anytime to interrupt.';
+      markSpeaking(turn, epoch);
       pcmPlayer.enqueueBytes(cached.bytes, cached.rate);
       await pcmPlayer.waitFinished();
       return;
@@ -105,12 +137,11 @@ async function speak(text, epoch = voiceEpoch) {
         while (true) {
           if (playback !== turn || epoch !== voiceEpoch) break;
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done || playback !== turn || epoch !== voiceEpoch) break;
           if (!value?.length) continue;
           if (!started) {
             started = true;
-            setVoiceStage('speaking', 'Poppy is speaking… Tap to interrupt');
-            $('turnStatus').textContent = 'Poppy is speaking… Tap the orb anytime to interrupt.';
+            markSpeaking(turn, epoch);
           }
           pcmPlayer.enqueueBytes(value, sampleRate);
           if (totalLen + value.length <= 1_200_000) { cacheParts.push(value); totalLen += value.length; }
@@ -139,8 +170,7 @@ async function speak(text, epoch = voiceEpoch) {
     if (playback !== turn || epoch !== voiceEpoch) return;
     url = URL.createObjectURL(audio);
     turn.audio = new Audio(url);
-    setVoiceStage('speaking', 'Poppy is speaking… Tap to interrupt');
-    $('turnStatus').textContent = 'Poppy is speaking… Tap the orb anytime to interrupt.';
+    markSpeaking(turn, epoch);
     await new Promise((resolve, reject) => {
       turn.done = resolve;
       turn.audio.onended = resolve;
@@ -153,6 +183,7 @@ async function speak(text, epoch = voiceEpoch) {
       toast('The reply is in chat. Tap the microphone to resume voice.');
     }
   } finally {
+    turn.unwatch?.();
     if (url) URL.revokeObjectURL(url);
     if (playback === turn) playback = null;
   }
@@ -268,8 +299,14 @@ async function respond(input, epoch = voiceEpoch) {
   try {
     const hasCase = Boolean(state.latest || savedCase());
     const outcome = hasCase && draft.step === 'idle' && guestFollowup(message);
-    const intent = quickIntent(message) || (!outcome && draft.step === 'idle' && classifyIntent(message));
-    turn = outcome ? { draft, effect:'feedback', outcome, note:message } : advance(draft,message,{intent,hasCase});
+    const intent = quickIntent(message) || (draft.step === 'idle' && learnedIntent(lessons,message)) || (!outcome && draft.step === 'idle' && classifyIntent(message));
+    turn = outcome === 'clarify'
+      ? {draft,reply:'Is the issue still happening, or has the repair been tested and confirmed? I’ll keep the case as it is until you clarify.'}
+      : outcome ? { draft, effect:'feedback', outcome, note:message } : advance(draft,message,{intent,hasCase});
+    if (turn.lesson) {
+      lessons = teach(lessons,turn.lesson);
+      try { sessionStorage.setItem('poppy_guest_phrases',JSON.stringify(lessons)); } catch { /* In-memory for this visit. */ }
+    }
     reply = await executeTurn(turn);
     if(!['create','sendNote'].includes(turn.effect)) setDraft(turn.draft);
     bubble(reply,'poppy'); $('voiceTranscript').textContent = reply;
@@ -375,7 +412,7 @@ async function ensureWarmMic() {
   warmMic = { stream, context, source, processor };
   return warmMic;
 }
-async function startRecording(epoch = voiceEpoch) {
+async function startRecording(epoch = voiceEpoch, lead = []) {
   if (!handsFree || epoch!==voiceEpoch || state.recording || pendingMic) return;
   pendingMic=true;
   try {
@@ -387,7 +424,7 @@ async function startRecording(epoch = voiceEpoch) {
       prewarmPrompt('Which property is this at? You can say or type the property code, like BER-204.');
       prewarmPrompt('What name should the office put on this report?');
     }
-    const r={stream:mic.stream,context:mic.context,source:mic.source,processor:mic.processor,chunks:[],heard:false,lastSound:0,peakEnergy:0,epoch};
+    const r={stream:mic.stream,context:mic.context,source:mic.source,processor:mic.processor,chunks:lead,heard:lead.length>0,lastSound:performance.now(),peakEnergy:0,epoch};
     state.recording=r;
     mic.processor.onaudioprocess = event => {
       if (state.recording !== r) return;
@@ -396,7 +433,7 @@ async function startRecording(epoch = voiceEpoch) {
       const rms = Math.sqrt(4*energy/data.length);
       if (rms > r.peakEnergy) r.peakEnergy = rms;
       if(rms>0.014){r.heard=true;r.lastSound=performance.now();}
-      if(r.heard && performance.now()-r.lastSound>450) void stopRecording(false);
+      if(r.heard && performance.now()-r.lastSound>700) void stopRecording(false);
     };
     r.timer=setTimeout(()=>void stopRecording(false),16000);
     setVoiceStage('listening', 'Listening…'); $('turnStatus').textContent='Listening. Pause when you finish.';
@@ -416,7 +453,15 @@ async function transcribeFast(chunks, rate, signal) {
       body: pcm24,
       signal
     });
-    if (res.ok) return await res.json();
+    if (res.ok) {
+      const result = await res.json();
+      if (result.text?.trim()) return result;
+      // Short voiced replies can finish before raw PCM recognition emits a word.
+      const retry = await fetch('/api/voice-stream/stt?format=wav&language=auto', {
+        method:'POST', headers:{'Content-Type':'audio/wav'}, body:wav(pcm16k(chunks,rate),16000), signal
+      });
+      if (retry.ok) return await retry.json();
+    }
   } catch (err) {
     if (signal.aborted) throw err;
   }

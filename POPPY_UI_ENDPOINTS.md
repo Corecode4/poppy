@@ -2,7 +2,7 @@
 
 **Scope:** The current Poppy web UI in `public/poppy-app.html` (public agent), `public/poppy.html` (operator CRM), and `public/poppy-staff.html` (staff and worker app). This maps requests the UI actually makes, the local server routes that answer them, and capabilities an existing backend would still need to provide. It does not describe the separate Reservation Details fragment, which was incomplete.
 
-**Base URL:** same origin as the UI; API paths begin with `/api`. JSON is used unless a row says `audio/wav` or image bytes. The operator and staff routes use the HTTP session cookie set by email verification. The public agent has no account sign-in.
+**Base URL:** same origin as the UI; API paths begin with `/api`. JSON is used unless a row says `audio/wav` or image bytes. The operator signs in with the standalone office password. Invited workers choose a username and enroll their own passkey. Successful sign-in sets a private HTTP session cookie. The public agent has no account sign-in.
 
 **Source of truth checked:** [`public/poppy-app.js`](public/poppy-app.js), [`public/poppy-crm.js`](public/poppy-crm.js), [`public/poppy-calendar.js`](public/poppy-calendar.js), [`public/poppy-staff.js`](public/poppy-staff.js), [`public/poppy-transport.js`](public/poppy-transport.js), [`public/poppy-voice.js`](public/poppy-voice.js), and the matching routes in [`server/`](server/). The paths below describe the current local implementation, not a commitment that another backend already exposes the same URLs.
 
@@ -27,7 +27,7 @@ The page itself requires a signed-in session. `POPPY_OFFICE_EMAIL` must designat
 
 | UI trigger | Current method and path | Request | Response used by UI | Access |
 | --- | --- | --- | --- | --- |
-| Open CRM; automatic refresh every 20 seconds | `GET /api/poppy/snapshot` | None | `{ "user": {"handle"}, "issues": Issue[], "routes": Route[], "updates": Update[], "jobs": Job[] }` | Signed-in user; visibility limited to owned, assigned-worker, or guest-linked issues |
+| Open CRM and refresh while visible | `GET /api/poppy/snapshot` | None | `{ "user": {"handle"}, "issues": Issue[], "routes": Route[], "updates": Update[], "jobs": Job[], "sampleProperties": [{ "code", "name", "district" }] }` | Signed-in user; visibility limited to owned, assigned-worker, or guest-linked issues |
 | New guest issue form | `POST /api/poppy/issues` | `{ "propertyCode", "guestName", "problem", "role"?, "urgency": "normal" \| "urgent", "guestHandle"?, "imageData"? }` | `201 { "issue": Issue }` | Signed-in user; creator owns case |
 | Change trade → username route | `POST /api/poppy/routes` | `{ "role": "Plumbing", "handle": "worker_name", "backupHandle"?: "backup_name" }` | `{ "role", "handle", "backupHandle" }` | Signed-in route owner; usernames must be existing Poppy users |
 | Write customer update | `POST /api/poppy/issues/{id}/update` | `{ "body": "..." }` | `{ "queuedInApp": boolean, "deliveredExternally": false }` | Case owner |
@@ -35,6 +35,19 @@ The page itself requires a signed-in session. `POPPY_OFFICE_EMAIL` must designat
 | Retry an escalated worker call | `POST /api/poppy/issues/{id}/retry` | `{}` | `{ "queued": true }` | Case owner; open issue with an assigned worker |
 | Schedule/reschedule work appointment | `POST /api/poppy/issues/{id}/schedule` | `{ "when": "2026-12-01T10:00:00.000Z" }` | `{ "scheduled": true, "taskScheduledAt": 1796119200000 }` | Case owner; within next year; completed cases rejected |
 | Open attached issue photo | `GET /api/poppy/issues/{id}/image` | None | Image bytes with `Content-Type: image/jpeg`, `image/png`, or `image/webp` | Owner, assigned worker, or linked guest |
+
+### Staff enrollment, username calling and guest voice
+
+| Action | Request | Result |
+| --- | --- | --- |
+| Sign in to the operator console | `POST /api/auth/office-password` with email and password | Operator session |
+| Invite a worker who chooses their own username | `POST /api/native-workers/invitations` from the office session with a role and slot, or an empty object for later assignment | One-time private code carried in the worker link fragment |
+| Enroll or sign in with a worker passkey | `POST /api/native-workers/web/options` then `POST /api/native-workers/web/verify`. Native Android uses `/options` and `/verify` under the same prefix. | Worker session after credential verification |
+| Call the worker from an assigned case | `POST /api/signal` with `type=dial`, worker handle and issue ID | A call to the selected worker, subject to call permissions |
+| Speak or interrupt during a guest conversation | `POST /api/voice-stream/stt?format=pcm&language=auto` for audio input and `POST /api/voice-stream/tts` for spoken replies | Transcription and streamed PCM audio. Short utterances can retry with WAV. |
+| Read back a draft or teach a phrase | Local dialogue in the guest tab | The current draft and up to 24 explicitly taught phrases survive a reload in that tab. Filing a report or sending a worker note still requires confirmation. |
+
+The office snapshot includes ten sample properties. They have a code, name and district and appear independently of real cases. A worker-scoped snapshot returns an empty sample directory.
 
 ### `Issue` fields used in operator and staff screens
 
@@ -63,7 +76,7 @@ The page itself requires a signed-in session. `POPPY_OFFICE_EMAIL` must designat
 
 `Job` is `{job_key, issue_id, kind, state, run_at, attempts, last_result}`. `kind` is `dispatch` or `followup`; `state` is `pending`, `running`, `waiting`, `done`, or `needs_attention`. The Calls view shows active jobs, retries, and office escalations. Poppy stores jobs and call events in SQLite and processes due jobs every ten seconds while the server runs. An unanswered call is retried twice, then flagged for office attention. A worker's confirmed visit time updates the task calendar and the guest-visible case. The next worker follow-up is scheduled from that response. Jobs remain after a server restart.
 
-**Calendar:** There is no `/calendar` endpoint. `public/poppy-calendar.js` derives work events from `taskScheduledAt`, follow-ups from `nextFollowupAt`, and an unscheduled list from open issues without a work appointment. Month navigation, selected day, filters, status colors, and case-link navigation are browser-only operations over the latest snapshot. The CRM refreshes its snapshot every 20 seconds while visible.
+**Calendar:** There is no `/calendar` endpoint. `public/poppy-calendar.js` derives work events from `taskScheduledAt`, follow-ups from `nextFollowupAt`, and an unscheduled list from open issues without a work appointment. Month navigation, selected day, filters, status colors, and case-link navigation are browser-only operations over the latest snapshot. The CRM refreshes its snapshot while visible.
 
 **Current CRM chat:** The operator chat currently answers a small set of questions from the in-memory snapshot. It does not send chat messages to a backend agent. The photo picker in this CRM chat is not wired to an issue upload; issue photos enter through public or staff report forms. These controls need separate integration work if they are to persist conversation or attachments.
 

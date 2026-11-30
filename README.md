@@ -2,6 +2,14 @@
 
 Poppy is an independent property operations app. Guests and property employees report issues without signing in through voice, chat, and photo upload. The office console tracks cases by property code, routes work to usernames by role, schedules tasks, and records follow-ups and customer updates.
 
+## Hosted Poppy pilot
+
+Guests can open the [voice and chat assistant](https://poppy-property-ops.vercel.app/) without signing in. During a voice conversation, speak over Poppy to interrupt. Ask “read it back” to hear the current draft, or teach a phrase such as “When I say repair news, I mean check my case.” Confirmed phrases and drafts survive a reload in the same tab.
+
+In the [operator console](https://poppy-property-ops.vercel.app/operator-login), open **Properties** and search for `DEMO-` to see the ten sample properties. Under **Workers → Add worker**, create a private invitation. The worker chooses a username and enrolls a passkey. Assign a role and have the worker enable calls on Android. Use **Call @username** on an assigned case to call manually. The [worker web app](https://poppy-property-ops.vercel.app/worker) shows that worker’s schedule and map.
+
+Run `node scripts/stress-guest.mjs` with Chrome installed to exercise two independent guests for ten minutes. It checks corrections, pause, emergency handling, draft recall and learned phrases. The runner blocks case writes. Use `--smoke` for a single round.
+
 ## Free local pilot
 
 With Node 22.23 or later in the Node 22 line, run `npm ci` and `npm run pilot`. Open [the manager portal](http://localhost:3180/portal/manager), [tenant portal](http://localhost:3180/portal/tenant), or [worker app](http://localhost:3180/worker) on this computer. Use `manager@alpenblick.test` or `tenant2@alpenblick.test` for the synthetic organization. The local sign-in form fills in its own development code. The manager can create a private invitation under Team. The invitee opens it and signs in with the invited address. A configured Resend sender can deliver invitations and email codes on hosted systems.
@@ -20,7 +28,7 @@ Local development stores case data in an ignored SQLite file. The local sign-in 
 
 ## Poppy pilot
 
-Download [Poppy Guest 1.0.14 for Android](https://poppy-property-ops.vercel.app/android/releases/poppy-guest-1.0.14.apk) for voice, chat, photos, and case updates without sign-in. Download [Poppy Worker 1.0.26 for Android](https://poppy-property-ops.vercel.app/android/releases/poppy-1.0.26.apk) for passkey sign-in, incoming calls, assigned tasks, and guest messages. The [operator console](https://poppy-property-ops.vercel.app/poppy.html) is private.
+Download [Poppy Guest 1.0.14 for Android](https://poppy-property-ops.vercel.app/android/releases/poppy-guest-1.0.14.apk) for voice, chat, photos, and case updates without sign-in. Download [Poppy Worker 1.0.26 for Android](https://poppy-property-ops.vercel.app/android/releases/poppy-1.0.26.apk) for passkey sign-in, incoming calls, assigned tasks, and guest messages. The [operator console](https://poppy-property-ops.vercel.app/operator-login) uses the standalone Poppy office login.
 
 In the console, open **Workers → Add worker**, assign the username and role, and copy the one-time setup code. The worker opens Poppy Worker, enters the assigned username and setup code, creates a phone passkey, and enables native calls. Later sign-ins use the username and passkey. Subsequent app releases use the same signing identity. Android asks the user to approve installation.
 

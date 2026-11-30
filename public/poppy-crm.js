@@ -40,7 +40,7 @@ function renderOverview(issues) {
   $('liveOpsNote').textContent = `Shared service records for @${snapshot.user.handle} · updates every 10 seconds`;
   $('liveOps').innerHTML = issues.slice(0,5).map(service).join('') || '<div class="empty">No service records yet. Public reports will appear here.</div>';
   const groups = groupProperties(issues);
-  $('metricProperties').textContent = groups.length;
+  $('metricProperties').textContent = new Set([...groups.map(i => i.propertyCode), ...(snapshot.sampleProperties || []).map(p => p.code)]).size;
   $('propertyPulse').innerHTML = groups.slice(0,3).map((i) => `<div class="service"><div class="service-icon">⌂</div><div><div class="service-title">${esc(i.propertyCode)}</div><div class="service-meta">${esc(i.problem)}</div></div>${tag(i)}</div>`).join('') || '<div class="empty">No properties with open records.</div>';
   $('activityFeed').innerHTML = snapshot.updates.slice(0,5).map((u) => `<div class="activity-item"><div class="timeline-mark">✳</div><div><strong>${esc(u.kind.replaceAll('_',' '))}</strong><p>${esc(u.body)}</p><time>${new Date(u.createdAt).toLocaleString()}</time></div></div>`).join('') || '<div class="empty">Activity appears when cases move.</div>';
 }
@@ -74,7 +74,20 @@ function renderProperties(issues) {
     const property = byId.get(update.issueId)?.propertyCode;
     if (property && !notes.has(property) && ['worker_feedback','guest_feedback','guest_message'].includes(update.kind)) notes.set(property, update.body);
   }
-  $('propertyGrid').innerHTML = groupProperties(issues).filter((i) => i.propertyCode.toLowerCase().includes(propertySearch)).map((i) => `<div class="property-card"><div class="property-graphic">⌂</div><strong>${esc(i.propertyCode)}</strong><small>${esc(i.problem)}</small>${notes.has(i.propertyCode) ? `<p class="property-note">${esc(notes.get(i.propertyCode))}</p>` : ""}${tag(i)}</div>`).join('') || '<div class="empty">No matching property.</div>';
+  const directory = new Map((snapshot.sampleProperties || []).map(p => [p.code, { ...p, sample:true }]));
+  for (const issue of groupProperties(issues)) {
+    const code = issue.propertyCode;
+    directory.set(code, { ...directory.get(code), code, issue });
+  }
+  const cards = [...directory.values()].filter(p =>
+    [p.code,p.name,p.district].some(value => value?.toLowerCase().includes(propertySearch)));
+  $('propertyGrid').innerHTML = cards.map(p => {
+    const heading = p.sample ? esc(p.name) : esc(p.code);
+    const meta = p.sample ? esc(p.code + ' · ' + p.district + ' · Sample property') : '';
+    const detail = p.issue ? esc(p.issue.problem) : 'No case recorded';
+    const note = notes.has(p.code) ? '<p class="property-note">'+esc(notes.get(p.code))+'</p>' : '';
+    return '<div class="property-card"><div class="property-graphic">⌂</div><strong>'+heading+'</strong><small>'+meta+'</small><small>'+detail+'</small>'+note+(p.issue ? tag(p.issue) : '')+'</div>';
+  }).join('') || '<div class="empty">No matching property.</div>';
 }
 function renderRequests(issues) {
   const search = $('requestSearch').value.trim().toLowerCase();
@@ -189,10 +202,11 @@ function openInvite() {
   $('workerInviteLink').value = '';
   $('inviteHint').textContent = '';
   select.add(new Option('Assign later', '|none'));
-  $('inviteMethod').value = 'passkey';
+  $('inviteMethod').value = 'self';
+  select.value = '|none';
   $('inviteMethod').disabled = false;
-  $('inviteUsername').hidden = false;
-  $('nativeWorkerHandle').required = true;
+  $('inviteUsername').hidden = true;
+  $('nativeWorkerHandle').required = false;
   select.disabled = false;
   $('inviteDialog').showModal();
 }
@@ -226,8 +240,9 @@ $('inviteForm').onsubmit = async event => {
       if (!r.ok) throw new Error(data.error || 'Could not create the invitation.');
       showSetup(null, data.code);
     } else {
-      const worker = await nativeWorkerRequest('',{handle:$('nativeWorkerHandle').value,role:role || roles[0],slot});
-      showSetup(worker.handle,worker.setupCode);
+      const {code} = await nativeWorkerRequest('/invitations',{role,slot});
+      showSetup(null,code);
+      $('workerInviteLink').value = location.origin+'/worker#join='+code+'\nAndroid: open Poppy Worker, choose your own username, then select “Set up my passkey” and enter this code: '+code;
     }
     await refresh();
   } catch (error) { $('inviteHint').textContent = error.message; }

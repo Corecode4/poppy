@@ -4,11 +4,11 @@ This file lists account identifiers and ownership boundaries only. Never add pas
 
 | Service | Poppy resource | Account / owner | Access and separation |
 | --- | --- | --- | --- |
-| GitHub | `Corecode4/poppy`, branch `poppy` | `Corecode4`; requested Poppy email `abhishekarora9872@gmail.com` is the local Git author email, but the GitHub account email and exclusivity still need owner verification | Private repository required while calling logic is confidential. Check repository visibility and collaborator list before sharing. |
+| GitHub | `Corecode4/poppy`, release branch `main` | `Corecode4`; requested Poppy email `abhishekarora9872@gmail.com` is the local Git author email, but the GitHub account email and exclusivity still need owner verification | Private repository required while calling logic is confidential. Check repository visibility and collaborator list before sharing. |
 | Turso | `poppy` organization, `poppy-live` database, Frankfurt | `abhishekarora.germany@gmail.com` | Poppy case and call data. The database token belongs only in Vercel production settings and ignored local configuration. |
 | Gradium | Poppy voice API key | Confirmed by owner as Poppy-only; account login is not recorded here | Key belongs only in Vercel production settings and ignored local configuration. Confirm the Gradium account has no other projects before granting team access. |
 | Worker push | Poppy VAPID key pair | Poppy local configuration and Vercel production settings | Worker device subscriptions live in the Poppy database. The public VAPID key may appear in app responses; the private key must not enter Git. |
-| Office | Poppy management account | `abhishekarora.germany@gmail.com` | One-time setup code creates the office account. Invite workers individually; do not share the office login. |
+| Office | Poppy management account | `abhishekarora.germany@gmail.com` | Standalone operator password. Office invitations let each worker choose a username and register their own passkey. |
 
 ## Android and Vercel pilot
 

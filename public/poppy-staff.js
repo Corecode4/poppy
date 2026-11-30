@@ -9,8 +9,9 @@ const alertedCalls = new Set();
 const invite = new URLSearchParams(location.hash.slice(1));
 const joinedInvite = /^[A-Za-z0-9_-]{32}$/.test(invite.get("invite") || "");
 const setupHandle = invite.get("worker") || "";
-let setupCodeFromLink = invite.get("setup") || "";
-if (/^[a-z0-9_]{3,24}$/.test(setupHandle) && /^[A-Za-z0-9_-]{32}$/.test(setupCodeFromLink)) {
+const joinCode = invite.get("join") || "";
+let setupCodeFromLink = joinCode || invite.get("setup") || "";
+if ((joinCode || /^[a-z0-9_]{3,24}$/.test(setupHandle)) && /^[A-Za-z0-9_-]{32}$/.test(setupCodeFromLink)) {
   history.replaceState(history.state, "", location.pathname + location.search);
 } else {
   setupCodeFromLink = "";
@@ -159,7 +160,7 @@ async function init() {
     $("workerSetupToggle").click();
     $("workerUsername").value = setupHandle;
     $("workerSetupCode").value = setupCodeFromLink;
-    $("workerPasskeySubmit").focus();
+    (joinCode ? $("workerUsername") : $("workerPasskeySubmit")).focus();
     setupCodeFromLink = "";
   }
 }

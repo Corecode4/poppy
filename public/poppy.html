@@ -51,8 +51,8 @@
 <dialog id="taskDialog"><form id="taskForm"><div class="modal-head"><h2>Schedule work task</h2><button class="close" type="button" data-close="taskDialog" aria-label="Close">×</button></div><div class="modal-body"><p id="taskIssue" style="font-size:13px;color:#7e708b"></p><label class="field">Work appointment<input id="taskWhen" name="when" type="datetime-local" required></label></div><div class="modal-actions"><button class="secondary" type="button" data-close="taskDialog">Cancel</button><button class="primary" type="submit">Save appointment</button></div></form></dialog>
 <dialog id="inviteDialog"><form id="inviteForm">
 <div class="modal-head"><h2>Add a worker</h2><button class="close" type="button" data-close="inviteDialog" aria-label="Close">×</button></div>
-<div class="modal-body"><p>Choose the worker’s Poppy username and role. Share their one-time setup code privately so they can create a passkey in the <a href="/worker" target="_blank" rel="noopener">worker web app</a> or on Android.</p>
-<label class="field">Worker sign-in<select id="inviteMethod"><option value="passkey">Assigned username and passkey</option><option value="password">Invitation with email and password</option></select></label>
+<div class="modal-body"><p>Share a private invitation. The worker chooses their username and creates a passkey in the <a href="/worker" target="_blank" rel="noopener">worker web app</a> or on Android.</p>
+<label class="field">Worker sign-in<select id="inviteMethod"><option value="self">Worker chooses username and passkey</option><option value="password">Invitation with email and password</option></select></label>
 <label class="field" id="inviteUsername">Poppy username<input id="nativeWorkerHandle" autocomplete="off" placeholder="e.g. berlin_plumber" pattern="[A-Za-z0-9_]{3,24}" required></label><label class="field">Worker role<select id="inviteRoute" required></select></label>
 <p id="inviteHint" role="status"></p>
 <label class="field" id="inviteLinkField" hidden>Private setup details<textarea id="workerInviteLink" readonly rows="4"></textarea></label>

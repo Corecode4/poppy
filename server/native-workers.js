@@ -22,6 +22,9 @@ export async function createNativeWorkers(db, auth, env, hooks) {
       user_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, setup_hash TEXT, setup_expires_at INTEGER,
       credential_id TEXT UNIQUE, public_key TEXT, signature_counter INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS poppy_worker_join_links (
+      setup_hash TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, role TEXT NOT NULL, slot TEXT NOT NULL, setup_expires_at INTEGER NOT NULL
+    );
     CREATE INDEX IF NOT EXISTS poppy_native_workers_owner ON poppy_native_workers(owner_id);
     CREATE TABLE IF NOT EXISTS poppy_passkey_challenges (
       user_id TEXT NOT NULL, kind TEXT NOT NULL, lookup_hash TEXT NOT NULL,
@@ -50,6 +53,16 @@ export async function createNativeWorkers(db, auth, env, hooks) {
         ORDER BY handle`, req.user.id,req.user.id);
       res.json({workers});
     } catch(error) { next(error); }
+  });
+  router.post('/invitations',auth.requireUser,requireOffice,async (req,res) => {
+    const role = String(req.body?.role || ''), slot = String(req.body?.slot || 'none');
+    if (!['none','primary','backup'].includes(slot) || (slot !== 'none' && !ROLES.includes(role))) {
+      return res.status(400).json({error:'Choose a valid role or assign one later.'});
+    }
+    const code = token();
+    await run('DELETE FROM poppy_worker_join_links WHERE setup_expires_at<=?',Date.now());
+    await run('INSERT INTO poppy_worker_join_links VALUES (?,?,?,?,?,?)',digest(code),randomUUID(),req.user.id,role,slot,Date.now()+7*86400000);
+    res.status(201).json({code});
   });
   router.post('/',auth.requireUser,requireOffice,async (req,res,next) => {
     const handle = handleOf(req.body?.handle);
@@ -105,13 +118,24 @@ export async function createNativeWorkers(db, auth, env, hooks) {
     return worker && !worker.credential_id && CODE.test(code) &&
       Number(worker.setup_expires_at)>Date.now() && worker.setup_hash===digest(code);
   }
+  async function enrollment(handle, code) {
+    if (!HANDLE.test(handle)) return null;
+    const current = await lookup(handle);
+    if (!CODE.test(code)) return current;
+    const link = await one('SELECT * FROM poppy_worker_join_links WHERE setup_hash=? AND setup_expires_at>?',digest(code),Date.now());
+    if (!link) return current;
+    if (await one('SELECT id FROM users WHERE handle=?',handle)) {
+      throw Object.assign(new Error('That username is taken. Choose another.'),{status:409});
+    }
+    return {...link, handle, email:link.id+'@native.poppy.invalid', selfEnrolled:true};
+  }
   router.post(['/options', '/web/options'], async (req,res,next) => {
     try {
       if (!auth.throttle(req)) return res.status(429).json({error:'Please wait before trying again.'});
       const handle = handleOf(req.body?.handle);
       if (!HANDLE.test(handle)) return wrong(res);
       const setupCode = String(req.body?.setupCode || '');
-      const worker = await lookup(handle);
+      const worker = await enrollment(handle,setupCode);
       const kind = setupCode ? 'create' : 'sign-in';
       if (setupCode ? !validSetup(worker,setupCode) : !worker?.credential_id) return wrong(res);
       const rpID = req.path === '/web/options' ? webRP : nativeRP;
@@ -122,7 +146,7 @@ export async function createNativeWorkers(db, auth, env, hooks) {
       const ticket = token();
       await run(`INSERT INTO poppy_passkey_challenges VALUES (?,?,?,?,?)
         ON CONFLICT(user_id,kind) DO UPDATE SET lookup_hash=excluded.lookup_hash,challenge=excluded.challenge,until_at=excluded.until_at`,
-        worker.id,kind,digest(ticket),options.challenge,Date.now()+300000);
+        worker.id,kind,digest(ticket+":"+handle),options.challenge,Date.now()+300000);
       res.json({ options,ticket });
     } catch(error) {next(error);}
   });
@@ -133,10 +157,10 @@ export async function createNativeWorkers(db, auth, env, hooks) {
       if (isWeb && req.get('Origin') !== browserOrigin) return wrong(res);
       const ticket = String(req.body?.ticket||''), setupCode = String(req.body?.setupCode||'');
       if (!CODE.test(ticket) || !req.body?.credential) return wrong(res);
-      const worker = await lookup(handleOf(req.body?.handle));
+      const worker = await enrollment(handleOf(req.body?.handle),setupCode);
       const kind = setupCode ? 'create':'sign-in';
       if (setupCode ? !validSetup(worker,setupCode) : !worker?.credential_id) return wrong(res);
-      const ticketHash = digest(ticket);
+      const ticketHash = digest(ticket+":"+worker.handle);
       const pending = await one('SELECT challenge FROM poppy_passkey_challenges WHERE user_id=? AND kind=? AND lookup_hash=? AND until_at>?',worker.id,kind,ticketHash,Date.now());
       if (!pending) return wrong(res);
       const {credential:response} = req.body;
@@ -152,6 +176,21 @@ export async function createNativeWorkers(db, auth, env, hooks) {
         if (!claimed.changes) return false;
         if (setupCode) {
           const created = verified.registrationInfo.credential;
+          if (worker.selfEnrolled) {
+            const link = await one('DELETE FROM poppy_worker_join_links WHERE setup_hash=? AND id=? AND setup_expires_at>? RETURNING owner_id,role,slot',digest(setupCode),worker.id,Date.now());
+            if (!link) return false;
+            if (!(await run('INSERT OR IGNORE INTO users (id,email,handle,allow_ai) VALUES (?,?,?,1)',worker.id,worker.email,worker.handle)).changes) {
+              throw Object.assign(new Error('That username is taken. Choose another.'),{status:409});
+            }
+            await run('INSERT INTO poppy_native_workers (user_id,owner_id,credential_id,public_key,signature_counter) VALUES (?,?,?,?,?)',
+              worker.id,link.owner_id,created.id,Buffer.from(created.publicKey).toString('base64url'),created.counter);
+            if (link.slot === 'primary') {
+              await run('INSERT OR IGNORE INTO poppy_worker_routes (owner_id,role,handle) VALUES (?,?,?)',link.owner_id,link.role,worker.handle);
+            } else if (link.slot === 'backup') {
+              await run('UPDATE poppy_worker_routes SET backup_handle=? WHERE owner_id=? AND role=? AND backup_handle IS NULL',worker.handle,link.owner_id,link.role);
+            }
+            return true;
+          }
           const result = await run(`UPDATE poppy_native_workers SET credential_id=?,public_key=?,signature_counter=?,setup_hash=NULL,setup_expires_at=NULL
             WHERE user_id=? AND credential_id IS NULL AND setup_hash=? AND setup_expires_at>?`,
             created.id,Buffer.from(created.publicKey).toString('base64url'),created.counter,worker.id,digest(setupCode),Date.now());
