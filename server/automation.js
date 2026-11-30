@@ -23,6 +23,10 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
       state TEXT NOT NULL, run_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
       call_id TEXT, last_result TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
     );
+    -- Queued invocations can outlive a release. Retired consumers must not claim fresh calls.
+    CREATE TRIGGER IF NOT EXISTS poppy_reject_retired_claim BEFORE UPDATE OF state ON poppy_automation_jobs
+      WHEN NEW.state='running' AND OLD.state IN ('pending','waiting')
+      BEGIN SELECT RAISE(IGNORE); END;
     CREATE INDEX IF NOT EXISTS poppy_jobs_due ON poppy_automation_jobs(state,run_at);
     CREATE INDEX IF NOT EXISTS poppy_jobs_issue ON poppy_automation_jobs(issue_id);
     CREATE INDEX IF NOT EXISTS poppy_jobs_call ON poppy_automation_jobs(call_id) WHERE call_id IS NOT NULL;
@@ -44,7 +48,7 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
   function revise(job, changes, ...values) {
     return run(`UPDATE poppy_automation_jobs SET ${changes},updated_at=?
       WHERE job_key=? AND state=? AND updated_at=?`,
-      ...values, Math.max(clock(), Number(job.lease ?? job.updated_at)+1), job.job_key, job.lease === undefined ? job.state : 'running',
+      ...values, Math.max(clock(), Number(job.lease ?? job.updated_at)+1), job.job_key, job.lease === undefined ? job.state : 'processing',
       job.lease ?? job.updated_at);
   }
   const finish = (job, result) => revise(job, "state='done',last_result=?", result);
@@ -129,7 +133,7 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
   }
   async function runJob(job, now) {
     const lease = Math.max(clock(), Number(job.updated_at)+1);
-    const claimed = await run("UPDATE poppy_automation_jobs SET state='running',updated_at=? WHERE job_key=? AND state=? AND updated_at=? AND run_at<=?",
+    const claimed = await run("UPDATE poppy_automation_jobs SET state='processing',updated_at=? WHERE job_key=? AND state=? AND updated_at=? AND run_at<=?",
       lease, job.job_key, job.state, job.updated_at, now);
     if (!claimed.changes) return;
     job = { ...job, lease };
@@ -145,7 +149,7 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
     busy = true;
     try {
       const now = clock();
-      await run("UPDATE poppy_automation_jobs SET state=CASE WHEN call_id IS NULL THEN 'pending' ELSE 'waiting' END WHERE state='running' AND updated_at<?", now - 120000);
+      await run("UPDATE poppy_automation_jobs SET state=CASE WHEN call_id IS NULL THEN 'pending' ELSE 'waiting' END WHERE state IN ('running','processing') AND updated_at<?", now - 120000);
       await run("UPDATE poppy_automation_jobs SET state='pending',run_at=?,updated_at=? WHERE state='needs_attention' AND issue_id IN (SELECT id FROM poppy_issues WHERE state<>'done')", now, now);
       const due = await all("SELECT * FROM poppy_automation_jobs WHERE state IN ('pending','waiting') AND run_at<=? ORDER BY run_at LIMIT 60", now);
       const oldestByIssue = new Map();
@@ -158,7 +162,7 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
   }
   async function onCallResult(call) {
     return db.transaction(async () => {
-      const job = await one("SELECT * FROM poppy_automation_jobs WHERE call_id=? AND state IN ('waiting','running')", call.id);
+      const job = await one("SELECT * FROM poppy_automation_jobs WHERE call_id=? AND state IN ('waiting','processing')", call.id);
       if (!job) return;
       if (call.status === 'declined' || call.status === 'ended') return retry(job, call.status);
       if (call.status === 'accepted') {
@@ -242,7 +246,7 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
         await update(issueId, 'guest', 'reopened', 'I reopened the case and will call the assigned worker again.');
       } else {
         await run('UPDATE poppy_issues SET updated_at=?,reminded_at=NULL WHERE id=?', now, issueId);
-        const pending = await one("SELECT job_key FROM poppy_automation_jobs WHERE issue_id=? AND state IN ('pending','waiting','running')", issueId);
+        const pending = await one("SELECT job_key FROM poppy_automation_jobs WHERE issue_id=? AND state IN ('pending','waiting','processing')", issueId);
         // Bring an unopened callback forward when the guest reports that the fault persists.
         const expedited = issue.state === 'progress' && await run(
           "UPDATE poppy_automation_jobs SET run_at=?,updated_at=? WHERE issue_id=? AND kind='followup' AND state='pending' AND call_id IS NULL AND run_at>?",

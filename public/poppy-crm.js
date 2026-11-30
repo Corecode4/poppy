@@ -56,7 +56,7 @@ function renderCalls(issues) {
     if (!issue || issue.state === 'done') return '';
     const attempts = Number(job.attempts);
     const blocked = !issue.workerHandle || job.last_result === 'not_opted_in';
-    const awaiting = ['waiting','running'].includes(job.state);
+    const awaiting = ['waiting','running','processing'].includes(job.state);
     const jobTone = blocked || attempts >= 3 ? 'urgent' : awaiting ? 'progress' : 'waiting';
     const title = job.kind === 'followup' ? 'Follow-up' : 'Assignment';
     const date = dateTime.format(Number(job.run_at));

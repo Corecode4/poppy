@@ -6,7 +6,7 @@
       "experimentalTriggers": [
         {
           "retryAfterSeconds": 30,
-          "topic": "poppy-followups",
+          "topic": "poppy-case-followups",
           "type": "queue/v2beta"
         }
       ]

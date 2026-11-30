@@ -40,6 +40,8 @@ test('offline retries persist, worker response schedules work and guest update',
     await db.exec('CREATE TABLE poppy_public_cases (issue_id TEXT PRIMARY KEY, access_hash TEXT, reference TEXT);');
     await db.prepare('INSERT INTO poppy_public_cases VALUES (?,?,?)').run(issue, 'hash', 'P-12345678');
     await automation.enqueue(issue);
+    const retired = await db.prepare("UPDATE poppy_automation_jobs SET state='running' WHERE issue_id=? AND state='pending'").run(issue);
+    assert.equal(Number(retired.changes),0);
     await automation.tick();
     let job = await db.prepare('SELECT * FROM poppy_automation_jobs WHERE job_key=?').get(`dispatch:${issue}`);
     assert.equal(job.state, 'pending');
