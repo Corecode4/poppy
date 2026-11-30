@@ -187,12 +187,17 @@ test('Playwright desktop & mobile E2E: role portals, cross-role denial, dual-cli
       scrollWidth: document.documentElement.scrollWidth,
       clientWidth: document.documentElement.clientWidth,
       hasSkipLink: Boolean(document.querySelector('a.skip-link[href="#portalMain"]')),
+      clippedTabs: [...document.querySelectorAll('.role-nav [role=tab]')].filter(tab => {
+        const box = tab.getBoundingClientRect();
+        return box.left < 0 || box.right > document.documentElement.clientWidth + 1;
+      }).map(tab => tab.id),
       localStorageKeys: Object.keys(window.localStorage)
     }));
     assert.ok(
       mobileMetrics.scrollWidth <= mobileMetrics.clientWidth + 2,
       `Mobile horizontal overflow detected: ${mobileMetrics.scrollWidth} > ${mobileMetrics.clientWidth}`
     );
+    assert.deepEqual(mobileMetrics.clippedTabs, [], 'All mobile portal tabs must be reachable');
     assert.equal(mobileMetrics.hasSkipLink, true);
     assert.equal(mobileMetrics.localStorageKeys.length, 0, 'Must not store business records in localStorage');
 
