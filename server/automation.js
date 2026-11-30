@@ -243,7 +243,13 @@ export async function createAutomation(db, calls, { clock = Date.now, intervalMs
       } else {
         await run('UPDATE poppy_issues SET updated_at=?,reminded_at=NULL WHERE id=?', now, issueId);
         const pending = await one("SELECT job_key FROM poppy_automation_jobs WHERE issue_id=? AND state IN ('pending','waiting','running')", issueId);
-        if (!pending) {
+        // Bring an unopened callback forward when the guest reports that the fault persists.
+        const expedited = issue.state === 'progress' && await run(
+          "UPDATE poppy_automation_jobs SET run_at=?,updated_at=? WHERE issue_id=? AND kind='followup' AND state='pending' AND call_id IS NULL AND run_at>?",
+          now,now,issueId,now);
+        if (expedited?.changes) {
+          await run('UPDATE poppy_issues SET next_followup_at=? WHERE id=?',now,issueId);
+        } else if (!pending) {
           await enqueue(issueId, issue.state === 'waiting' ? 'dispatch' : 'followup', now);
           await run('UPDATE poppy_issues SET next_followup_at=? WHERE id=?', now, issueId);
         }

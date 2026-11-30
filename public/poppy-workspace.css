@@ -134,3 +134,9 @@ h1, h2, h3, .brand-name { font-family: inherit; }
 }
 .office .hero .secondary { margin-top: 16px; color: white; background: #ffffff21; border-color: #ffffff66; }
 [hidden] { display: none !important; } .field .join-calls { margin: 14px 0 20px; border-color: #c9a8ee; }
+
+#nativeWorkerList .directory-row{display:grid;grid-template-columns:minmax(0,1fr) max-content minmax(0,1fr);align-items:center;gap:.8rem;padding:.75rem 0;border-bottom:1px solid #e7e2ed}
+.directory-row strong,.directory-actions button{overflow-wrap:anywhere}
+.directory-row .status{width:max-content;justify-self:start}
+.directory-actions{display:flex;flex-wrap:wrap;gap:.4rem;justify-content:flex-end}
+@media(max-width:650px){#nativeWorkerList .directory-row{grid-template-columns:minmax(0,1fr) auto}.directory-actions{grid-column:1/-1;justify-content:flex-start}}

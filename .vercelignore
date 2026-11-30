@@ -4,7 +4,15 @@
 !server/
 !server/*.js
 !api/
-!api/*.js
+!api/**
+!lib/
+!lib/**
+!src/
+!src/**
+!tsconfig.json
+!supabase/
+!supabase/migrations/
+!supabase/migrations/**
 !package.json
 !package-lock.json
 !vercel.json

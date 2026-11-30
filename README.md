@@ -20,11 +20,11 @@ Local development stores case data in an ignored SQLite file. The local sign-in 
 
 ## Poppy pilot
 
-Download [Poppy Guest 1.0.10 for Android](https://poppy-property-ops.vercel.app/android/releases/poppy-guest-1.0.10.apk) for voice, chat, photos, and case updates without sign-in. Download [Poppy Worker 1.0.15 for Android](https://poppy-property-ops.vercel.app/android/releases/poppy-1.0.15.apk) for passkey sign-in, incoming calls, assigned tasks, and guest messages. The [operator console](https://poppy-property-ops.vercel.app/poppy.html) is private.
+Download [Poppy Guest 1.0.14 for Android](https://poppy-property-ops.vercel.app/android/releases/poppy-guest-1.0.14.apk) for voice, chat, photos, and case updates without sign-in. Download [Poppy Worker 1.0.26 for Android](https://poppy-property-ops.vercel.app/android/releases/poppy-1.0.26.apk) for passkey sign-in, incoming calls, assigned tasks, and guest messages. The [operator console](https://poppy-property-ops.vercel.app/poppy.html) is private.
 
 In the console, open **Workers → Add worker**, assign the username and role, and copy the one-time setup code. The worker opens Poppy Worker, enters the assigned username and setup code, creates a phone passkey, and enables native calls. Later sign-ins use the username and passkey. Subsequent app releases use the same signing identity. Android asks the user to approve installation.
 
-Poppy uses the Vercel site for the public pages and APKs, and forwards API requests to its existing Netlify backend. Turso stores cases, invites, call states, device registrations, and schedules. The backend uses Firebase Cloud Messaging for native Android call and message alerts. After the worker answers, Gradium reads the task and transcribes spoken feedback. The scheduler retries missed calls and follows up on open tasks.
+Poppy uses the Vercel site for the public pages and APKs, and runs the API and minute queue on the same Vercel project. Turso stores cases, invites, call states, device registrations, and schedules. The backend uses Firebase Cloud Messaging for native Android call and message alerts. After the worker answers, Gradium reads the task and transcribes spoken feedback. The scheduler retries missed calls and follows up on open tasks.
 
 Guests can use their case reference and access code to leave a message for the assigned worker. Poppy saves the message on the case, sends a generic notification to the registered device, and can read it on the next accepted task call.
 
@@ -32,4 +32,4 @@ See [POPPY_ACCOUNTS_AND_EXIT.md](POPPY_ACCOUNTS_AND_EXIT.md) for account ownersh
 
 ## Operational checks
 
-Netlify Free creates new projects as private. In the project's dashboard, choose **Make public**, or **Project configuration → General → Visitor access → Project visibility → Public**. This allows guests and workers to reach Poppy without a Netlify account; the office API still requires Poppy sign-in. Then check `/api/health` returns `{ "ok": true }` and `/api/status` reports Gradium enabled. In the Netlify Functions view, confirm `poppy-tick` shows a scheduled badge and a next run. Create the office account, invite a worker, enable notifications on an Android phone, close the worker app, submit a guest issue for a routed role, and verify the notification, accepted call, case timeline, and follow-up in the office console. Watch Netlify credit usage and Turso usage; do not rely on a free pilot for emergency dispatch or a guaranteed service level.
+Check the production health endpoint, office sign-in, invitation redemption, worker passkeys, and call acceptance. Confirm that the worker callback updates the guest ticket. Monitor Vercel and Turso free usage.

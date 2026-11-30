@@ -42,9 +42,12 @@ export async function createNativeWorkers(db, auth, env, hooks) {
   }
   router.get('/',auth.requireUser,requireOffice,async (req,res,next) => {
     try {
-      const workers = await all(`SELECT u.handle, nw.credential_id IS NOT NULL AS enrolled
+      const workers = await all(`SELECT u.handle, nw.credential_id IS NOT NULL AS enrolled, 'passkey' AS authMode
         FROM poppy_native_workers nw JOIN users u ON u.id=nw.user_id
-        WHERE nw.owner_id=? ORDER BY u.handle`, req.user.id);
+        WHERE nw.owner_id=? UNION ALL
+        SELECT u.handle,0 AS enrolled,'password' AS authMode FROM users u
+        WHERE u.id<>? AND u.password_hash IS NOT NULL AND NOT EXISTS (SELECT 1 FROM poppy_native_workers nw WHERE nw.user_id=u.id)
+        ORDER BY handle`, req.user.id,req.user.id);
       res.json({workers});
     } catch(error) { next(error); }
   });

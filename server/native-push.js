@@ -41,11 +41,12 @@ export async function createNativePush(db, auth, env) {
 
   router.post('/device',auth.requireUser,async (req,res,next) => {
     try {
-      const worker = await one('SELECT user_id FROM poppy_native_workers WHERE user_id=? AND credential_id IS NOT NULL',req.user.id);
-      if (!worker) return res.status(403).json({error:'A native worker passkey is required.'});
+      const worker = await one('SELECT u.id AS user_id FROM users u LEFT JOIN poppy_native_workers n ON n.user_id=u.id WHERE u.id=? AND (n.credential_id IS NOT NULL OR u.password_hash IS NOT NULL)',req.user.id);
+      if (!worker || auth.isOffice(req.user)) return res.status(403).json({error:'Sign in with an enrolled worker account.'});
       const token = String(req.body?.token || '');
       if (!/^[A-Za-z0-9_:-]{40,4096}$/.test(token)) return res.status(400).json({error:'Invalid device registration.'});
       await db.transaction(async () => {
+        await run('UPDATE users SET allow_ai=1 WHERE id=?',worker.user_id);
         await run('DELETE FROM poppy_native_push WHERE device_token=? AND user_id<>?',token,worker.user_id);
         await run(`INSERT INTO poppy_native_push VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET device_token=excluded.device_token,updated_at=excluded.updated_at`,
           worker.user_id,token,Date.now());
@@ -62,8 +63,7 @@ export async function createNativePush(db, auth, env) {
   });
 
   async function account(handle) {
-    return one(`SELECT w.user_id,p.device_token FROM poppy_native_workers w JOIN users u ON u.id=w.user_id
-      LEFT JOIN poppy_native_push p ON p.user_id=w.user_id WHERE u.handle=?`,handle);
+    return one(`SELECT u.id AS user_id,p.device_token FROM users u JOIN poppy_native_push p ON p.user_id=u.id WHERE u.handle=?`,handle);
   }
   async function send(handle,data) {
     const worker = await account(handle);

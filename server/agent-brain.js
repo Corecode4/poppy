@@ -11,6 +11,7 @@ const PARTS_QUESTION = 'When can I check back about the part? If you do not know
 const REPAIR_QUESTION = 'Can you confirm the reported problem is fully fixed and the repair has been tested?';
 const CONFIRM = /^(?:yes|yes[, ]+(?:it is|i (?:can )?confirm|that.s correct)|i confirm|ja|bestätigt)[.! ]*$/i;
 const PARTS = /\b(?:waiting for|parts? on order|parts? delayed|on backorder|ersatzteil|warte auf)\b/i;
+const INCOMPLETE = /\b(?:temporary (?:fix|repair|patch)|workaround|awaiting (?:a |the )?(?:part|test|approval)|(?:need(?:s)?|remains?) to (?:be )?(?:test|verify|monitor)|untested|(?:test|repair) (?:failed|pending)|provisorisch|übergangslösung|ungetestet)\b/i;
 const NEGATIVE = /\b(?:not fixed|still (?:broken|leaking|not working)|not resolved|keeps (?:leaking|happening)|happened again|(?:but|however)\b.{0,100}\b(?:broke|leaks?|failed|fails|stopped|returned)|still (?:an issue|a problem)|weiterhin|noch nicht|immer noch)\b/i;
 
 const DURATIONS = { one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10,
@@ -73,13 +74,13 @@ export function assessWorkerFeedback(input, { now = Date.now(), timezone = DEFAU
   const timeInReply = appointmentAt || appointmentFromSpeech(note, now, timezone);
   const checkBack = (parts || callback) ? relativeCallback(note, now) || timeInReply : null;
   const appointment = !parts && !callback ? timeInReply : null;
-  const done = !checkBack && !PARTS.test(note) && !NEGATIVE.test(note) &&
+  const done = !INCOMPLETE.test(note) && !checkBack && !PARTS.test(note) && !NEGATIVE.test(note) &&
     (outcome === 'resolved' || (priorQuestion === REPAIR_QUESTION && CONFIRM.test(note)));
   const declined = !callback && outcome === 'unavailable' && !appointment && !/\b(?:but|instead|reschedul\w*)\b/i.test(note);
   let question = '';
   if (!done && !declined && !appointment && !checkBack) {
     if (parts) question = priorQuestion === PARTS_QUESTION && /\b(?:do not know|don.t know|unsure|not yet|weiß nicht)\b/i.test(note) ? '' : PARTS_QUESTION;
-    else if (callback) question = CALLBACK_QUESTION;
+    else if (callback || INCOMPLETE.test(note)) question = CALLBACK_QUESTION;
     else if (interpretation === 'repair_complete' && !NEGATIVE.test(note) && outcome !== 'in-progress' && priorQuestion !== REPAIR_QUESTION) question = REPAIR_QUESTION;
     else if (VISIT.test(note) || interpretation === 'visit' || (!scheduled && purpose === 'dispatch' && ACCEPTED.test(note))) question = 'What date and time can you attend? Please include the hour and say morning or afternoon.';
     else if (!outcome && !ACCEPTED.test(note)) question = 'Is the issue fully fixed, still in progress, or are you unable to take it?';

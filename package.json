@@ -10,7 +10,7 @@
     "start": "node --env-file-if-exists=.env server/index.js",
     "agent": "node --env-file-if-exists=.env server/agent.js",
     "pilot": "node scripts/local-pilot.mjs",
-    "lint": "eslint src server api netlify scripts tests",
+    "lint": "eslint src server api scripts tests",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "tsc -p tsconfig.json",
     "db:migrate:check": "node --env-file-if-exists=.env scripts/db-migrate.mjs --check",
@@ -29,7 +29,9 @@
   },
   "overrides": {
     "minimatch": "11.0.9",
-    "@vercel/cli-config": { "zod": "$zod" }
+    "@vercel/cli-config": {
+      "zod": "$zod"
+    }
   },
   "dependencies": {
     "@google/genai": "3.6.1",
@@ -41,7 +43,6 @@
     "helmet": "8.3.0",
     "inngest": "4.27.0",
     "pg": "8.23.1",
-    "serverless-http": "4.0.0",
     "web-push": "3.6.7",
     "ws": "8.23.1",
     "zod": "4.6.7"

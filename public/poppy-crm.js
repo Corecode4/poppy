@@ -188,13 +188,19 @@ function openInvite() {
   $('inviteLinkField').hidden = true;
   $('workerInviteLink').value = '';
   $('inviteHint').textContent = '';
+  select.add(new Option('Assign later', '|none'));
+  $('inviteMethod').value = 'passkey';
+  $('inviteMethod').disabled = false;
+  $('inviteUsername').hidden = false;
+  $('nativeWorkerHandle').required = true;
   select.disabled = false;
   $('inviteDialog').showModal();
 }
 $('openWorkerInvite').onclick = openInvite;
 document.querySelector('[data-invite-worker]').onclick = openInvite;
 function showSetup(handle,setupCode) {
-  $('workerInviteLink').value = `Poppy worker username: @${handle}\nOne-time setup code: ${setupCode}\nOn the web, open ${location.origin}/worker and choose “First time? Set up your passkey.”\nOn Android, open Poppy Worker and choose “Set up my passkey.”`;
+  $('workerInviteLink').value = handle ? 'Set up @' + handle + ': ' + location.origin + '/worker#' + new URLSearchParams({worker:handle,setup:setupCode}) + '\nAndroid setup code: ' + setupCode : location.origin+'/worker#invite='+setupCode;
+  $('inviteMethod').disabled = true;
   $('inviteLinkField').hidden = false;
   $('inviteHint').textContent = 'This setup code expires in 7 days.';
   $('createWorkerInvite').hidden = true;
@@ -203,14 +209,26 @@ function showSetup(handle,setupCode) {
   $('nativeWorkerHandle').disabled = true;
   $('copyWorkerInvite').focus();
 }
+$('inviteMethod').onchange = () => {
+  const assigned = $('inviteMethod').value === 'passkey';
+  $('inviteUsername').hidden = !assigned;
+  $('nativeWorkerHandle').required = assigned;
+};
 $('inviteForm').onsubmit = async event => {
   event.preventDefault();
   const [role,slot] = $('inviteRoute').value.split('|');
-  if (!role) return;
+  if (!role && slot !== 'none') return;
   $('createWorkerInvite').disabled = true;
   try {
-    const worker = await nativeWorkerRequest('',{handle:$('nativeWorkerHandle').value,role,slot});
-    showSetup(worker.handle,worker.setupCode);
+    if ($('inviteMethod').value === 'password') {
+      const r = await fetch('/api/auth/invites',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(slot === 'none' ? {} : {role,slot})});
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || 'Could not create the invitation.');
+      showSetup(null, data.code);
+    } else {
+      const worker = await nativeWorkerRequest('',{handle:$('nativeWorkerHandle').value,role:role || roles[0],slot});
+      showSetup(worker.handle,worker.setupCode);
+    }
     await refresh();
   } catch (error) { $('inviteHint').textContent = error.message; }
   finally { $('createWorkerInvite').disabled = false; }
@@ -229,14 +247,23 @@ async function renderNativeWorkers() {
   if (nativeWorkersPending) return nativeWorkersPending;
   const target = $('nativeWorkerList');
   nativeWorkersPending = nativeWorkerRequest().then(({workers}) => {
-    target.innerHTML = workers.map(worker => `<div class="service"><strong>@${esc(worker.handle)}</strong><span class="status ${worker.enrolled?'done':'waiting'}">${worker.enrolled?'Passkey ready':'Passkey pending'}</span>
-      ${worker.enrolled?'':`<button type="button" class="mini-btn" data-native-setup="${esc(worker.handle)}">New setup code</button>`}</div>`).join('') || '<p class="empty">No native worker accounts yet.</p>';
+    target.innerHTML = workers.map(worker => `<div class="directory-row"><strong>@${esc(worker.handle)}</strong><span class="status ${worker.enrolled?'done':'waiting'}">${worker.authMode==='password'?'Password':worker.enrolled?'Passkey ready':'Passkey pending'}</span>
+      <span class="directory-actions"><button type="button" class="mini-btn" data-call-worker="${esc(worker.handle)}">Call @${esc(worker.handle)}</button>${worker.authMode==='password'||worker.enrolled?'':`<button type="button" class="mini-btn" data-native-setup="${esc(worker.handle)}">New setup code</button>`}</span></div>`).join('') || '<p class="empty">No native worker accounts yet.</p>';
   }).catch(() => {
     if (!target.hasChildNodes()) target.textContent = 'Native worker accounts are temporarily unavailable.';
   }).finally(() => { nativeWorkersPending = null; });
   return nativeWorkersPending;
 }
 $('nativeWorkerList').onclick = async event => {
+  const dial = event.target.closest('[data-call-worker]');
+  if (dial) {
+    $('callWorkerForm').reset();
+    $('callWorkerForm').dataset.handle = dial.dataset.callWorker;
+    $('callWorkerTitle').textContent = 'Call @' + dial.dataset.callWorker;
+    $('callWorkerStatus').textContent = '';
+    $('callWorkerDialog').showModal();
+    return;
+  }
   const handle = event.target.closest('[data-native-setup]')?.dataset.nativeSetup;
   if (!handle) return;
   openInvite();
@@ -296,3 +323,18 @@ setInterval(async () => {
   catch { /* Keep the last successful dashboard visible. */ }
   finally { polling = false; }
 }, 10000);
+
+$('callWorkerForm').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.currentTarget, button = event.submitter, handle = form.dataset.handle;
+  button.disabled = true;
+  try {
+    const {issue} = await api('/issues',{propertyCode:form.elements.property.value.trim().toUpperCase() || 'OPS-00',guestName:'Office call',problem:form.elements.message.value,workerHandle:handle});
+    const response = await fetch('/api/signal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'dial',handle,issueId:issue.id})});
+    const data = await response.json();
+    $('callWorkerDialog').close();
+    toast(response.ok ? 'Calling @'+handle : 'Task saved for @'+handle+'. '+(data.error || 'Poppy will retry.'));
+    await refresh();
+  } catch (error) { $('callWorkerStatus').textContent = error.message; }
+  finally { button.disabled=false; }
+};

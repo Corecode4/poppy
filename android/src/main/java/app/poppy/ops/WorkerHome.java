@@ -148,6 +148,33 @@ public final class WorkerHome extends Activity {
                 enroll.setText("Create passkey");
             } else beginPasskey(true);
         });
+        LinearLayout passwordBox = column(login);
+        EditText emailField = input(passwordBox, "Worker email", true);
+        emailField.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        EditText passwordField = input(passwordBox, "Worker password", true);
+        passwordField.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        primary(passwordBox, "Sign in with password", () -> {
+            String email = emailField.getText().toString().trim();
+            String password = passwordField.getText().toString();
+            if (signingIn) return;
+            signingIn = true;
+            task(() -> {
+                JSONObject user = request("/api/auth/worker-password", object("email", email, "password", password)).getJSONObject("user");
+                String handle = user.getString("handle");
+                runOnUiThread(() -> {
+                    signingIn = false;
+                    username.setText(handle);
+                    passwordField.setText("");
+                    getSharedPreferences("poppy_worker", MODE_PRIVATE).edit().putString("username", handle).apply();
+                    enterWorkspace();
+                });
+            });
+        });
+        passwordBox.setVisibility(View.GONE);
+        button(login, "Use worker email and password", () -> {
+            passwordBox.setVisibility(View.VISIBLE);
+            emailField.requestFocus();
+        });
         workspace = column(body);
         workspace.setVisibility(View.GONE);
         callPanel = card(workspace, 0xffefe6ff, 0xffdbcbfb);
@@ -817,7 +844,7 @@ public final class WorkerHome extends Activity {
             int status = connection.getResponseCode();
             String setCookie = connection.getHeaderField("Set-Cookie");
             String received = setCookie == null ? "" : setCookie.split(";", 2)[0];
-            if (path.equals("/api/native-workers/verify") && received.matches("poppy_session=[A-Za-z0-9_-]{43}")) {
+            if ((path.equals("/api/native-workers/verify") || path.equals("/api/auth/worker-password")) && status == 200 && received.matches("poppy_session=[A-Za-z0-9_-]{43}")) {
                 session = received;
                 getSharedPreferences("poppy_worker", MODE_PRIVATE).edit().putString("session", session).apply();
             }

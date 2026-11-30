@@ -1,3 +1,4 @@
+import { installOfficePasskeys } from './office-passkeys.js';
 import { Router } from 'express';
 import { ROLES } from './poppy-ops.js';
 import { createHash, createHmac, randomInt, randomBytes, randomUUID, timingSafeEqual, scryptSync } from 'node:crypto';
@@ -158,14 +159,14 @@ export async function createAuth(db, env, sendEmail = createMailer(env)) {
       res.json({ user: await issueSession(res, user, !sendEmail) });
     } catch (error) { next(error); }
   });
-  router.post(['/password', '/office-password'], async (req, res, next) => {
+  router.post(['/password', '/office-password','/worker-password'], async (req, res, next) => {
     try {
       if (!secure || !throttle(req)) return res.status(429).json({ error: 'Sign-in is temporarily unavailable.' });
       const email = String(req.body?.email || '').trim().toLowerCase();
       const password = String(req.body?.password || '');
       if (!EMAIL.test(email) || password.length > 200) return res.status(401).json({ error: 'Invalid email or password.' });
       const user = await one('SELECT * FROM users WHERE email=?', email);
-      if (!user || (req.path === '/office-password' && !isOffice(user)) || !passwordMatches(password, user.password_hash)) {
+      if (!user || (req.path === '/office-password' && !isOffice(user)) || (req.path === '/worker-password' && isOffice(user)) || !passwordMatches(password, user.password_hash)) {
         return res.status(401).json({ error: 'Invalid email or password.' });
       }
       res.json({ user: await issueSession(res, user, !sendEmail) });
@@ -269,5 +270,6 @@ export async function createAuth(db, env, sendEmail = createMailer(env)) {
       res.status(result.status).set('Cache-Control','no-store').json(result.body);
     } catch (error) { next(error); }
   });
+  await installOfficePasskeys(router, db, env, {throttle,passwordMatches,issueSession});
   return { router, current, isOffice, requireUser, requireOffice, requirePortalSession, issueSession, throttle, one, run };
 }

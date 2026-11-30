@@ -155,12 +155,17 @@ export async function createPoppyOps(db, auth, _env = {}, automation = {}) {
       const role = ROLES.includes(req.body?.role) ? req.body.role : suggestPoppyRole(problem);
       const route = role ? await one("SELECT handle FROM poppy_worker_routes WHERE owner_id=? AND role=?", req.user.id, role) : null;
       const now = Date.now(), id = randomUUID();
+      const direct = String(req.body?.workerHandle || '').trim().toLowerCase().replace(/^@/, '');
+      if (direct && (!HANDLE.test(direct) || !await one('SELECT id FROM users WHERE handle=? AND id<>?',direct,req.user.id))) {
+        return res.status(400).json({error:'Choose an existing worker username.'});
+      }
+      const assigned = direct || route?.handle || null;
       const nextFollowupAt = now + (urgency === "urgent" ? 30 : 240) * 60000;
       await db.transaction(async () => {
-        await run("INSERT INTO poppy_issues VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, req.user.id, propertyCode, guestName, guestHandle, problem, role, route?.handle || null, urgency, "waiting", nextFollowupAt, null, now, now);
+        await run("INSERT INTO poppy_issues VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, req.user.id, propertyCode, guestName, guestHandle, problem, role, assigned, urgency, "waiting", nextFollowupAt, null, now, now);
         if (imageMatch) await run("INSERT INTO poppy_issue_images VALUES (?,?,?)", id, imageMatch[1], imageMatch[2]);
         await addUpdate(id, "office", "created", `Guest issue recorded for ${propertyCode}. ${role ? `Suggested role: ${role}.` : "Role needs review."}`, now);
-        if (route?.handle) await addUpdate(id, "worker", "assigned", `New ${role} task at ${propertyCode}: ${problem}`, now);
+        if (assigned) await addUpdate(id, "worker", "assigned", `New ${role || "office"} task at ${propertyCode}: ${problem}`, now);
         if (guestHandle) await addUpdate(id, "guest", "received", `We received your report for ${propertyCode} and are arranging the right worker.`, now);
         await automation.enqueue?.(id, 'dispatch');
         await automation.enqueue?.(id, 'followup', nextFollowupAt);

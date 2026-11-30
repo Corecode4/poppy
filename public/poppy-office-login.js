@@ -37,7 +37,7 @@ async function loadSignIn() {
   let linkError = '';
   if (accessToken) {
     history.replaceState(null, '', location.pathname + location.search);
-    status.textContent = 'Opening Poppy records…';
+    status.textContent = 'Opening Poppy recordsâ€¦';
     try {
       await auth('office-link/redeem', { token: accessToken });
       location.replace('/poppy.html');
@@ -63,3 +63,24 @@ async function loadSignIn() {
   }
 }
 void loadSignIn();
+
+import { parseCreationOpts, parseRequestOpts, serializeCredential } from './poppy-passkeys.js';
+async function officeKey(action) {
+  const email = login.elements.email;
+  if (!email.reportValidity()) return;
+  if (action === 'register' && !login.elements.password.reportValidity()) return;
+  const buttons = login.querySelectorAll('button');
+  for (const button of buttons) button.disabled = true;
+  try {
+    if (!window.PublicKeyCredential) throw new Error('This browser does not support passkeys. Use your office password.');
+    const {options,ticket} = await auth('office-passkey/options', {action,email:email.value,...(action === 'register' ? {password:login.elements.password.value} : {})});
+    const key = action === 'register' ? await navigator.credentials.create({publicKey:parseCreationOpts(options)}) : await navigator.credentials.get({publicKey:parseRequestOpts(options)});
+    await auth('office-passkey/verify',{ticket,credential:serializeCredential(key)});
+    location.replace('/poppy.html');
+  } catch (error) {
+    status.textContent = error.name === 'NotAllowedError' ? 'Passkey cancelled or unavailable. Try again or use your password.' : error.message;
+    for (const button of buttons) button.disabled = false;
+  }
+}
+document.getElementById('officeKeyLogin').onclick = () => officeKey('login');
+document.getElementById('officeKeyCreate').onclick = () => officeKey('register');

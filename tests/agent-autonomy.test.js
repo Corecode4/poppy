@@ -99,7 +99,9 @@ test('guest report, recorded worker clarification, scheduled follow-up, feedback
     assert.ok(issue.taskScheduledAt > f.now());
     assert.ok(first.updates.some(row => row.kind === 'worker_feedback' && row.body.includes('I accept')));
     assert.ok(issue.nextFollowupAt > issue.taskScheduledAt);
-    f.advanceTo(issue.nextFollowupAt);
+    await f.request('/poppy-public/cases/feedback',{...caseCode,outcome:'unresolved',note:'It is still leaking at the joint.'});
+    const expedited = (await f.request('/poppy/snapshot',undefined,office.cookie)).issues[0];
+    assert.equal(expedited.nextFollowupAt,f.now());
     await f.automation.tick();
     const follow = await incoming();
     assert.equal(follow.purpose,'followup');
@@ -121,7 +123,9 @@ test('guest report, recorded worker clarification, scheduled follow-up, feedback
     const reopened = await incoming();
     assert.equal(reopened.purpose,'dispatch');
     await accept(reopened.id);
-    assert.match((await incoming()).instructions,/still leaking/);
+    const reopenedBrief = (await incoming()).instructions;
+    assert.match(reopenedBrief,/still leaking/);
+    assert.match(reopenedBrief,/sink is fixed and tested/i);
     await reply(reopened.id,'The sink is repaired and has passed another test.');
     assert.equal((await view()).status,'done');
     const final = await f.request('/poppy/snapshot',undefined,office.cookie);
@@ -234,4 +238,17 @@ test('an optional model can ask for a repair confirmation and cannot close the c
   assert.match(proposed.question, /confirm/);
   assert.equal(assessWorkerFeedback('Yes.', { priorQuestion:proposed.question }).done, true);
   assert.equal(assessWorkerFeedback('Still leaking.', { priorQuestion:proposed.question, interpretation }).done, false);
+});
+
+test('temporary repair retains a callback obligation until a tested fix is reported', () => {
+  const now = Date.parse('2026-11-30T12:00:00Z');
+  for (const note of ['The valve is repaired with a temporary patch.', 'The repair is finished but untested.', 'Repariert, aber nur provisorisch.']) {
+    const first = assessWorkerFeedback(note, {now});
+    assert.equal(first.done,false);
+    assert.match(first.question,/call you back/);
+    const followup = assessWorkerFeedback('in five minutes',{now,priorQuestion:first.question});
+    assert.equal(followup.checkBack,now + 300000);
+  }
+  assert.equal(guestFollowup('It started leaking again.'),'unresolved');
+  assert.equal(assessWorkerFeedback('I replaced the valve and tested it. The leak is fixed.',{now}).done,true);
 });

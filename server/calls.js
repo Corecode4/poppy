@@ -68,11 +68,13 @@ export async function createCalls(db, auth, push = null, { timezone, interpretWo
       ? `Poppy follow-up for property ${issue.property_code}. Task: ${issue.problem}. Please report what has been done, what remains, and the next visit time if needed.`
       : `Poppy task for property ${issue.property_code}. Guest problem: ${issue.problem}. Your assigned role is ${issue.role || 'maintenance'}. Please say whether you accept and when you can attend. Confirm completion only after the work is done.`;
     const latestMessage = await one("SELECT body FROM poppy_updates WHERE issue_id=? AND audience='worker' AND kind='guest_message' ORDER BY created_at DESC LIMIT 1", issue.id);
-    const previous = purpose === 'followup' ? await one(`SELECT COALESCE(d.notes, c.summary) AS notes FROM poppy_calls c
-      LEFT JOIN poppy_call_dialogue d ON d.call_id=c.id WHERE c.issue_id=? AND c.to_handle=? AND c.status='completed'
-      ORDER BY c.created_at DESC LIMIT 1`, issue.id, issue.worker_handle) : null;
+    const previous = await one(`SELECT c.to_handle, COALESCE(d.notes, c.summary) AS notes FROM poppy_calls c
+      LEFT JOIN poppy_call_dialogue d ON d.call_id=c.id WHERE c.issue_id=? AND c.status='completed'
+      ORDER BY c.created_at DESC LIMIT 1`, issue.id);
+    const visit = await one('SELECT scheduled_at FROM poppy_task_schedule WHERE issue_id=? AND scheduled_at>?',issue.id,Date.now());
     const spokenInstructions = [instructions,
-      previous?.notes && `Your last update: ${previous.notes.slice(-450)}`,
+      visit && 'Scheduled visit: ' + new Intl.DateTimeFormat('en-GB',{timeZone:timezone || 'Europe/Berlin',dateStyle:'medium',timeStyle:'short'}).format(Number(visit.scheduled_at)) + ' (' + (timezone || 'Europe/Berlin') + ').',
+      previous?.notes && `${previous.to_handle === issue.worker_handle ? 'Your last update' : 'Previous worker update'}: ${previous.notes.slice(-450)}`,
       latestMessage?.body && `Latest guest message: ${latestMessage.body.slice(0, 550)}`
     ].filter(Boolean).join(' ');
     const now = Date.now();
