@@ -1,6 +1,6 @@
 import { QueueClient } from '@vercel/queue';
 
-export const queue = new QueueClient({ region: 'iad1', deploymentId: null });
+export const queue = new QueueClient({ region: 'iad1' });
 export async function scheduleNextMinute() {
   const now = Date.now();
   const minute = Math.floor(now / 60_000) + 1;
