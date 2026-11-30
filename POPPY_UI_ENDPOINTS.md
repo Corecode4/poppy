@@ -28,6 +28,7 @@ The page itself requires a signed-in session. `POPPY_OFFICE_EMAIL` must designat
 | UI trigger | Current method and path | Request | Response used by UI | Access |
 | --- | --- | --- | --- | --- |
 | Open CRM and refresh while visible | `GET /api/poppy/snapshot` | None | `{ "user": {"handle"}, "issues": Issue[], "routes": Route[], "updates": Update[], "jobs": Job[], "sampleProperties": [{ "code", "name", "district" }] }` | Signed-in user; visibility limited to owned, assigned-worker, or guest-linked issues |
+| Save or clear a visit address in Properties | `POST /api/poppy/properties/address` | `{ "propertyCode": "BER-204", "address": "Street, postal code and city" }` | `{ "saved": true }` | Operator only. An empty address clears the existing value. |
 | New guest issue form | `POST /api/poppy/issues` | `{ "propertyCode", "guestName", "problem", "role"?, "urgency": "normal" \| "urgent", "guestHandle"?, "imageData"? }` | `201 { "issue": Issue }` | Signed-in user; creator owns case |
 | Change trade → username route | `POST /api/poppy/routes` | `{ "role": "Plumbing", "handle": "worker_name", "backupHandle"?: "backup_name" }` | `{ "role", "handle", "backupHandle" }` | Signed-in route owner; usernames must be existing Poppy users |
 | Write customer update | `POST /api/poppy/issues/{id}/update` | `{ "body": "..." }` | `{ "queuedInApp": boolean, "deliveredExternally": false }` | Case owner |
@@ -47,7 +48,7 @@ The page itself requires a signed-in session. `POPPY_OFFICE_EMAIL` must designat
 | Speak or interrupt during a guest conversation | `POST /api/voice-stream/stt?format=pcm&language=auto` for audio input and `POST /api/voice-stream/tts` for spoken replies | Transcription and streamed PCM audio. Short utterances can retry with WAV. |
 | Read back a draft or teach a phrase | Local dialogue in the guest tab | The current draft and up to 24 explicitly taught phrases survive a reload in that tab. Filing a report or sending a worker note still requires confirmation. |
 
-The office snapshot includes ten sample properties. They have a code, name and district and appear independently of real cases. A worker-scoped snapshot returns an empty sample directory.
+The office snapshot includes ten sample properties. They have a code, name and district and appear independently of real cases. The office can save a street address under Properties. Each assigned worker sees the address through their authorized case snapshot and can open directions in Maps. A worker-scoped snapshot returns an empty sample directory.
 
 ### `Issue` fields used in operator and staff screens
 

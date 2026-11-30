@@ -1,5 +1,16 @@
 # Poppy Build State Ledger (`BUILD_STATE.md`)
 
+## Operator sign-in and worker maps, 30 November 2026
+
+- The hosted operator and worker sign-in layouts were checked at 320, 390 and 1440 px. The live operator password and logout passed. A disposable worker passed invitation, passkey enrollment, returning sign-in, logout and invitation replay rejection.
+- Worker 1.0.27 uses the same signed app identity as 1.0.26. The Android Workday opens the web worker’s Home, Tasks, Map, Messages and Settings. Scheduled visits show the task and offer directions when the operator has saved an address. The demo map remains available.
+- The signed Worker 1.0.27 passed on a physical Pixel 9 Pro. It displayed all five workday tabs and the demo pins, showed a live assigned visit with directions, received a Firebase username call after the app task was closed, and returned repair confirmation that closed the live CRM case. [Physical test](https://console.firebase.google.com/project/poppy-android-verification/testlab/histories/bh.92a527651e76b508/matrices/7941961338160790250)
+- The visit address lives in the operator’s property directory. Assigned workers can read it through their task. The regression test checks assignment visibility, office-only edits and removal.
+
+### Commercial release status
+
+The live environment is a non-commercial pilot on Vercel Hobby. Commercial operations require hosting terms and a Gradium plan that cover commercial use. The production organization portal has customer onboarding disabled. The public privacy notice and processor agreements still need review before launch. The current dependency audit flags the Zod dependency selected by Inngest. See the [Vercel terms](https://vercel.com/legal/terms), [Gradium terms](https://gradium.ai/terms-of-service) and [Zod advisory](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
+
 ## Hosted property pilot, 30 November 2026
 
 The guest site, worker site, operator console, and signed Android downloads use `poppy-property-ops.vercel.app`. The operator uses an independent Poppy login. Worker onboarding starts with a private one-use invitation. Ten office sample properties can be found by searching for `DEMO-`.

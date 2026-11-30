@@ -80,13 +80,15 @@ function renderProperties(issues) {
     directory.set(code, { ...directory.get(code), code, issue });
   }
   const cards = [...directory.values()].filter(p =>
-    [p.code,p.name,p.district].some(value => value?.toLowerCase().includes(propertySearch)));
+    [p.code,p.name,p.district,p.issue?.propertyAddress || p.propertyAddress].some(value => value?.toLowerCase().includes(propertySearch)));
   $('propertyGrid').innerHTML = cards.map(p => {
     const heading = p.sample ? esc(p.name) : esc(p.code);
     const meta = p.sample ? esc(p.code + ' · ' + p.district + ' · Sample property') : '';
+    const address = p.issue?.propertyAddress || p.propertyAddress || '';
+    const addressButton = '<button class="mini-btn" data-property-code="'+esc(p.code)+'">'+(address ? 'Edit address' : 'Add address')+'</button>';
     const detail = p.issue ? esc(p.issue.problem) : 'No case recorded';
     const note = notes.has(p.code) ? '<p class="property-note">'+esc(notes.get(p.code))+'</p>' : '';
-    return '<div class="property-card"><div class="property-graphic">⌂</div><strong>'+heading+'</strong><small>'+meta+'</small><small>'+detail+'</small>'+note+(p.issue ? tag(p.issue) : '')+'</div>';
+    return '<div class="property-card"><div class="property-graphic">⌂</div><strong>'+heading+'</strong><small>'+meta+'</small><small>'+detail+'</small>'+note+(p.issue ? tag(p.issue) : '')+'<small>'+esc(address)+'</small>'+addressButton+'</div>';
   }).join('') || '<div class="empty">No matching property.</div>';
 }
 function renderRequests(issues) {
@@ -142,6 +144,15 @@ $('newRequest').onclick = () => $('requestDialog').showModal();
 $('issueTitle').oninput = () => { const role = roleFor($('issueTitle').value); $('issueRole').value = role; $('routeHint').textContent = role === 'Review needed' ? 'Office review required before routing.' : `Poppy suggests ${role}.`; };
 $('requestForm').onsubmit = async (event) => { event.preventDefault(); const f = new FormData(event.target); try { await api('/issues', { propertyCode:f.get('property'), guestName:f.get('guest'), problem:`${f.get('title')}. ${f.get('notes') || ''}`.trim(), role:f.get('role'), urgency:f.get('priority') === 'Urgent' ? 'urgent':'normal' }); $('requestDialog').close(); event.target.reset(); await refresh(); openView('requests'); toast('Issue saved in the Poppy CRM.'); } catch (error) { toast(error.message); } };
 document.addEventListener('click', event => {
+  const property = event.target.closest('[data-property-code]');
+  if (property) {
+    const code = property.dataset.propertyCode;
+    $('addressForm').dataset.code = code;
+    $('addressHeading').textContent = 'Visit address · '+code;
+    $('streetAddress').value = snapshot.issues.find(i=>i.propertyCode===code)?.propertyAddress || snapshot.sampleProperties?.find(p=>p.code===code)?.propertyAddress || '';
+    $('addressDialog').showModal();
+    return;
+  }
   const button = event.target.closest('[data-open-issue],[data-follow],[data-task],[data-update],[data-route]');
   if (!button) return;
   if (button.dataset.route) {
@@ -352,4 +363,16 @@ $('callWorkerForm').onsubmit = async event => {
     await refresh();
   } catch (error) { $('callWorkerStatus').textContent = error.message; }
   finally { button.disabled=false; }
+};
+
+$('addressForm').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.currentTarget, button = form.querySelector('[type=submit]');
+  button.disabled = true;
+  try {
+    await api('/properties/address',{propertyCode:form.dataset.code,address:$('streetAddress').value});
+    $('addressDialog').close();
+    await refresh();
+  } catch(error) { toast(error.message); }
+  finally { button.disabled = false; }
 };

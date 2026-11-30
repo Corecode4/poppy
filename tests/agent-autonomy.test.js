@@ -74,6 +74,25 @@ async function fixture() {
   }};
 }
 
+test('an office visit address reaches only the assigned worker and can be cleared', async () => {
+  const f = await fixture();
+  try {
+    const office = await f.user('office@poppy.test','officepoppy',0);
+    const worker = await f.user('worker@poppy.test','mapworker',1);
+    const other = await f.user('other@poppy.test','anotherworker',1);
+    const propertyCode = 'BER-301', address = 'Alexanderplatz 1, 10178 Berlin';
+    const {issue} = await f.request('/poppy/issues',{propertyCode,guestName:'Test guest',workerHandle:worker.handle,problem:'Inspect the kitchen sink'},office.cookie,201);
+    await f.request('/poppy/properties/address',{propertyCode,address},worker.cookie,403);
+    await f.request('/poppy/properties/address',{propertyCode,address},office.cookie);
+    const views = await Promise.all([office,worker,other].map(u=>f.request('/poppy/snapshot',undefined,u.cookie)));
+    assert.equal(views[0].issues.find(i=>i.id===issue.id).propertyAddress,address);
+    assert.equal(views[1].issues.find(i=>i.id===issue.id).propertyAddress,address);
+    assert.equal(views[2].issues.length,0);
+    await f.request('/poppy/properties/address',{propertyCode,address:''},office.cookie);
+    assert.equal((await f.request('/poppy/snapshot',undefined,worker.cookie)).issues[0].propertyAddress,null);
+  } finally { await f.close(); }
+});
+
 test('guest report, recorded worker clarification, scheduled follow-up, feedback, reopening and sign-out', async () => {
   const f = await fixture();
   try {

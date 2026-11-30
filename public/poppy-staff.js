@@ -1,11 +1,12 @@
 import { parseCreationOpts, parseRequestOpts, serializeCredential } from './poppy-passkeys.js';
 import { propertyCode } from './poppy-dialogue.js';
-import { renderVisitMap, scheduledVisits } from './poppy-worker-map.js';
+import { renderVisitMap, scheduledVisits } from './poppy-worker-map.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 const state = { user: null, authConfig: null, snapshot: { issues: [], updates: [] }, transport: null, call: null, voiceBusy: false, lastReply: "", lastPropertyCode: "", voiceEnabled: false, seenUpdates: new Set() };
 let toastTimer;
 const alertedCalls = new Set();
+const nativeWorkspace = new URLSearchParams(location.search).get("surface") === "android";
 const invite = new URLSearchParams(location.hash.slice(1));
 const joinedInvite = /^[A-Za-z0-9_-]{32}$/.test(invite.get("invite") || "");
 const setupHandle = invite.get("worker") || "";
@@ -124,9 +125,10 @@ async function bootSignedIn(user) {
   }
   state.user = user; $("authView").hidden = true; $("workspace").hidden = false; $("bottomNav").hidden = false;
   state.isPasskeyWorker = user.email.endsWith('@native.poppy.invalid');
-  $("browserCalls").hidden = false;
-  $("enablePush").hidden = false;
-  $("joinCalls").hidden = false;
+  $("browserCalls").hidden = nativeWorkspace;
+  $("enablePush").hidden = nativeWorkspace;
+  $("joinCalls").hidden = nativeWorkspace;
+  if (nativeWorkspace) $("pushStatus").textContent = "To receive calls with Workday closed, go back to Poppy Worker and select Enable native calls.";
   $("workerSettingsHelp").textContent = "Manage incoming Poppy calls for @" + user.handle + ".";
   $("accountButton").hidden = false;
   $("accountButton").title = "Signed in as @" + user.handle;
@@ -140,7 +142,7 @@ async function bootSignedIn(user) {
   });
   void api('/settings').then(settings => {
     $('allowAI').checked = Boolean(settings.allowAI);
-    if (settings.allowAI && 'Notification' in window && Notification.permission === 'granted') return enableClosedAppCalls();
+    if (!nativeWorkspace && settings.allowAI && 'Notification' in window && Notification.permission === 'granted') return enableClosedAppCalls();
   }).catch(() => {});
   void connectCalls();
   await refresh().catch(error => toast(error.message));
@@ -306,7 +308,7 @@ document.addEventListener("click", async (event) => {
   const tab = event.target.closest("[data-tab]"); if (tab) return selectTab(tab.dataset.tab);
   const status = event.target.closest("[data-status]"); if (status) { try { await api(`/poppy/issues/${status.dataset.issue}/status`, { state: status.dataset.status }); await refresh(); toast(status.dataset.status === "done" ? "Work marked complete." : "Work marked in progress."); } catch (error) { toast(error.message); } }
 });
-$("allowAI").onchange = async (event) => { const enabling = event.target.checked; if (enabling) void enableClosedAppCalls().catch((error) => toast(error.message)); try { await api("/settings", { allowAI: enabling }, "PATCH"); toast(enabling ? "You can receive Poppy agent calls." : "Poppy agent calls are off for your username."); } catch (error) { event.target.checked = !enabling; toast(error.message); } };
+$("allowAI").onchange = async (event) => { const enabling = event.target.checked; if (enabling && !nativeWorkspace) void enableClosedAppCalls().catch((error) => toast(error.message)); try { await api("/settings", { allowAI: enabling }, "PATCH"); toast(enabling ? "You can receive Poppy agent calls." : "Poppy agent calls are off for your username."); } catch (error) { event.target.checked = !enabling; toast(error.message); } };
 $("enablePush").onclick = () => void enableClosedAppCalls().catch((error) => toast(error.message));
 $("emailForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/email/start", { email: $("email").value }); $("codeForm").hidden = false; $("authNote").textContent = result.devCode ? `Local sign-in code: ${result.devCode}` : "Check your email for the six-digit code."; } catch (error) { toast(error.message); } };
 $("codeForm").onsubmit = async (event) => { event.preventDefault(); try { const result = await api("/auth/email/verify", { email: $("email").value, code: $("code").value, handle: $("handle").value || undefined }); if (result.needsHandle) return toast("Enter a username for this new Poppy account."); await bootSignedIn(result.user); } catch (error) { toast(error.message); } };
@@ -397,7 +399,7 @@ $("registerForm").onsubmit = async event => {
     if (joinedInvite) history.replaceState(null, "", location.pathname);
     $("registerForm").reset();
     await bootSignedIn(result.user);
-    if (result.role) {
+    if (result.role && !nativeWorkspace) {
       $("joinCalls").hidden = false;
       $("joinCallStatus").textContent = "You joined as @" + result.user.handle + " for " + result.role + ". Allow notifications to receive tasks.";
     }

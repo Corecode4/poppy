@@ -101,6 +101,13 @@ export function scheduledVisits(issues, handle) {
     .sort((a, b) => a.taskScheduledAt - b.taskScheduledAt);
 }
 
+export function visitDirections(address) {
+  const url = new URL('https://www.google.com/maps/dir/');
+  url.searchParams.set('api','1');
+  url.searchParams.set('destination',address);
+  return url.href;
+}
+
 export function renderVisitMap(issues, handle, formatTime) {
   setupDemo();
   const now = Date.now();
@@ -109,7 +116,7 @@ export function renderVisitMap(issues, handle, formatTime) {
   const list = document.getElementById('workerVisitSchedule');
   const note = document.getElementById('visitScheduleNote');
   note.textContent = visits.length
-    ? 'Your visits are listed by property code. Confirm the street address with the office before leaving.'
+    ? 'Visits are ordered by appointment time.'
     : 'No assigned visits are scheduled yet.';
   list.replaceChildren(...visits.map(visit => {
     const row = document.createElement('li');
@@ -126,6 +133,22 @@ export function renderVisitMap(issues, handle, formatTime) {
       status.textContent = 'Past appointment · Still open';
     }
     row.append(title, time, status);
+    const detail = document.createElement('span');
+    detail.textContent = visit.problem;
+    row.append(detail);
+    if (visit.propertyAddress) {
+      const link = document.createElement('a');
+      link.className = 'visit-stop-directions';
+      link.href = visitDirections(visit.propertyAddress);
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = 'Directions · '+visit.propertyAddress;
+      row.append(link);
+    } else {
+      const missing = document.createElement('small');
+      missing.textContent = 'Ask the office for the street address.';
+      row.append(missing);
+    }
     return row;
   }));
 }

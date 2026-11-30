@@ -11,21 +11,22 @@
   <link rel="stylesheet" href="/poppy-workspace.css">
   <link rel="stylesheet" href="/poppy-ui.css">
   <link rel="stylesheet" href="/poppy-worker-map.css">
+  <link rel="stylesheet" href="/poppy-access.css">
   <title>Poppy Worker</title>
   <script src="/poppy-web-install.js" defer></script>
   <script src="/poppy-transport.js" defer></script>
   <script src="/poppy-voice.js?v=voice-stream-6" defer></script>
-  <script type="module" src="/poppy-staff.js?v=voice-stream-6"></script>
+  <script type="module" src="/poppy-staff.js?v=workday-calls"></script>
 </head>
 <body class="field">
   <div class="shell">
     <header class="top"><div class="mark" aria-hidden="true">p</div><div class="brand"><b>poppy<span>.</span></b><small>Worker</small></div><div class="top-right"><span class="connection" id="connection"><i></i> Checking voice</span><button class="soft" id="accountButton" type="button" hidden>Sign out</button></div></header>
     <main>
-      <section id="authView" class="auth-view" hidden>
-        <div class="auth-art"><span aria-hidden="true">✳</span><h1>Poppy Worker</h1><p>Answer Poppy calls, check your schedule, and report progress on assigned tasks.</p></div>
+      <section id="authView" class="auth-view access-layout" hidden>
+        <div class="auth-art access-art"><h1>Your workday.</h1><p>Assignments, visit routes and messages from the property team.</p><div class="access-wing" aria-hidden="true"><i></i><i></i><i></i></div></div><div class="access-panel">
         <p class="form-note" id="workerSessionNote" role="status" hidden>This browser is signed in to the office. Use your worker account to open your assignments.</p>
         <form id="passkeyForm" class="auth-form passkey-form" hidden>
-          <h2>Worker sign-in</h2><p>Returning worker? Enter your username. First time? Open your private invitation, choose a username, and create a passkey on your device.</p>
+          <h2>Worker sign-in</h2><p>Use your Poppy username and the passkey saved on your device.</p>
           <label>Worker username<input id="workerUsername" autocomplete="username" required maxlength="25" placeholder="@username" autocapitalize="none" spellcheck="false"></label>
           <label id="workerSetupField" hidden>One-time setup code<input id="workerSetupCode" type="password" autocomplete="off" maxlength="32"></label>
           <button class="solid" id="workerPasskeySubmit" type="submit">Sign in with passkey</button>
@@ -36,7 +37,7 @@
         <form id="codeForm" class="auth-form" hidden><label>Six-digit code<input id="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="000000"></label><button class="solid" type="submit">Continue to Poppy</button></form>
         <button type="button" class="text-button" id="passwordMode" hidden aria-expanded="false" aria-controls="passwordForm">Use worker email and password</button><form id="passwordForm" class="auth-form" hidden><h2>Sign in with your worker email</h2><label>Email address<input id="loginEmail" type="email" autocomplete="email" required></label><label>Password<input id="loginPassword" type="password" autocomplete="current-password" required></label><button class="solid" type="submit">Sign in</button><p id="passwordError" role="status"></p><button type="button" class="text-button" id="joinByCode">Join with an invitation code</button></form>
         <form id="registerForm" class="auth-form" hidden><h2 id="joinTitle">Join with an office invitation</h2><p id="joinHelp" hidden>Create your account, then turn on call alerts.</p><label>Your email<input id="registerEmail" type="email" autocomplete="email" required></label><label>Your worker username<input id="registerHandle" autocomplete="username" required></label><label>New password (at least 12 characters)<input id="registerPassword" type="password" autocomplete="new-password" minlength="12" required></label><label id="inviteCodeField">Your invitation code<input id="inviteCode" required></label><button class="solid" type="submit">Join Poppy</button></form>
-      </section>
+      </div></section>
       <div id="workspace" hidden>
         <section class="panel browser-calls" id="browserCalls" hidden><h2>Username calls</h2><p>Incoming calls appear here while Poppy is open. Enable notifications to receive alerts when this tab is closed.</p></section>
         <section id="joinCalls" class="panel join-calls" hidden><h2>Turn on worker calls</h2><p id="joinCallStatus">Allow notifications so Poppy can reach you for property tasks.</p><button class="solid" id="activateWorkerCalls" type="button">Enable calls</button></section>

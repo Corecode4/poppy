@@ -1,0 +1,48 @@
+/* Scope the sign-in presentation so the signed-in workday keeps its own layout. */
+body.access-office, body.field:has(#authView:not([hidden])) {
+  background: #f4f1f5;
+}
+.access-office .shell, .field .shell:has(#authView:not([hidden])) {
+  width: min(100%, 1180px); max-width: none; margin: auto; padding: 0 clamp(16px,4vw,52px) 30px;
+  background: transparent; box-shadow: none;
+}
+.access-office .top, .field .shell:has(#authView:not([hidden])) .top {
+  position: static; padding: 22px 0; min-height: 72px; background: transparent; border: 0; box-shadow: none;
+}
+.field .shell:has(#authView:not([hidden])) main { padding: 0; }
+.field .access-layout {
+  display: grid; grid-template-columns: minmax(0,1.05fr) minmax(0,1fr); align-items: stretch;
+  background: #fff; padding: 8px; margin: clamp(0px,4vh,40px) auto 0; border: 1px solid #ddd6e2;
+  border-radius: 26px; box-shadow: 0 20px 65px -42px #321b48; overflow: hidden;
+}
+.field .access-art {
+  position: relative; isolation: isolate; overflow: hidden; align-self: stretch; min-height: 490px;
+  display:flex; flex-direction:column; justify-content:flex-start; align-items:flex-start;
+  text-align:left; padding: clamp(26px,4vw,56px); border-radius: 20px; color:#fff;
+  background: radial-gradient(ellipse at 100% 85%,#9c78b8 0,transparent 59%),linear-gradient(135deg,#281733,#553660 65%,#745187);
+}
+.field .access-art h1 {position:relative;z-index:1;color:#fff;margin:0;font:500 clamp(44px,5.8vw,82px)/.99 Georgia,serif;letter-spacing:-.065em;}
+.field .access-art p {position:relative;z-index:1;color:#f1e6f5;max-width:29ch;margin:24px 0 0;font-size:16px;line-height:1.55;}
+.access-wing {position:absolute;inset:38% -28% -23% 5%;transform:rotate(-19deg);pointer-events:none;}
+.access-wing i {position:absolute;bottom:0;left:0;width:44%;height:72%;border-radius:160px 160px 0 0;border:1px solid #ffffff70;background:repeating-linear-gradient(90deg,#f4deff18 0 1px,transparent 1px 12px),linear-gradient(100deg,#a17aad40,#412358 53%,#aa80ba);}
+.access-wing i:nth-child(2){left:27%;height:86%;}.access-wing i:nth-child(3){left:55%;height:100%;}
+.field .access-panel {align-self:center;padding:clamp(18px,3.5vw,56px);min-width:0;font-family:Inter,'Segoe UI',sans-serif;}
+.field .access-panel h2 {margin:0 0 22px;color:#291d32;font-size:clamp(23px,3vw,34px);letter-spacing:-.045em;line-height:1.14;}
+.field .access-panel .auth-form {margin:0;padding:0;border:none;background:transparent;box-shadow:none;}
+.field .access-panel .auth-form label {font-weight:650;color:#423449;font-size:14px;margin-bottom:18px;gap:7px;}
+.field .access-panel input {min-height:48px;font:inherit;font-size:16px;border:1px solid #bdb2c3;border-radius:10px;background:#fff;color:#291d32;padding:10px 13px;}
+.field .access-panel .solid {background:#51316b;color:white;min-height:48px;border-radius:10px;width:100%;font-size:15px;box-shadow:none;}
+.field .access-panel .solid:hover {background:#402453;}
+.field .access-panel .text-button {display:block;width:100%;min-height:42px;line-height:1.3;margin:5px 0 0;color:#563568;text-align:center;}
+.field .access-panel .form-note {font-size:14px;line-height:1.5;}
+.field .access-panel p:empty {display:none;}
+.field .access-panel .form-note a {color:#573769;text-underline-offset:3px;}
+@media(max-width:740px){
+  .field .access-layout {grid-template-columns:1fr;border-radius:20px;margin-top:0;}
+  .field .access-art {min-height:0;padding:26px;border-radius:15px;}
+  .field .access-art h1 {font-size:40px;max-width:70%;}
+  .field .access-art p {font-size:14px;max-width:65%;margin-top:12px;}
+  .access-wing {inset:0 -12% -55% 64%;}
+  .field .access-panel {padding:26px 15px 14px;}
+  .access-office .top,.field .shell:has(#authView:not([hidden])) .top {padding:14px 0;}
+}

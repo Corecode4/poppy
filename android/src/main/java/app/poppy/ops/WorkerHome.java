@@ -125,17 +125,26 @@ public final class WorkerHome extends Activity {
         setContentView(scroll);
         audio = new NativeWorkerAudio(this);
 
-        TextView brand = label(body, "poppy.", 37);
-        brand.setTextColor(ACCENT);
+        LinearLayout masthead = card(body, 0xff35234e, 0);
+        GradientDrawable backdrop = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xff271632, 0xff523168, 0xff624183});
+        backdrop.setCornerRadius(dp(22));
+        masthead.setBackground(backdrop);
+        masthead.setPadding(dp(23), dp(17), dp(23), dp(20));
+        TextView brand = label(masthead, "poppy.", 23);
+        brand.setTextColor(0xffe9d4ff);
         brand.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
-        brand.setLetterSpacing(-.075f);
-        heading = label(body, "Worker sign-in", 28);
-        heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        heading.setAccessibilityHeading(true);
-        notice = label(body, "Use the username assigned by your office.", 15);
-        notice.setTextColor(MUTED);
+        brand.setLetterSpacing(-.055f);
+        heading = label(masthead, "Worker sign-in", 32);
+        heading.setTextColor(WHITE);
+        heading.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        notice = label(masthead, "Use your username and device passkey. New workers can join with an office invitation.", 15);
+        notice.setTextColor(0xffede3f4);
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         login = card(body, WHITE, BORDER);
+        login.setPadding(dp(20), dp(18), dp(20), dp(14));
+        label(login, "Worker username", 14).setTypeface(Typeface.DEFAULT_BOLD);
         username = input(login, "Poppy username", true);
         username.setText(getSharedPreferences("poppy_worker", MODE_PRIVATE).getString("username", ""));
         primary(login, "Sign in with passkey", () -> beginPasskey(false));
@@ -189,7 +198,7 @@ public final class WorkerHome extends Activity {
         replyStatus.setVisibility(View.GONE);
         callControls = column(callPanel);
         replyActions = column(callPanel);
-        button(workspace, "Open workday, schedule and map", () -> startActivity(new Intent(this, WorkerWorkspace.class)));
+        primary(workspace, "Open workday, schedule and map", () -> startActivity(new Intent(this, WorkerWorkspace.class)));
         allowAlerts = button(workspace, "Enable native calls", this::enableAlerts);
         TextView tasksHeading = label(workspace, "Assigned tasks", 22);
         tasksHeading.setAccessibilityHeading(true);
@@ -199,7 +208,7 @@ public final class WorkerHome extends Activity {
         button(workspace, "Sign out", this::signOutFromWorkspace);
         callPanel.setVisibility(View.GONE);
 
-        button(body, "Phone call notification settings", () -> NativeCallAlerts.openSettings(this));
+        button(workspace, "Phone call notification settings", () -> NativeCallAlerts.openSettings(this));
         if (!session.isEmpty()) enterWorkspace();
         receiveIntent(getIntent());
     }

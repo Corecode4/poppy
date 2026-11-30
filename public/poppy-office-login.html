@@ -8,20 +8,21 @@
   <link rel="icon" href="/poppy-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/poppy-staff.css">
   <link rel="stylesheet" href="/poppy-ui.css">
+  <link rel="stylesheet" href="/poppy-access.css">
   <title>Poppy · Operator sign-in</title>
   <script type="module" src="/poppy-office-login.js?v=2"></script>
 </head>
-<body class="field">
+<body class="field access-office">
   <div class="shell">
     <header class="top"><div class="mark" aria-hidden="true">p</div><div class="brand"><b>poppy<span>.</span></b><small>Operator console</small></div></header>
-    <main class="auth-view">
-      <div class="auth-art"><h1>Operator sign-in</h1><p>Manage property cases, worker assignments, and guest updates.</p></div>
+    <main class="auth-view access-layout">
+      <div class="auth-art access-art"><h1>Property<br>operations.</h1><p>Manage guest cases, coordinate workers and schedule visits.</p><div class="access-wing" aria-hidden="true"><i></i><i></i><i></i></div></div><div class="access-panel">
       <form id="officeLogin" class="auth-form" hidden>
-        <label>Office email<input type="email" name="email" autocomplete="username" required></label>
+        <h2>Operator sign-in</h2><label>Office email<input type="email" name="email" placeholder="you@company.com" autocomplete="username" required></label>
         <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
         <button class="solid" type="submit">Sign in to the console</button>
       <button class="text-button" type="button" id="officeKeyLogin">Sign in with a passkey</button>
-        <button class="text-button" type="button" id="officeKeyCreate">Set up a passkey with my office password</button>
+        <button class="text-button" type="button" id="officeKeyCreate">Create a passkey with my password</button>
       </form>
       <form id="officeSetup" class="auth-form" hidden>
         <h2>Set up the Poppy office</h2>
@@ -33,7 +34,7 @@
       </form>
       <p id="officeLoginStatus" class="form-note" role="status">Checking office sign-in…</p>
       <p class="form-note"><a href="/worker">Open Poppy Worker</a></p>
-    </main>
+    </div></main>
   </div>
 </body>
 </html>

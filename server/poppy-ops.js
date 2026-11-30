@@ -18,6 +18,10 @@ export function suggestPoppyRole(input) {
 
 export async function createPoppyOps(db, auth, _env = {}, automation = {}) {
   await db.exec(`
+    CREATE TABLE IF NOT EXISTS poppy_property_addresses (
+      owner_id TEXT NOT NULL, property_code TEXT NOT NULL, street_address TEXT NOT NULL,
+      PRIMARY KEY(owner_id, property_code)
+    );
     CREATE TABLE IF NOT EXISTS poppy_sample_properties (
       code TEXT PRIMARY KEY, name TEXT NOT NULL, district TEXT NOT NULL
     );
@@ -66,7 +70,7 @@ export async function createPoppyOps(db, auth, _env = {}, automation = {}) {
   }
   function view(issue) {
     return {
-      id: issue.id, propertyCode: issue.property_code, guestName: issue.guest_name,
+      id: issue.id, propertyCode: issue.property_code, propertyAddress: issue.street_address || null, guestName: issue.guest_name,
       guestHandle: issue.guest_handle, problem: issue.problem, role: issue.role,
       workerHandle: issue.worker_handle, urgency: issue.urgency, state: issue.state,
       nextFollowupAt: issue.next_followup_at, followupDue: Boolean(issue.next_followup_at && issue.next_followup_at <= Date.now() && issue.state !== "done"),
@@ -107,9 +111,9 @@ export async function createPoppyOps(db, auth, _env = {}, automation = {}) {
       }
       const visibleIssues = workerView ? 'i.worker_handle=?' : '(i.owner_id=? OR i.worker_handle=? OR i.guest_handle=?)';
       const issueParams = workerView ? [handle] : [id, handle, handle];
-      const issuesQuery = all(`SELECT i.*, EXISTS(SELECT 1 FROM poppy_issue_images p WHERE p.issue_id=i.id) AS has_image,
+      const issuesQuery = all(`SELECT i.*, a.street_address, EXISTS(SELECT 1 FROM poppy_issue_images p WHERE p.issue_id=i.id) AS has_image,
         (SELECT scheduled_at FROM poppy_task_schedule s WHERE s.issue_id=i.id) AS task_scheduled_at
-        FROM poppy_issues i WHERE ${visibleIssues}
+        FROM poppy_issues i LEFT JOIN poppy_property_addresses a ON a.owner_id=i.owner_id AND a.property_code=i.property_code WHERE ${visibleIssues}
         ORDER BY ${workerView ? "i.state='done', " : ''}i.updated_at DESC, i.id${compactWorker ? ' LIMIT 20' : ''}`, ...issueParams);
       const updatesQuery = workerView
         ? all(`SELECT u.* FROM poppy_updates u JOIN (
@@ -123,11 +127,24 @@ export async function createPoppyOps(db, auth, _env = {}, automation = {}) {
         issuesQuery, updatesQuery,
         workerView ? [] : all("SELECT role,handle,backup_handle AS backupHandle FROM poppy_worker_routes WHERE owner_id=? ORDER BY role", id),
         workerView ? [] : automation.jobs?.(id) || [],
-        workerView ? [] : all('SELECT code,name,district FROM poppy_sample_properties ORDER BY code')
+        workerView ? [] : all('SELECT p.code,p.name,p.district,a.street_address AS propertyAddress FROM poppy_sample_properties p LEFT JOIN poppy_property_addresses a ON a.property_code=p.code AND a.owner_id=? ORDER BY p.code',id)
       ]);
       res.set('Cache-Control', 'private, no-store');
       const organizationIssues = workerView ? await automation.portalWorkerIssues?.(req.user) || [] : [];
       res.json({ user: { handle: req.user.handle }, issues: [...organizationIssues,...issues.map((issue) => ({ ...view(issue), canUpdateGuest: !workerView && issue.owner_id === req.user.id }))], routes, jobs, sampleProperties, updates: visible.map((u) => ({ id: u.id, issueId: u.issue_id, audience: u.audience, kind: u.kind, body: u.body, createdAt: u.created_at })) });
+    } catch (error) { next(error); }
+  });
+  router.post('/properties/address', auth.requireOffice, async (req, res, next) => {
+    try {
+      const code = String(req.body?.propertyCode || '').trim().toUpperCase();
+      const address = req.body?.address;
+      if (!CODE.test(code) || typeof address !== 'string' || address.length > 300)
+        return res.status(400).json({error:'Choose a property and enter an address of up to 300 characters.'});
+      const known = await one('SELECT 1 FROM poppy_issues WHERE owner_id=? AND property_code=? UNION ALL SELECT 1 FROM poppy_sample_properties WHERE code=? LIMIT 1',req.user.id,code,code);
+      if (!known) return res.status(404).json({error:'Property unavailable.'});
+      if (address.trim()) await run('INSERT INTO poppy_property_addresses VALUES (?,?,?) ON CONFLICT(owner_id,property_code) DO UPDATE SET street_address=excluded.street_address',req.user.id,code,address.trim());
+      else await run('DELETE FROM poppy_property_addresses WHERE owner_id=? AND property_code=?',req.user.id,code);
+      res.json({saved:true});
     } catch (error) { next(error); }
   });
   router.post("/routes", auth.requireOffice, async (req, res, next) => {
